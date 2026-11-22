@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -69,6 +69,7 @@ export function ManualRegistrationModal({
   onSuccess,
 }) {
   const { accessToken } = useAuth();
+  const wasOpen = useRef(false);
 
   // Wizard Step: 'DETAILS' (Step 1) | 'PAYMENT' (Step 2)
   const [step, setStep] = useState('DETAILS');
@@ -84,7 +85,7 @@ export function ManualRegistrationModal({
   const [groupId, setGroupId] = useState('');
   const [heightCm, setHeightCm] = useState('');
   const [weightKg, setWeightKg] = useState('');
-  const [district, setDistrict] = useState('Nashik');
+  const [district, setDistrict] = useState('');
   const [representingType, setRepresentingType] = useState('GYM');
   const [gymName, setGymName] = useState('');
 
@@ -111,9 +112,14 @@ export function ManualRegistrationModal({
     );
   }, [competitions, competitionId]);
 
-  // Reset state when modal opens
+  // Refreshing the competition list must not erase an in-progress registration.
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) {
+      wasOpen.current = false;
+      return;
+    }
+    if (!wasOpen.current) {
+      wasOpen.current = true;
       if (selectedCompetitionId) {
         setCompetitionId(selectedCompetitionId);
       } else if (competitions.length > 0 && !competitionId) {
@@ -287,7 +293,9 @@ export function ManualRegistrationModal({
       }
     }
 
-    if (!district) errs.district = 'Please select a district.';
+    if (!district || !district.trim() || district.trim().length < 2) {
+      errs.district = 'District must be at least 2 characters.';
+    }
     if (
       representingType === 'GYM' &&
       (!gymName.trim() || gymName.trim().length < 2)
@@ -329,7 +337,7 @@ export function ManualRegistrationModal({
         : weightKg
           ? Number.parseFloat(weightKg)
           : undefined,
-      district,
+      district: district.trim(),
       representingType,
       gymName:
         representingType === 'GYM'
@@ -717,20 +725,19 @@ export function ManualRegistrationModal({
                   <label className="mb-1 block text-xs font-medium text-zinc-300">
                     District (Zilha) *
                   </label>
-                  <select
+                  <input
+                    type="text"
                     value={district}
                     onChange={(e) => {
                       setDistrict(e.target.value);
                       clearFieldError('district');
                     }}
-                    className="h-10 w-full rounded-xl border border-white/10 bg-[#222222] px-3 text-xs text-white focus:border-[#F15A24] focus:outline-none"
-                  >
-                    {MAHARASHTRA_DISTRICTS.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="e.g. Nashik, Pune, Mumbai"
+                    className="h-10 w-full rounded-xl border border-white/10 bg-[#222222] px-3 text-xs text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none"
+                  />
+                  {fieldErrors.district && (
+                    <p className="mt-1 text-[11px] text-red-400">{fieldErrors.district}</p>
+                  )}
                 </div>
               </div>
             </div>

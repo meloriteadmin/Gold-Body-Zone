@@ -154,3 +154,71 @@ export async function generateRegistrationsExcel(competition, registrations = []
 
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
+
+export const TRUNK_NUMBER_HEADERS = [
+  'Trunk Number',
+  'Candidate Name',
+  'Registration ID',
+  'Category',
+  'Group',
+  'Gender',
+  'Age',
+  'Mobile Number',
+  'District',
+  'Representing',
+  'Gym Name',
+  'Registration Date',
+  'Registration Status',
+  'Payment Status',
+];
+
+/**
+ * 3. Trunk Numbers Excel (.xlsx) Generator
+ * - Column headings in Row 1
+ * - Sorted by Trunk Number ascending (unassigned candidates at the end)
+ * - Contains candidate details and assigned trunk numbers
+ */
+export async function generateTrunkNumbersExcel(competition, registrations = []) {
+  const rows = [TRUNK_NUMBER_HEADERS];
+
+  const sorted = [...registrations].sort((a, b) => {
+    const numA = a.trunkNumber !== null && a.trunkNumber !== undefined ? a.trunkNumber : 999999;
+    const numB = b.trunkNumber !== null && b.trunkNumber !== undefined ? b.trunkNumber : 999999;
+    if (numA !== numB) return numA - numB;
+    return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
+  });
+
+  sorted.forEach((reg) => {
+    const categoryLabel = reg.category
+      ? `${reg.category.gender || ''} - ${reg.category.name || ''}`.replace(/^[\s-]+|[\s-]+$/g, '')
+      : 'Open';
+    const groupLabel = reg.group?.name || reg.groupName || 'None';
+    const repType = reg.representingType === 'INDIVIDUAL' ? 'Individual' : 'Gym';
+    const gym = reg.representingType === 'INDIVIDUAL' ? '—' : reg.gymName || '—';
+
+    rows.push([
+      reg.trunkNumber !== null && reg.trunkNumber !== undefined ? reg.trunkNumber : 'Unassigned',
+      reg.participantName || '',
+      reg.registrationCode || reg.id || '',
+      categoryLabel,
+      groupLabel,
+      reg.gender || '',
+      reg.age !== null && reg.age !== undefined ? reg.age : '',
+      reg.mobileNumber || '',
+      reg.district || '',
+      repType,
+      gym,
+      formatReportDate(reg.createdAt),
+      reg.registrationStatus || 'PENDING',
+      reg.paymentStatus || 'PENDING',
+    ]);
+  });
+
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Trunk Numbers');
+  rows.forEach((row) => ws.addRow(row));
+  [14, 26, 20, 24, 18, 10, 8, 16, 18, 14, 24, 22, 18, 16]
+    .forEach((width, index) => { ws.getColumn(index + 1).width = width; });
+
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
