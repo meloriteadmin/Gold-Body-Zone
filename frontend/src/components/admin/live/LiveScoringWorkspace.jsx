@@ -55,7 +55,7 @@ const DIVISION_STATUS = {
 // Start-heat modal (Round 1 main / tie-break)
 // ---------------------------------------------------------------------------
 function StartFormModal({ config, onClose, onConfirm, busy }) {
-  const { title, description, participants = [], showLimit, defaultLimit = 20, groups = [] } = config;
+  const { title, description, participants = [], showLimit, defaultLimit = 20, groups = [], missingTrunkCount = 0 } = config;
   const [limitMode, setLimitMode] = useState(defaultLimit ? 'custom' : 'none');
   const [limit, setLimit] = useState(defaultLimit ? String(defaultLimit) : '');
   const [groupId, setGroupId] = useState('');
@@ -65,6 +65,15 @@ function StartFormModal({ config, onClose, onConfirm, busy }) {
     const payload = {};
     if (showLimit) payload.selectionLimit = limitMode === 'none' ? null : Number(limit) || null;
     if (groupId) payload.groupId = groupId;
+    const selectedGroup = groups.find((group) => group.id === groupId);
+    const missing = selectedGroup?.missingTrunkCount ?? missingTrunkCount;
+    if (missing > 0) {
+      const accepted = window.confirm(
+        `${missing} confirmed participant(s) in this category/group do not have a trunk number and will be left out of this judging form. Start anyway?`
+      );
+      if (!accepted) return;
+      payload.allowMissingTrunk = true;
+    }
     onConfirm(payload);
   };
 
@@ -124,7 +133,14 @@ function StartFormModal({ config, onClose, onConfirm, busy }) {
               </div>
             </div>
           )}
-          <Banner tone="warn">The form appears immediately on every judge’s screen. Only one form can be open at a time.</Banner>
+          <Banner tone="warn">
+            The form appears immediately on every judge’s screen. Only one form can be open at a time.
+            {(groups.find((group) => group.id === groupId)?.missingTrunkCount ?? missingTrunkCount) > 0 && (
+              <span className="mt-1 block font-semibold text-amber-200">
+                Warning: {(groups.find((group) => group.id === groupId)?.missingTrunkCount ?? missingTrunkCount)} confirmed participant(s) have no trunk number and will be skipped.
+              </span>
+            )}
+          </Banner>
         </div>
         <div className="flex justify-end gap-2 border-t border-white/[0.08] p-4">
           <GhostButton onClick={onClose}>Cancel</GhostButton>
@@ -243,7 +259,7 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
     : category?.missingTrunkCount ?? 0;
   const priorStage = stage > 1 ? division.stages?.[stage - 2] : null;
   const readyCount = stage === 1 ? eligible : (priorStage?.advancementIds?.length || 0);
-  const startBlocked = stage === 1 ? missing > 0 : !priorStage?.rootHeatId || Boolean(priorStage?.advanceError) || readyCount === 0;
+  const startBlocked = stage > 1 ? !priorStage?.rootHeatId || Boolean(priorStage?.advanceError) || readyCount === 0 : false;
 
   const toggle = (id) => {
     setPicked((prev) => {
@@ -286,7 +302,7 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
               {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />} Results
             </GhostButton>
           )}
-          <PrimaryButton disabled={busy || Boolean(openHeat) || readyCount === 0 || startBlocked} onClick={() => onStart(division)} title={startBlocked ? (stage === 1 ? 'Assign trunk numbers first' : `Finish Stage ${stage - 1} first`) : ''}>
+          <PrimaryButton disabled={busy || Boolean(openHeat) || readyCount === 0 || startBlocked} onClick={() => onStart(division)} title={startBlocked ? `Finish Stage ${stage - 1} first` : ''}>
             <Play className="h-3.5 w-3.5" /> {results ? `Re-run Stage ${stage}` : `Start Stage ${stage}`}
           </PrimaryButton>
         </div>
@@ -924,11 +940,14 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
       description: 'Judges mark X on the trunk numbers they select. Votes are counted per participant.',
       showLimit: round1Stage !== 3,
       defaultLimit: round1Stage === 1 ? 20 : round1Stage === 2 ? 5 : 1,
+      missingTrunkCount: division.groupId
+        ? category?.groups?.find((g) => g.id === division.groupId)?.missingTrunkCount ?? 0
+        : category?.missingTrunkCount ?? 0,
       participants: previousIds.map((id) => dash.eligibleParticipants.find((person) => person.id === id)).filter(Boolean),
       groups: division.groupId ? [] : (category?.groups || []).filter((g) => g.eligibleCount > 0),
       onConfirm: (opts) =>
         run(
-          () => apiClient.openLiveHeat(competition.id, { round: 1, stage: round1Stage, categoryId: division.categoryId, groupId: division.groupId || opts.groupId || undefined, selectionLimit: opts.selectionLimit }),
+          () => apiClient.openLiveHeat(competition.id, { round: 1, stage: round1Stage, categoryId: division.categoryId, groupId: division.groupId || opts.groupId || undefined, selectionLimit: opts.selectionLimit, allowMissingTrunk: opts.allowMissingTrunk }),
           `Form 1 for ${division.categoryName} is now on the judges’ screens.`
         ).then((ok) => ok && setModal(null)),
     });

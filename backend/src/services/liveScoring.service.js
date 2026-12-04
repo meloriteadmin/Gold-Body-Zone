@@ -918,7 +918,7 @@ async function buildRound1Heat(tx, competition, body) {
   }
   const regs = await eligibleIdsForDivision(tx, competition.id, category, groupId);
   const missing = regs.filter((r) => r.trunkNumber == null);
-  if (missing.length) {
+  if (missing.length && body.allowMissingTrunk !== true) {
     throw new HttpError(
       400,
       `${missing.length} confirmed participant(s) in ${category.name} have no trunk number (${missing
@@ -927,17 +927,18 @@ async function buildRound1Heat(tx, competition, body) {
         .join(', ')}${missing.length > 5 ? ', …' : ''}). Assign trunk numbers in Judging Control Room → Category Line-up first.`
     );
   }
-  if (regs.length === 0) {
+  const scoredRegs = regs.filter((reg) => reg.trunkNumber != null);
+  if (scoredRegs.length === 0) {
     throw new HttpError(400, `No confirmed & paid participants in ${category.name}${group ? ` (${group.name})` : ''}.`);
   }
 
-  let participantIds = regs.map((reg) => reg.id);
+  let participantIds = scoredRegs.map((reg) => reg.id);
   if (stage > 1) {
     const prior = await tx.liveHeat.findMany({ where: { competitionId: competition.id, round: 1, categoryId, groupId, status: LIVE_HEAT_STATUS.CLOSED }, include: { submissions: true }, orderBy: { openedAt: 'asc' } });
     const previous = [...prior].reverse().find((heat) => !heat.isTiebreak && round1Stage(heat) === stage - 1);
     if (!previous) throw new HttpError(400, `Finish Stage ${stage - 1} before starting Stage ${stage}.`);
-    participantIds = advancingIds(previous, prior, new Map(regs.map((reg) => [reg.id, reg])));
-    if (participantIds.some((id) => !regs.some((reg) => reg.id === id))) throw new HttpError(400, 'A selected participant is no longer eligible. Correct the category before continuing.');
+    participantIds = advancingIds(previous, prior, new Map(scoredRegs.map((reg) => [reg.id, reg])));
+    if (participantIds.some((id) => !scoredRegs.some((reg) => reg.id === id))) throw new HttpError(400, 'A selected participant is no longer eligible. Correct the category before continuing.');
   }
   const target = Math.min(stage === 3 ? 1 : Number(body.selectionLimit || (stage === 1 ? 20 : 5)), participantIds.length);
   if (!Number.isInteger(target) || target < 1) throw new HttpError(400, 'Select a valid number of participants.');
