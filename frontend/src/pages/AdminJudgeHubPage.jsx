@@ -25,9 +25,9 @@ import { formatDate } from '../utils/formatters.js';
 import { AdminJudgeManagementPage } from './AdminJudgeManagementPage.jsx';
 
 const TABS = [
-  { key: 'board', label: 'Category Line-up', hint: 'Search, verify and assign trunk numbers by category', icon: Layers },
-  { key: 'live', label: 'Run Live Judging', hint: 'Judges, Forms 1–3 and final results', icon: Vote },
-  { key: 'classic', label: 'Classic Tools', hint: 'Previous judge workflow (advanced)', icon: Users },
+  { key: 'board', label: '1. Check in participants', hint: 'Payment, category and trunk number', icon: Layers },
+  { key: 'live', label: '2. Run judging', hint: 'Judges, rounds and winners', icon: Vote },
+  { key: 'classic', label: 'Other judge tools', hint: 'Previous workflow', icon: Users },
 ];
 
 function CompetitionPicker({ competitions, loading, onPick, tab }) {
@@ -168,10 +168,10 @@ export function AdminJudgeHubPage() {
           </div>
           <div>
             <h2 className="font-display text-2xl font-extrabold tracking-wide text-white uppercase">Judging Control Room</h2>
-            <p className="mt-0.5 text-xs text-[#A1A1AA]">Verify participants, manage judges and run Round 1 → Round 2 → Round 3 live.</p>
+            <p className="mt-0.5 text-sm text-[#A1A1AA]">Choose a competition, check in participants, then run each category’s judging stages.</p>
           </div>
         </div>
-      {competition && tab !== 'classic' && (
+      {tab !== 'classic' && (
           <div className="flex gap-2">
             <button type="button" onClick={() => loadCompetitions()} className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#1a1a1a] px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:text-white">
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
@@ -183,16 +183,20 @@ export function AdminJudgeHubPage() {
         )}
       </div>
 
+      {competition && tab !== 'classic' && <div className="rounded-xl border border-[#F15A24]/30 bg-[#F15A24]/5 p-4 text-sm text-zinc-200" role="note">
+        <strong className="text-white">Your event-day steps:</strong> 1. Set a trunk range for every category. 2. Confirm payments and assign trunk numbers. 3. Add judges. 4. Run all three stages in one category, award its places and choose its top performer. Repeat for every category, then run Round 2 ranking and Round 3 titles.
+      </div>}
+
       {competition && <div className="grid grid-cols-2 gap-2 lg:grid-cols-3" role="tablist">
         {TABS.map((t) => {
           const Icon = t.icon;
           const active = tab === t.key;
           return (
-            <button key={t.key} type="button" role="tab" aria-selected={active} onClick={() => setTab(t.key)} className={`flex items-center gap-2.5 rounded-xl border p-3 text-left transition-all ${active ? 'border-[#F15A24] bg-gradient-to-r from-[#F15A24]/20 to-[#E94B16]/5' : 'border-white/[0.08] bg-[#171717] hover:border-[#F15A24]/40'}`}>
+            <button key={t.key} type="button" role="tab" aria-selected={active} onClick={() => setTab(t.key)} className={`flex min-h-16 items-center gap-2.5 rounded-xl border p-3 text-left transition-all ${active ? 'border-[#F15A24] bg-gradient-to-r from-[#F15A24]/20 to-[#E94B16]/5' : 'border-white/[0.08] bg-[#171717] hover:border-[#F15A24]/40'}`}>
               <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-[#F15A24]' : 'text-zinc-500'}`} />
               <span className="min-w-0">
-                <span className="block truncate text-xs font-bold text-white">{t.label}</span>
-                <span className="block truncate text-[10px] text-zinc-500">{t.hint}</span>
+                <span className="block text-sm font-bold text-white">{t.label}</span>
+                <span className="block text-xs text-zinc-400">{t.hint}</span>
               </span>
             </button>
           );
@@ -222,10 +226,12 @@ export function AdminJudgeHubPage() {
           competitions={competitions}
           defaultCompetitionId={competitionId}
           onClose={() => setCreateOpen(false)}
-          onCreated={(judge, compId) => {
+          onCreated={(judge, compId, assignedCount) => {
             const comp = competitions.find((c) => c.id === compId);
-            setFlash(`Judge "${judge.name}" created for ${comp?.name || 'the competition'}. Open Live Scoring → Judges Panel to copy their private link.`);
-            if (tab === 'live' && compId !== competitionId) pick(compId);
+            setFlash(assignedCount > 1
+              ? `Judge "${judge.name}" assigned to all ${assignedCount} active competitions. Open a competition’s Judges Panel to copy its private link.`
+              : `Judge "${judge.name}" created for ${comp?.name || 'the competition'}. Open Live Scoring → Judges Panel to copy their private link.`);
+            if (tab === 'live' && compId && compId !== competitionId) pick(compId);
           }}
         />
       )}

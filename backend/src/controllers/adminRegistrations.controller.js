@@ -12,7 +12,8 @@ import {
   generateRegistrationsExcel,
 } from '../services/export.service.js';
 import { settleVerifiedPayment } from '../services/paymentSettlement.service.js';
-import { categoryMatchesMeasurements } from '../services/categoryRules.js';
+import { categoryMatchesMeasurements, categoryMatchesGender } from '../services/categoryRules.js';
+import { assertTrunkInCategoryRange } from '../services/trunkRange.service.js';
 import { HttpError } from '../utils/httpError.js';
 import {
   generateRegistrationCode,
@@ -397,7 +398,7 @@ export async function createManualRegistration(req, res, next) {
         'The selected category does not belong to this competition.'
       );
     }
-    if (!categoryMatchesMeasurements(targetCategory, validated.weightKg, validated.heightCm)) {
+    if (!categoryMatchesMeasurements(targetCategory, validated.weightKg, validated.heightCm) || !categoryMatchesGender(targetCategory, validated.gender)) {
       throw new HttpError(400, `Measurements do not fit ${targetCategory.name}. Select the matching category.`);
     }
 
@@ -491,6 +492,7 @@ export async function createManualRegistration(req, res, next) {
         throw new HttpError(400, 'Trunk number must be a positive whole number.');
       }
       const trunkNumberToAssign = requestedTrunk ?? existing?.trunkNumber ?? undefined;
+      if (trunkNumberToAssign != null) assertTrunkInCategoryRange(targetCategory, trunkNumberToAssign);
       if (requestedTrunk !== null) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${competition.id}))`;
         const duplicate = await tx.registration.findFirst({ where: { competitionId: competition.id, trunkNumber: requestedTrunk, ...(existing ? { NOT: { id: existing.id } } : {}) }, select: { participantName: true } });
@@ -727,6 +729,33 @@ export async function verifyRegistrationPayment(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+export async function confirmOnSitePayment(req, res, next) {
+  try {
+    const note = String(req.body?.note || '').trim().replace(/\s+/g, ' ');
+    if (note.length < 6 || note.length > 200) throw new HttpError(400, 'Enter a payment proof or reference (6–200 characters).');
+    const prisma = getPrismaClient();
+    const registration = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${req.params.id}))`;
+      const current = await tx.registration.findUnique({ where: { id: req.params.id } });
+      if (!current) throw new HttpError(404, 'Registration not found.');
+      if (current.paymentStatus === 'REFUNDED') throw new HttpError(409, 'A refunded registration cannot be marked paid here. Review its refund first.');
+      if (current.paymentStatus !== 'PAID') {
+        await tx.payment.upsert({
+          where: { registrationId: current.id },
+          create: { registrationId: current.id, status: 'PAID', paidAt: new Date(), verifiedAt: new Date(), verificationSource: `ADMIN_ONSITE:${req.admin.id}:${note}` },
+          update: { status: 'PAID', paidAt: new Date(), verifiedAt: new Date(), verificationSource: `ADMIN_ONSITE:${req.admin.id}:${note}` },
+        });
+      }
+      return tx.registration.update({
+        where: { id: current.id },
+        data: { registrationStatus: 'CONFIRMED', paymentStatus: 'PAID', paymentMethod: current.paymentMethod || 'ON_SITE' },
+        include: REGISTRATION_INCLUDE,
+      });
+    });
+    res.json({ registration: serializeRegistration(registration), message: 'Payment confirmed at venue. Participant is now eligible once a trunk number is assigned.' });
+  } catch (error) { next(error); }
 }
 
 /**

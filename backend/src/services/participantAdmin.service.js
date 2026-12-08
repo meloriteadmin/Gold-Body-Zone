@@ -1,7 +1,8 @@
 import { getPrismaClient } from '../config/prisma.js';
 import { HttpError } from '../utils/httpError.js';
 import { REGISTRATION_INCLUDE, serializeRegistration } from '../utils/serializers.js';
-import { categoryMatchesMeasurements, matchingCategory } from './categoryRules.js';
+import { categoryMatchesMeasurements, categoryMatchesGender, matchingCategory } from './categoryRules.js';
+import { assertTrunkInCategoryRange } from './trunkRange.service.js';
 
 /**
  * Admin participant verification & category board.
@@ -108,7 +109,7 @@ export async function getCompetitionCategoryBoard(competitionId) {
   const all = registrations.map(serializeWithVerification);
   const mismatch = all.filter((r) => {
     const category = competition.categories.find((c) => c.id === r.categoryId);
-    return category && !categoryMatchesMeasurements(category, r.weightKg, r.heightCm);
+    return category && (!categoryMatchesMeasurements(category, r.weightKg, r.heightCm) || !categoryMatchesGender(category, r.gender));
   });
 
   const summarize = (list) => ({
@@ -121,7 +122,7 @@ export async function getCompetitionCategoryBoard(competitionId) {
   });
 
   const categories = competition.categories.map((cat) => {
-    const inCat = all.filter((r) => r.categoryId === cat.id && !mismatch.includes(r));
+    const inCat = all.filter((r) => r.categoryId === cat.id);
     return {
       id: cat.id,
       name: cat.name,
@@ -129,6 +130,8 @@ export async function getCompetitionCategoryBoard(competitionId) {
       categoryType: cat.categoryType,
       ruleNote: cat.ruleNote || null,
       sortOrder: cat.sortOrder,
+      trunkStart: cat.trunkStart,
+      trunkEnd: cat.trunkEnd,
       summary: summarize(inCat),
       groups: (cat.groups || []).map((g) => {
         const inGroup = inCat.filter((r) => r.groupId === g.id);
@@ -140,7 +143,7 @@ export async function getCompetitionCategoryBoard(competitionId) {
   });
 
   const knownCategoryIds = new Set(competition.categories.map((c) => c.id));
-  const orphans = all.filter((r) => !knownCategoryIds.has(r.categoryId) || mismatch.includes(r));
+  const orphans = all.filter((r) => !knownCategoryIds.has(r.categoryId));
 
   return {
     competition: {
@@ -154,6 +157,7 @@ export async function getCompetitionCategoryBoard(competitionId) {
     summary: summarize(all),
     categories,
     uncategorized: orphans,
+    measurementWarnings: mismatch.map((r) => ({ id: r.id, participantName: r.participantName, categoryId: r.categoryId })),
   };
 }
 
@@ -242,8 +246,9 @@ export async function updateParticipantDetails(registrationId, body = {}) {
   if (!category) throw new HttpError(400, 'Selected category does not belong to this competition.');
   const measuredWeight = data.weightKg !== undefined ? data.weightKg : existing.weightKg;
   const measuredHeight = data.heightCm !== undefined ? data.heightCm : existing.heightCm;
-  if (!categoryMatchesMeasurements(category, measuredWeight, measuredHeight)) {
-    const match = matchingCategory(competition.categories, category, measuredWeight, measuredHeight);
+  const gender = data.gender !== undefined ? data.gender : existing.gender;
+  if (!categoryMatchesMeasurements(category, measuredWeight, measuredHeight) || !categoryMatchesGender(category, gender)) {
+    const match = matchingCategory(competition.categories, category, measuredWeight, measuredHeight, gender);
     if (!match) throw new HttpError(400, `Measurements do not fit ${category.name}. Choose a matching category or correct the measurements.`);
     category = match;
     categoryId = match.id;
@@ -289,9 +294,30 @@ export async function updateParticipantDetails(registrationId, body = {}) {
     }
   }
 
+  if (categoryId !== existing.categoryId && data.trunkNumber === undefined && existing.trunkNumber != null) {
+    if (category.trunkStart == null || existing.trunkNumber < category.trunkStart || existing.trunkNumber > category.trunkEnd) {
+      data.trunkNumber = null;
+      trunkChange = true;
+    }
+  }
+  if (data.trunkNumber != null && (trunkChange || categoryId !== existing.categoryId)) {
+    assertTrunkInCategoryRange(category, data.trunkNumber);
+  }
+
   if (Object.keys(data).length === 0) {
     const current = await prisma.registration.findUnique({ where: { id: registrationId }, include: REGISTRATION_INCLUDE });
     return serializeWithVerification(current);
+  }
+
+  const judgingFields = ['categoryId', 'groupId', 'trunkNumber', 'registrationStatus', 'weightKg', 'heightCm', 'gender'];
+  if (judgingFields.some((field) => Object.hasOwn(data, field) && data[field] !== existing[field])) {
+    const openHeat = await prisma.liveHeat.findFirst({
+      where: { competitionId: existing.competitionId, status: 'OPEN' },
+      select: { participantIds: true },
+    });
+    if (Array.isArray(openHeat?.participantIds) && openHeat.participantIds.includes(registrationId)) {
+      throw new HttpError(409, 'This participant is on the current judging form. Close or cancel the form before changing their category, measurements, trunk number or eligibility.');
+    }
   }
 
   try {
@@ -344,14 +370,18 @@ export async function updateParticipantDetails(registrationId, body = {}) {
 /**
  * Suggests the next free trunk number for a competition.
  */
-export async function getNextFreeTrunkNumber(competitionId) {
+export async function getNextFreeTrunkNumber(competitionId, categoryId) {
   const prisma = getPrismaClient();
+  const category = await prisma.competitionCategory.findUnique({ where: { id: categoryId || '' } });
+  if (!category || category.competitionId !== competitionId) throw new HttpError(400, 'Choose a category first.');
+  assertTrunkInCategoryRange(category, category.trunkStart);
   const used = await prisma.registration.findMany({
     where: { competitionId, trunkNumber: { not: null } },
     select: { trunkNumber: true },
   });
   const set = new Set(used.map((r) => r.trunkNumber));
-  let n = 1;
-  while (set.has(n)) n++;
+  let n = category.trunkStart;
+  while (set.has(n) && n <= category.trunkEnd) n++;
+  if (n > category.trunkEnd) throw new HttpError(409, `${category.name} has no free trunk numbers in ${category.trunkStart}–${category.trunkEnd}.`);
   return { nextTrunkNumber: n };
 }

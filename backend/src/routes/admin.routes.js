@@ -32,12 +32,14 @@ import {
   resendRegistrationConfirmationEmail,
   updateRegistrationStatus,
   verifyRegistrationPayment,
+  confirmOnSitePayment,
 } from '../controllers/adminRegistrations.controller.js';
 import {
   assignTrunkNumbersHandler,
   editTrunkNumberHandler,
   exportTrunkNumbersExcelHandler,
   getCompetitionTrunkNumbersHandler,
+  setCategoryTrunkRangeHandler,
 } from '../controllers/adminTrunkNumbers.controller.js';
 import {
   assignJudgeToCompetitionHandler,
@@ -67,7 +69,11 @@ import {
   resetLiveScoringHandler,
   searchParticipantsHandler,
   setRound1QualifiersHandler,
+  setRound1AdvancementsHandler,
+  setCategoryPlacementsHandler,
   setTitleAwardsHandler,
+  setAdminVoteTotalsHandler,
+  setAdminRankingHandler,
   unlockJudgeSubmissionHandler,
   updateParticipantHandler,
 } from '../controllers/liveScoring.controller.js';
@@ -161,6 +167,7 @@ router.get(
   '/competitions/:id/trunk-numbers',
   getCompetitionTrunkNumbersHandler
 );
+router.put('/competitions/:id/categories/:categoryId/trunk-range', adminSensitiveLimiter, setCategoryTrunkRangeHandler);
 router.post(
   '/competitions/:id/trunk-numbers/assign',
   adminSensitiveLimiter,
@@ -215,6 +222,7 @@ router.post(
   '/registrations/:id/verify-payment',
   verifyRegistrationPayment
 );
+router.post('/registrations/:id/confirm-onsite-payment', adminSensitiveLimiter, confirmOnSitePayment);
 router.post(
   '/registrations/:id/resend-confirmation-email',
   adminSensitiveLimiter,
@@ -252,7 +260,11 @@ router.post('/live/heats/:heatId/close', closeHeatHandler);
 router.post('/live/heats/:heatId/cancel', cancelHeatHandler);
 router.post('/live/heats/:heatId/judges/:judgeId/unlock', unlockJudgeSubmissionHandler);
 router.put('/live/competitions/:id/qualifiers', setRound1QualifiersHandler);
+router.put('/live/competitions/:id/advancements', setRound1AdvancementsHandler);
+router.put('/live/competitions/:id/category-placements', setCategoryPlacementsHandler);
 router.put('/live/competitions/:id/titles', setTitleAwardsHandler);
+router.put('/live/competitions/:id/vote-totals', setAdminVoteTotalsHandler);
+router.put('/live/competitions/:id/ranking', setAdminRankingHandler);
 router.post('/live/competitions/:id/reset', resetLiveScoringHandler);
 router.post('/live/competitions/:id/judges/:judgeId/regenerate-link', regenerateJudgeLinkHandler);
 

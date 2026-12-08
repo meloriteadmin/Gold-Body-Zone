@@ -88,6 +88,9 @@ describe('Judge Management & Initial Judging Workflow — GOLD BODY ZONE', () =>
     competition: {
       async findMany({ where = {}, include = {} }) {
         let list = [...mockCompetitions];
+        if (where.id?.in) {
+          list = list.filter((c) => where.id.in.includes(c.id));
+        }
         if (where.isPublished !== undefined) {
           list = list.filter((c) => c.isPublished === where.isPublished);
         }
@@ -467,6 +470,14 @@ describe('Judge Management & Initial Judging Workflow — GOLD BODY ZONE', () =>
       async () => createJudge({ name: 'Valid Name', email: 'invalid-email-format' }),
       (err) => err.statusCode === 400
     );
+  });
+
+  it('assigns one new judge to published and draft active competitions', async () => {
+    mockCompetitions.push({ id: 'comp-draft', name: 'Draft event', isPublished: false, isCompleted: false });
+    const judge = await createJudge({ name: 'Judge For All', competitionIds: ['comp-101', 'comp-draft'] });
+    const stored = mockJudges.find((item) => item.id === judge.id);
+    assert.equal(stored.competitionId, 'comp-101');
+    assert.deepEqual(stored.assignments.create.map((item) => item.competitionId), ['comp-101', 'comp-draft']);
   });
 
   // -------------------------------------------------------------
