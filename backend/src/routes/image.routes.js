@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { Router } from 'express';
 import { getPrismaClient } from '../config/prisma.js';
 import { findAdminSession } from '../services/localAuth.service.js';
@@ -28,9 +29,14 @@ router.get('/:folder/:name', async (req, res, next) => {
       if (!avatar) throw new HttpError(404, 'Image not found.');
     }
     if (!publicImage && !session) throw new HttpError(404, 'Image not found.');
-    res.setHeader('Content-Type', mime);
-    res.setHeader('Cache-Control', publicImage ? 'public, max-age=3600' : 'private, no-store');
-    res.sendFile(filename);
+    // The configured upload directory can itself be hidden, for example .local/uploads.
+    res.sendFile(path.basename(filename), {
+      root: path.dirname(filename),
+      headers: {
+        'Content-Type': mime,
+        'Cache-Control': publicImage ? 'public, max-age=3600' : 'private, no-store',
+      },
+    });
   } catch (err) { next(err); }
 });
 

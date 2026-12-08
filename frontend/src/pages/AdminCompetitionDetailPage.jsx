@@ -23,7 +23,9 @@ import {
   Pencil,
   RefreshCw,
   Search,
+  Trash2,
   Upload,
+  UserPlus,
   Users,
   X,
   Layers,
@@ -32,6 +34,7 @@ import { CategoryBreakdownPanel } from '../components/admin/CategoryBreakdownPan
 import { ParticipantEditModal } from '../components/admin/ParticipantEditModal.jsx';
 import { CompetitionFormModal } from '../components/admin/CompetitionFormModal.jsx';
 import { EventPhotosManager } from '../components/admin/EventPhotosManager.jsx';
+import { ManualRegistrationModal } from '../components/admin/ManualRegistrationModal.jsx';
 import { RegistrationDetailModal } from '../components/admin/RegistrationDetailModal.jsx';
 import { StatusBadge } from '../components/common/StatusBadge.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -40,10 +43,13 @@ import {
   getCompetitionPoster,
   getCompetitionStatus,
   getRegistrationStatus,
+  isCurrentCompetition,
   isDeadlineClosed,
   isPastEvent,
 } from '../utils/competitionHelpers.js';
 import { formatDate, formatDateTime, formatFee } from '../utils/formatters.js';
+
+const REGISTRATIONS_PER_PAGE = 15;
 
 export function AdminCompetitionDetailPage() {
   const { id } = useParams();
@@ -51,14 +57,13 @@ export function AdminCompetitionDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') || 'registrations';
 
-  const { accessToken } = useAuth();
+  const { accessToken, adminProfile } = useAuth();
   const [competition, setCompetition] = useState(null);
   const [registrations, setRegistrations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-  const [judgingFinished, setJudgingFinished] = useState(false);
 
   // Modals
   const [modalOpen, setModalOpen] = useState(false);
@@ -77,7 +82,9 @@ export function AdminCompetitionDetailPage() {
   const [regGroupFilter, setRegGroupFilter] = useState('');
   const [regPayFilter, setRegPayFilter] = useState('');
   const [regStatusFilter, setRegStatusFilter] = useState('');
-  const [selectedReg, setSelectedReg] = useState(null);
+  const [selectedRegId, setSelectedRegId] = useState(null);
+  const [manualRegistrationOpen, setManualRegistrationOpen] = useState(false);
+  const [registrationPage, setRegistrationPage] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
@@ -86,7 +93,6 @@ export function AdminCompetitionDetailPage() {
   const [payStatusFilter, setPayStatusFilter] = useState('');
 
   // Trunk Numbers state
-  const [assigningTrunkNumbers, setAssigningTrunkNumbers] = useState(false);
   const [exportingTrunkNumbers, setExportingTrunkNumbers] = useState(false);
   const [editingTrunkId, setEditingTrunkId] = useState(null);
   const [inlineTrunkVal, setInlineTrunkVal] = useState('');
@@ -140,6 +146,18 @@ export function AdminCompetitionDetailPage() {
     return () => window.removeEventListener('admin-data-changed', refresh);
   }, [loadCompetition]);
 
+  useEffect(() => {
+    if (activeTab !== 'registrations') return undefined;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) loadCompetition({ silent: true });
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [activeTab, loadCompetition]);
+
+  useEffect(() => {
+    setRegistrationPage(1);
+  }, [id, regSourceFilter, regSearch, regCatFilter, regGroupFilter, regPayFilter, regStatusFilter]);
+
   const setTab = (tab) => {
     setSearchParams({ tab });
   };
@@ -183,6 +201,8 @@ export function AdminCompetitionDetailPage() {
   const handleTogglePublish = async () => {
     if (!competition) return;
     const nextPublished = !competition.isPublished;
+    if (!nextPublished && !window.confirm(`Remove ${competition.name} from the public website?`)) return;
+
     setActionLoading(true);
     setError('');
     try {
@@ -193,11 +213,27 @@ export function AdminCompetitionDetailPage() {
       );
       setCompetition((prev) => ({ ...prev, ...res.competition }));
       setSuccessMsg(
-        `Competition successfully ${nextPublished ? 'published' : 'unpublished'}.`
+        nextPublished ? 'Competition is visible on the website.' : 'Competition removed from the website.'
       );
       setTimeout(() => setSuccessMsg(''), 4000);
     } catch (err) {
       setError(err.message || 'Failed to update publication status.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteDraft = async () => {
+    if (!competition || compStatus !== 'Draft' || stats.total > 0 || actionLoading) return;
+    if (!window.confirm(`Permanently delete the draft “${competition.name}”?`)) return;
+
+    setActionLoading(true);
+    setError('');
+    try {
+      await apiClient.deleteCompetition(accessToken, competition.id);
+      navigate('/admin/competitions?view=other', { replace: true });
+    } catch (err) {
+      setError(err.message || 'Failed to delete draft.');
     } finally {
       setActionLoading(false);
     }
@@ -304,11 +340,8 @@ export function AdminCompetitionDetailPage() {
     }
   };
 
-  const handleToggleCompletion = async () => {
-    if (!competition) return;
-    const nextCompleted = !competition.isCompleted;
-
-    if (nextCompleted && !window.confirm('Finish this competition? Do this after judging is complete. It will leave Judging and move to History.')) return;
+  const handleReopenCompetition = async () => {
+    if (!competition?.isCompleted) return;
 
     setActionLoading(true);
     setError('');
@@ -316,14 +349,10 @@ export function AdminCompetitionDetailPage() {
       const res = await apiClient.toggleCompetitionCompletion(
         accessToken,
         competition.id,
-        nextCompleted
+        false
       );
       setCompetition((prev) => ({ ...prev, ...res.competition }));
-      setSuccessMsg(
-        nextCompleted
-          ? 'Competition marked as Completed and moved to History.'
-          : 'Competition reopened.'
-      );
+      setSuccessMsg('Competition reopened.');
       setTimeout(() => setSuccessMsg(''), 4000);
     } catch (err) {
       setError(err.message || 'Failed to update completion status.');
@@ -407,10 +436,6 @@ export function AdminCompetitionDetailPage() {
     () => regStatus === 'Closed',
     [regStatus]
   );
-  const canAssignTrunkNumbers = useMemo(
-    () => isRegClosed && !isCompleted,
-    [isRegClosed, isCompleted]
-  );
   const deadlinePassed = useMemo(
     () =>
       Boolean(
@@ -476,11 +501,12 @@ export function AdminCompetitionDetailPage() {
         const nameMatch = reg.participantName?.toLowerCase().includes(query);
         const emailMatch = reg.email?.toLowerCase().includes(query);
         const codeMatch = reg.registrationCode?.toLowerCase().includes(query);
+        const phoneMatch = reg.mobileNumber?.includes(query);
         const trunkMatch =
           reg.trunkNumber !== null &&
           reg.trunkNumber !== undefined &&
           String(reg.trunkNumber).includes(query);
-        return nameMatch || emailMatch || codeMatch || trunkMatch;
+        return nameMatch || emailMatch || codeMatch || phoneMatch || trunkMatch;
       }
       return true;
     });
@@ -493,6 +519,20 @@ export function AdminCompetitionDetailPage() {
     regStatusFilter,
     regSearch,
   ]);
+
+  const selectedReg = registrations.find((registration) => registration.id === selectedRegId);
+  const registrationPageCount = Math.max(1, Math.ceil(filteredRegistrations.length / REGISTRATIONS_PER_PAGE));
+  const displayedRegistrationPage = Math.min(registrationPage, registrationPageCount);
+  const registrationPageStart = (displayedRegistrationPage - 1) * REGISTRATIONS_PER_PAGE;
+  const displayedRegistrations = filteredRegistrations.slice(registrationPageStart, registrationPageStart + REGISTRATIONS_PER_PAGE);
+  const registrationGroups = (competition?.categories || [])
+    .filter((category) => !regCatFilter || category.id === regCatFilter)
+    .flatMap((category) => category.groups || []);
+
+  const handleRegistrationStatusUpdate = async (registrationId, status) => {
+    const { registration } = await apiClient.updateRegistrationStatus(accessToken, registrationId, status);
+    setRegistrations((current) => current.map((entry) => entry.id === registrationId ? registration : entry));
+  };
 
   const eligibleCandidates = useMemo(() => {
     return registrations.filter(
@@ -514,24 +554,6 @@ export function AdminCompetitionDetailPage() {
   const numberedConfirmedCount = confirmedPaidCandidates.filter(
     (r) => r.trunkNumber !== null && r.trunkNumber !== undefined
   ).length;
-
-  useEffect(() => {
-    if (!competition?.isPublished || !isRegClosed || isCompleted ||
-        !confirmedPaidCandidates.length || numberedConfirmedCount !== confirmedPaidCandidates.length) {
-      setJudgingFinished(false);
-      return;
-    }
-    let active = true;
-    apiClient.fetchEligibleJudgingCompetitions(accessToken)
-      .then(({ competitions }) => {
-        if (active) setJudgingFinished(
-          competitions?.some((item) => item.id === competition.id && item.judgingStatus === 'Evaluation Done') || false
-        );
-      })
-      .catch(() => { if (active) setJudgingFinished(false); });
-    return () => { active = false; };
-  }, [accessToken, competition?.id, competition?.isPublished, isRegClosed, isCompleted,
-    confirmedPaidCandidates.length, numberedConfirmedCount]);
 
   const filteredTrunkRegistrations = useMemo(() => {
     let list = [...eligibleCandidates];
@@ -558,36 +580,6 @@ export function AdminCompetitionDetailPage() {
       return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
     });
   }, [eligibleCandidates, trunkSearchQuery]);
-
-  const handleAssignTrunkNumbers = async () => {
-    if (isCompleted) {
-      setError('Trunk numbers cannot be assigned for a completed competition.');
-      return;
-    }
-    if (!isRegClosed) {
-      setError('Trunk numbers can only be bulk assigned after registration has closed.');
-      return;
-    }
-
-    setAssigningTrunkNumbers(true);
-    setError('');
-    setSuccessMsg('');
-    try {
-      const res = await apiClient.assignTrunkNumbers(accessToken, competition.id);
-      setSuccessMsg(
-        res.message ||
-          (res.newlyAssignedCount > 0
-            ? `Successfully assigned trunk numbers to ${res.newlyAssignedCount} candidate(s).`
-            : 'All eligible candidates already have trunk numbers assigned.')
-      );
-      await loadCompetition();
-      setTab('trunk-numbers');
-    } catch (err) {
-      setError(err.message || 'Failed to assign trunk numbers.');
-    } finally {
-      setAssigningTrunkNumbers(false);
-    }
-  };
 
   const handleStartInlineEdit = (candidate) => {
     setEditingTrunkId(candidate.id);
@@ -727,9 +719,22 @@ export function AdminCompetitionDetailPage() {
       {/* Detail Modal */}
       {selectedReg && (
         <RegistrationDetailModal
-          registration={selectedReg}
-          isOpen={Boolean(selectedReg)}
-          onClose={() => setSelectedReg(null)}
+          registration={{ ...selectedReg, competition }}
+          canManageRefunds={!isCompleted && adminProfile?.role === 'SUPER_ADMIN'}
+          onUpdateStatus={isCompleted ? undefined : handleRegistrationStatusUpdate}
+          onClose={() => setSelectedRegId(null)}
+        />
+      )}
+      {manualRegistrationOpen && isCurrentCompetition(competition) && (
+        <ManualRegistrationModal
+          isOpen
+          competitions={[competition]}
+          selectedCompetitionId={competition.id}
+          onClose={() => setManualRegistrationOpen(false)}
+          onSuccess={(registration) => {
+            setSuccessMsg(`Registered ${registration.participantName} (${registration.registrationCode}).`);
+            setCatRefreshKey((current) => current + 1);
+          }}
         />
       )}
 
@@ -834,11 +839,17 @@ export function AdminCompetitionDetailPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <button
           type="button"
-          onClick={() => navigate('/admin/competitions')}
+          onClick={() => {
+            if (isCompleted) {
+              navigate('/admin/history');
+            } else {
+              navigate(isCurrentCompetition(competition) ? '/admin/competitions' : '/admin/competitions?view=other');
+            }
+          }}
           className="inline-flex items-center gap-2 text-xs font-semibold text-[#A1A1AA] transition-colors hover:text-white"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to Competitions
+          {isCompleted ? 'Back to History' : 'Back to Competitions'}
         </button>
 
         {/* State-Sensitive Actions */}
@@ -913,62 +924,40 @@ export function AdminCompetitionDetailPage() {
               </button>
             ))}
 
-          {/* Only older hidden competitions need a manual visibility action. */}
-          {!competition.isCompleted && !competition.isPublished && (
+          {isCompleted ? (
+            <button
+              type="button"
+              onClick={handleReopenCompetition}
+              disabled={actionLoading}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-[#A1A1AA] transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Mark as In-Progress
+            </button>
+          ) : (
             <button
               type="button"
               onClick={handleTogglePublish}
               disabled={actionLoading}
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#222222] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/5 disabled:opacity-50"
             >
-              <Eye className="h-3.5 w-3.5 text-emerald-400" />
-              Show on Website
+              {competition.isPublished ? (
+                <><EyeOff className="h-3.5 w-3.5 text-amber-400" />Remove from Website</>
+              ) : (
+                <><Eye className="h-3.5 w-3.5 text-emerald-400" />Show on Website</>
+              )}
             </button>
           )}
 
-          {/* Mark Completed / Reopen */}
-          <button
-            type="button"
-            onClick={handleToggleCompletion}
-            disabled={actionLoading || (!isCompleted && (!isRegClosed || (confirmedPaidCandidates.length > 0 && !judgingFinished)))}
-            title={!isCompleted && !isRegClosed
-              ? 'Close registrations before completing the competition.'
-              : !isCompleted && confirmedPaidCandidates.length > 0 && !judgingFinished
-                ? 'Finish judging before completing the competition.'
-                : 'Move this competition to History.'}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors disabled:opacity-50 ${
-              competition.isCompleted
-                ? 'border-white/10 bg-white/5 text-[#A1A1AA] hover:bg-white/10 hover:text-white'
-                : 'border-blue-500/30 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20'
-            }`}
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            {competition.isCompleted
-              ? 'Mark as In-Progress'
-              : 'Mark as Completed'}
-          </button>
-
-          {/* Assign Trunk Numbers Button */}
-          {canAssignTrunkNumbers && confirmedPaidCandidates.length > 0 && numberedConfirmedCount < confirmedPaidCandidates.length && (
+          {compStatus === 'Draft' && stats.total === 0 && (
             <button
-            type="button"
-            onClick={handleAssignTrunkNumbers}
-            disabled={actionLoading || assigningTrunkNumbers}
-            title={
-              isCompleted
-                ? 'Trunk numbers cannot be assigned for a completed competition.'
-                : !isRegClosed
-                  ? 'Trunk numbers can only be bulk assigned after registration has closed.'
-                  : 'Bulk assign trunk numbers to all eligible confirmed & paid candidates.'
-            }
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#F15A24]/40 bg-[#F15A24]/15 px-3 py-2 text-xs font-bold text-[#F15A24] transition-colors hover:bg-[#F15A24]/25 disabled:opacity-50"
-          >
-            {assigningTrunkNumbers ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Hash className="h-3.5 w-3.5" />
-            )}
-            <span>Assign Trunk Numbers</span>
+              type="button"
+              onClick={handleDeleteDraft}
+              disabled={actionLoading || uploadingDirectPhotos}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete Draft
             </button>
           )}
         </div>
@@ -977,17 +966,15 @@ export function AdminCompetitionDetailPage() {
       {!isCompleted && (
         <div className="rounded-xl border border-white/10 bg-[#222222] px-4 py-3 text-xs text-zinc-300">
           {!competition.isPublished
-            ? 'This older competition is hidden. Choose Show on Website to make it public.'
+            ? 'This competition is hidden from the public website.'
             : !isRegClosed
               ? 'Visible on the public website. Close registrations when entries are finished; the public page will show Registration Closed.'
               : confirmedPaidCandidates.length === 0
                 ? 'Registration is closed and remains visible publicly. Confirm paid participants before assigning trunk numbers.'
                 : numberedConfirmedCount < confirmedPaidCandidates.length
-                  ? 'Registration is closed. Assign trunk numbers to all confirmed, paid participants, then open Judging.'
-                  : judgingFinished
-                    ? 'Judging is complete. You can now mark this competition completed and move it to History.'
-                    : 'Ready for Judging. Complete the judging work before marking this competition completed.'}
-          {competition.isPublished && isRegClosed && confirmedPaidCandidates.length > 0 && numberedConfirmedCount === confirmedPaidCandidates.length && (
+                  ? 'Registration is closed. Add any missing trunk numbers in the Trunk Numbers tab before judging.'
+                  : 'Registration is closed. Manage scoring and completion in the Judging Control Room.'}
+          {isRegClosed && confirmedPaidCandidates.length > 0 && numberedConfirmedCount === confirmedPaidCandidates.length && (
             <button type="button" onClick={() => navigate('/admin/judge')} className="ml-2 font-bold text-[#F15A24] hover:underline">
               Open Judging →
             </button>
@@ -1242,52 +1229,71 @@ export function AdminCompetitionDetailPage() {
               </div>
             </div>
 
-            {/* Export Registrations Dropdown */}
-            <div className="relative">
+            <div className="flex flex-wrap items-center gap-2">
+              {isCurrentCompetition(competition) && (
+                <button
+                  type="button"
+                  onClick={() => setManualRegistrationOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#e94b16] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#F15A24]"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Manual Registration
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setExportOpen((prev) => !prev)}
-                disabled={exporting || filteredRegistrations.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#222222] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#F15A24]/40 hover:text-white disabled:opacity-50"
+                onClick={() => loadCompetition()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#222222] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#F15A24]/40"
               >
-                {exporting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F15A24]" />
-                ) : (
-                  <Download className="h-3.5 w-3.5 text-[#F15A24]" />
-                )}
-                <span>{exporting ? 'Exporting...' : 'Export Registrations'}</span>
-                <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+                <RefreshCw className="h-3.5 w-3.5" />
+                Refresh
               </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setExportOpen((prev) => !prev)}
+                  disabled={exporting || filteredRegistrations.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#222222] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#F15A24]/40 hover:text-white disabled:opacity-50"
+                >
+                  {exporting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F15A24]" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5 text-[#F15A24]" />
+                  )}
+                  <span>{exporting ? 'Exporting...' : 'Export Registrations'}</span>
+                  <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+                </button>
 
-              {exportOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-20"
-                    onClick={() => setExportOpen(false)}
-                  />
-                  <div className="absolute right-0 z-30 mt-2 w-56 rounded-xl border border-white/10 bg-[#222222] p-1.5 shadow-2xl backdrop-blur-md">
-                    <p className="px-3 py-1.5 text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
-                      Export Format ({regSourceFilter === 'ALL' ? 'All' : regSourceFilter === 'ONLINE' ? 'Online' : 'Manual'})
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => handleExport('xlsx')}
-                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-[#F15A24]/15 hover:text-[#F15A24]"
-                    >
-                      <FileSpreadsheet className="h-4 w-4 text-emerald-400" />
-                      <span>Excel Spreadsheet (.xlsx)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleExport('csv')}
-                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-[#F15A24]/15 hover:text-[#F15A24]"
-                    >
-                      <FileText className="h-4 w-4 text-blue-400" />
-                      <span>CSV Document (.csv)</span>
-                    </button>
-                  </div>
-                </>
-              )}
+                {exportOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-20"
+                      onClick={() => setExportOpen(false)}
+                    />
+                    <div className="absolute right-0 z-30 mt-2 w-56 rounded-xl border border-white/10 bg-[#222222] p-1.5 shadow-2xl backdrop-blur-md">
+                      <p className="px-3 py-1.5 text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
+                        Export Format ({regSourceFilter === 'ALL' ? 'All' : regSourceFilter === 'ONLINE' ? 'Online' : 'Manual'})
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleExport('xlsx')}
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-[#F15A24]/15 hover:text-[#F15A24]"
+                      >
+                        <FileSpreadsheet className="h-4 w-4 text-emerald-400" />
+                        <span>Excel Spreadsheet (.xlsx)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExport('csv')}
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-[#F15A24]/15 hover:text-[#F15A24]"
+                      >
+                        <FileText className="h-4 w-4 text-blue-400" />
+                        <span>CSV Document (.csv)</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1299,14 +1305,17 @@ export function AdminCompetitionDetailPage() {
                 type="text"
                 value={regSearch}
                 onChange={(e) => setRegSearch(e.target.value)}
-                placeholder="Search participant, email, ID..."
+                placeholder="Search name, email, phone, or ID"
                 className="h-10 w-full rounded-xl border border-white/10 bg-[#222222] pr-3 pl-9 text-xs text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none"
               />
             </div>
 
             <select
               value={regCatFilter}
-              onChange={(e) => setRegCatFilter(e.target.value)}
+              onChange={(event) => {
+                setRegCatFilter(event.target.value);
+                setRegGroupFilter('');
+              }}
               className="h-10 rounded-xl border border-white/10 bg-[#222222] px-3 text-xs text-white focus:border-[#F15A24] focus:outline-none"
             >
               <option value="">All Categories</option>
@@ -1317,6 +1326,17 @@ export function AdminCompetitionDetailPage() {
               ))}
             </select>
 
+            {registrationGroups.length > 0 && (
+              <select
+                value={regGroupFilter}
+                onChange={(event) => setRegGroupFilter(event.target.value)}
+                className="h-10 rounded-xl border border-white/10 bg-[#222222] px-3 text-xs text-white focus:border-[#F15A24] focus:outline-none"
+              >
+                <option value="">All Groups</option>
+                {registrationGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+              </select>
+            )}
+
             <select
               value={regPayFilter}
               onChange={(e) => setRegPayFilter(e.target.value)}
@@ -1326,6 +1346,7 @@ export function AdminCompetitionDetailPage() {
               <option value="PAID">Paid</option>
               <option value="PENDING">Pending</option>
               <option value="FAILED">Failed</option>
+              <option value="REFUNDED">Refunded</option>
             </select>
 
             <select
@@ -1380,7 +1401,7 @@ export function AdminCompetitionDetailPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.06]">
-                    {filteredRegistrations.map((reg) => (
+                    {displayedRegistrations.map((reg) => (
                       <tr
                         key={reg.id}
                         className={`transition-colors ${
@@ -1530,7 +1551,7 @@ export function AdminCompetitionDetailPage() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setSelectedReg(reg)}
+                                onClick={() => setSelectedRegId(reg.id)}
                                 className="rounded-lg border border-white/10 bg-[#222222] px-2.5 py-1.5 text-xs font-semibold text-zinc-300 transition-colors hover:text-white"
                               >
                                 Details
@@ -1542,6 +1563,15 @@ export function AdminCompetitionDetailPage() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {registrationPageCount > 1 && (
+              <div className="flex items-center justify-between gap-2 border-t border-white/10 px-4 py-3 text-xs text-zinc-400">
+                <span>Page {displayedRegistrationPage} of {registrationPageCount}</span>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setRegistrationPage(displayedRegistrationPage - 1)} disabled={displayedRegistrationPage === 1} className="rounded-lg border border-white/10 px-3 py-1.5 text-white disabled:opacity-40">Previous</button>
+                  <button type="button" onClick={() => setRegistrationPage(displayedRegistrationPage + 1)} disabled={displayedRegistrationPage === registrationPageCount} className="rounded-lg border border-white/10 px-3 py-1.5 text-white disabled:opacity-40">Next</button>
+                </div>
               </div>
             )}
           </div>
@@ -1739,33 +1769,7 @@ export function AdminCompetitionDetailPage() {
               </div>
             </div>
 
-            {/* Actions: Assign Button & Export Button */}
             <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={handleAssignTrunkNumbers}
-                disabled={assigningTrunkNumbers || !canAssignTrunkNumbers}
-                title={
-                  isCompleted
-                    ? 'Trunk numbers cannot be assigned for a completed competition.'
-                    : !isRegClosed
-                      ? 'Bulk trunk number assignment is enabled only after registration has closed.'
-                      : 'Bulk assign trunk numbers to all eligible confirmed & paid candidates.'
-                }
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold uppercase transition-all ${
-                  canAssignTrunkNumbers
-                    ? 'bg-gradient-to-r from-[#F15A24] to-[#E94B16] text-white shadow-md shadow-[#F15A24]/20 hover:brightness-110'
-                    : 'border border-white/10 bg-[#222222] text-zinc-500 cursor-not-allowed opacity-60'
-                }`}
-              >
-                {assigningTrunkNumbers ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Hash className="h-4 w-4" />
-                )}
-                <span>Assign Trunk Numbers</span>
-              </button>
-
               <button
                 type="button"
                 onClick={handleExportTrunkNumbers}
@@ -1787,15 +1791,6 @@ export function AdminCompetitionDetailPage() {
               <CheckCircle2 className="h-4 w-4 shrink-0 text-blue-400" />
               <span>
                 This competition is marked as <strong>Completed</strong>. Trunk number assignment is finalized and locked.
-              </span>
-            </div>
-          )}
-
-          {!isRegClosed && !isCompleted && (
-            <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs font-medium text-amber-200">
-              <Clock className="h-4 w-4 shrink-0 text-amber-400" />
-              <span>
-                Registration is currently <strong>{regStatus}</strong>. Bulk trunk number assignment can only be initiated after registration has closed.
               </span>
             </div>
           )}

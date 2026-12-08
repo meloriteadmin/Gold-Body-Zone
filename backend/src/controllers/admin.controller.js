@@ -54,6 +54,7 @@ export async function getDashboardOverview(req, res, next) {
       }),
       prisma.competition.count({ where: { isCompleted: true } }),
       prisma.competition.findMany({
+        where: { isCompleted: false },
         include: ADMIN_COMPETITION_INCLUDE,
         orderBy: [{ createdAt: 'asc' }],
       }),

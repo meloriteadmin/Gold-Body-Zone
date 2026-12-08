@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
 import { AdminLayout } from '../components/admin/AdminLayout.jsx';
 import { ProtectedAdminRoute } from '../components/auth/ProtectedAdminRoute.jsx';
 import { PublicLayout } from '../components/public/PublicLayout.jsx';
@@ -18,7 +18,6 @@ import { JudgeScoringPage } from '../pages/JudgeScoringPage.jsx';
 import { JudgeSessionPage } from '../pages/JudgeSessionPage.jsx';
 import { ManageCompetitionsPage } from '../pages/ManageCompetitionsPage.jsx';
 import { PublicHomePage } from '../pages/PublicHomePage.jsx';
-import { RegistrationsPage } from '../pages/RegistrationsPage.jsx';
 import { TermsPage } from '../pages/TermsPage.jsx';
 
 function ScrollToTop() {
@@ -37,6 +36,15 @@ function AdminPortalScope() {
       <Outlet />
     </AuthProvider>
   );
+}
+
+function LegacyRegistrationsRedirect() {
+  const [searchParams] = useSearchParams();
+  const competitionId = searchParams.get('competitionId');
+  const destination = competitionId
+    ? '/admin/competitions/' + encodeURIComponent(competitionId) + '?tab=registrations'
+    : '/admin/competitions';
+  return <Navigate to={destination} replace />;
 }
 
 export function AppRouter() {
@@ -71,7 +79,7 @@ export function AppRouter() {
               <Route index element={<DashboardOverviewPage />} />
               <Route path="competitions" element={<ManageCompetitionsPage />} />
               <Route path="competitions/:id" element={<AdminCompetitionDetailPage />} />
-              <Route path="registrations" element={<RegistrationsPage />} />
+              <Route path="registrations" element={<LegacyRegistrationsRedirect />} />
               <Route path="history" element={<HistoryPage />} />
               <Route path="judge" element={<AdminJudgeHubPage />} />
               <Route path="profile" element={<AdminProfilePage />} />
