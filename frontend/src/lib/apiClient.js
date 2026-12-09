@@ -684,8 +684,8 @@ export const apiClient = {
   setCategoryPlacements: (competitionId, categoryId, groupId, registrationIds) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-placements`, {
     method: 'PUT', body: { categoryId, groupId, registrationIds },
   }),
-  setLiveVoteTotals: (competitionId, heatId, totals, reason) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/vote-totals`, {
-    method: 'PUT', body: { heatId, totals, reason },
+  setLiveVoteTotals: (competitionId, heatId, totals, reason, title = null) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/vote-totals`, {
+    method: 'PUT', body: { heatId, totals, reason, ...(title ? { title } : {}) },
   }),
   setLiveRanking: (competitionId, heatId, orderedIds, reason) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/ranking`, {
     method: 'PUT', body: { heatId, orderedIds, reason },
