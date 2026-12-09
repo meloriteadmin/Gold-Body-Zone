@@ -15,6 +15,7 @@ import { settleVerifiedPayment } from '../services/paymentSettlement.service.js'
 import { categoryMatchesMeasurements, categoryMatchesGender } from '../services/categoryRules.js';
 import { assertTrunkInCategoryRange } from '../services/trunkRange.service.js';
 import { HttpError } from '../utils/httpError.js';
+import { checkAgeEligibility } from '../utils/ageEligibility.js';
 import {
   generateRegistrationCode,
   validatePublicRegistration,
@@ -308,20 +309,6 @@ export async function resendRegistrationConfirmationEmail(req, res, next) {
   }
 }
 
-function validateCompetitionAgeEligibility(ageEligibility, participantAge) {
-  if (!ageEligibility) return;
-  const aboveMatch = /\babove\s+(\d+)\b/i.exec(ageEligibility);
-  if (aboveMatch) {
-    const threshold = Number.parseInt(aboveMatch[1], 10);
-    if (participantAge <= threshold) {
-      throw new HttpError(
-        400,
-        `Ineligible: ${ageEligibility} (participant must be above ${threshold} years).`
-      );
-    }
-  }
-}
-
 export async function createManualRegistration(req, res, next) {
   try {
     const prisma = getPrismaClient();
@@ -384,10 +371,8 @@ export async function createManualRegistration(req, res, next) {
 
     const validated = validatePublicRegistration(req.body, competition);
 
-    validateCompetitionAgeEligibility(
-      competition.ageEligibility,
-      validated.age
-    );
+    const ageCheck = checkAgeEligibility(competition.ageEligibility, validated.age, competition.competitionType);
+    if (!ageCheck.eligible) throw new HttpError(400, ageCheck.message);
 
     const targetCategory = competition.categories.find(
       (c) => c.id === validated.categoryId

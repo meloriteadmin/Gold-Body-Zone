@@ -15,6 +15,7 @@ import {
 import { settleVerifiedPayment } from '../services/paymentSettlement.service.js';
 import { checkEnquiryRateLimit } from '../utils/enquiryRateLimiter.js';
 import { HttpError } from '../utils/httpError.js';
+import { checkAgeEligibility } from '../utils/ageEligibility.js';
 import {
   generateRegistrationCode,
   validatePublicRegistration,
@@ -54,34 +55,6 @@ const PUBLIC_REG_INCLUDE = {
   },
   payment: true,
 };
-
-function validateCompetitionAgeEligibility(ageEligibility, participantAge) {
-  if (!ageEligibility) return;
-  const aboveMatch = /\babove\s+(\d+)\b/i.exec(ageEligibility);
-  if (aboveMatch) {
-    const threshold = Number.parseInt(aboveMatch[1], 10);
-    if (participantAge <= threshold) {
-      throw new HttpError(
-        400,
-        `Eligibility requirement not met: ${ageEligibility}.`
-      );
-    }
-    return;
-  }
-
-  const minMatch = /\b(?:at least|minimum|min\.?|over)\s+(\d+)\b|\b(\d+)\+/i.exec(
-    ageEligibility
-  );
-  if (minMatch) {
-    const threshold = Number.parseInt(minMatch[1] || minMatch[2], 10);
-    if (participantAge < threshold) {
-      throw new HttpError(
-        400,
-        `Eligibility requirement not met: ${ageEligibility}.`
-      );
-    }
-  }
-}
 
 function assertDeadlineOpen(registrationDeadline) {
   if (!registrationDeadline) return;
@@ -488,19 +461,8 @@ export async function createPublicRegistration(req, res, next) {
       );
     }
 
-    validateCompetitionAgeEligibility(competition.ageEligibility, input.age);
-
-    if (
-      competition.competitionType === 'Masters' ||
-      (competition.ageEligibility && /above\s*40/i.test(competition.ageEligibility))
-    ) {
-      if (input.age <= 40) {
-        throw new HttpError(
-          400,
-          'Eligibility requirement not met: Masters competition eligibility strictly requires participant age to be above 40 years.'
-        );
-      }
-    }
+    const ageCheck = checkAgeEligibility(competition.ageEligibility, input.age, competition.competitionType);
+    if (!ageCheck.eligible) throw new HttpError(400, ageCheck.message);
 
     // Check existing record before creating a new row so retries never duplicate registrations.
     const existing = await prisma.registration.findUnique({

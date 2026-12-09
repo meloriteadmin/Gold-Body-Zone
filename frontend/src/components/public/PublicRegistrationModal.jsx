@@ -1259,23 +1259,23 @@ export function PublicRegistrationModal({
 
                       <div className="border-t border-amber-500/20 pt-2 text-xs">
                         <span className="font-semibold text-amber-300">Strict Eligibility Rule:</span>{' '}
-                        <span className="text-white">Athlete must be strictly above 40 years of age.</span>
+                        <span className="text-white">Athlete must meet {activeCompetition.ageEligibility || 'the Masters age requirement (above 40)'}.</span>
                       </div>
 
                       {age && (
                         <div className="pt-1">
-                          {Number(age) <= 40 ? (
+                          {!ageCheck.eligible ? (
                             <div className="rounded-lg border border-red-500/40 bg-red-500/15 p-2.5 text-xs font-semibold text-red-200 flex items-center gap-2">
                               <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
                               <span>
-                                Ineligible: Age must be strictly above 40 years to compete in Masters (entered: {age}).
+                                {ageCheck.message} (entered: {age}).
                               </span>
                             </div>
                           ) : (
                             <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 p-2.5 text-xs font-semibold text-emerald-200 flex items-center gap-2">
                               <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
                               <span>
-                                Eligible: Age {age} verified strictly above 40 years.
+                                Eligible: Age {age} meets the age requirement.
                               </span>
                             </div>
                           )}

@@ -354,7 +354,7 @@ export async function createCompetition(req, res, next) {
       }
     }
 
-    if (data.competitionType === 'Masters') {
+    if (data.competitionType === 'Masters' && !data.ageEligibility) {
       data.ageEligibility = 'Above 40 years of age';
     }
 
