@@ -228,7 +228,7 @@ export function CategoryBreakdownPanel({
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
                 <StatPill label="Total" value={board.summary.total} />
                 <StatPill label="Confirmed & Paid" value={board.summary.confirmedPaid} tone="emerald" />
-                <StatPill label="Pending" value={board.summary.pendingPayment} tone="amber" />
+                <StatPill label="Payment needed" value={board.summary.pendingPayment} tone="amber" />
                 <StatPill label="Cancelled" value={board.summary.cancelled} />
                 <StatPill label="Trunk No. Given" value={board.summary.withTrunk} tone="orange" />
                 <StatPill label="Verified" value={board.summary.verified} tone="blue" />
@@ -254,6 +254,7 @@ export function CategoryBreakdownPanel({
                           <p className="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
                             {TYPE_LABEL[cat.categoryType] || cat.categoryType} · {cat.gender}
                           </p>
+                          <p className="mt-1 text-xs text-zinc-300">Trunk: {cat.trunkStart != null ? `${cat.trunkStart}–${cat.trunkEnd}` : 'Set a range'}</p>
                         </div>
                         <span className="shrink-0 rounded-lg bg-white/[0.06] px-2 py-1 font-display text-xl font-extrabold text-white">
                           {cat.summary.total}
@@ -265,7 +266,7 @@ export function CategoryBreakdownPanel({
                         </span>
                         {cat.summary.pendingPayment > 0 && (
                           <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-400">
-                            {cat.summary.pendingPayment} pending
+                            {cat.summary.pendingPayment} need payment
                           </span>
                         )}
                         <span className="rounded bg-[#F15A24]/10 px-1.5 py-0.5 text-[#F15A24]">
@@ -301,6 +302,7 @@ export function CategoryBreakdownPanel({
                   {board.uncategorized.length} participant(s) belong to a category that no longer exists. Edit them to move them into a valid category.
                 </p>
               )}
+              {board.measurementWarnings?.length > 0 && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">{board.measurementWarnings.length} participant(s) have measurements outside their stored category. They remain visible in that category; open each record to correct measurements or move them automatically to a matching category.</p>}
 
               {mode === 'expand' && expandedCategory && (
                 <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#141414]">

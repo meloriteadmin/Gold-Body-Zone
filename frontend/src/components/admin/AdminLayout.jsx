@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  ClipboardList,
   Dumbbell,
   Gavel,
   History,
@@ -20,14 +19,8 @@ const NAV_ITEMS = [
   { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
   {
     to: '/admin/competitions',
-    label: 'Manage Competitions',
+    label: 'Competitions',
     icon: Trophy,
-    end: false,
-  },
-  {
-    to: '/admin/registrations',
-    label: 'Registrations',
-    icon: ClipboardList,
     end: false,
   },
   {
@@ -47,8 +40,7 @@ const NAV_ITEMS = [
 
 const ROUTE_TITLES = {
   '/admin': 'Dashboard',
-  '/admin/competitions': 'Manage Competitions',
-  '/admin/registrations': 'Registrations',
+  '/admin/competitions': 'Competitions',
   '/admin/history': 'Competition History',
   '/admin/judge': 'Judging Control Room',
   '/admin/profile': 'Admin Profile',
@@ -63,7 +55,9 @@ export function AdminLayout() {
   const { isWarningOpen, secondsRemaining, extendSession, performLogout } =
     useAdminInactivity();
 
-  const pageTitle = ROUTE_TITLES[location.pathname] || 'Admin Dashboard';
+  const pageTitle = location.pathname.startsWith('/admin/competitions/')
+    ? 'Competitions'
+    : ROUTE_TITLES[location.pathname] || 'Admin Dashboard';
 
   const handleLogout = async () => {
     await signOut();

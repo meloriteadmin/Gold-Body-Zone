@@ -153,3 +153,27 @@ describe('Live scoring — Round 3 titles', () => {
     assert.deepEqual(t.tiebreaks[0].votes.map((row) => [row.registrationId, row.votes]), [['a', 2], ['b', 1]]);
   });
 });
+
+describe('Admin result decisions', () => {
+  it('keeps judge votes visible while applying admin vote totals', () => {
+    const heat = { id: 'r1', participantIds: ['a', 'b'], selectionLimit: 1, submissions: [sub('j1', { selected: ['a'] }), sub('j2', { selected: ['a'] })] };
+    const result = computeRound1Results(heat, [heat], people, { a: 0, b: 3 });
+    assert.equal(result.rows[0].registrationId, 'b');
+    assert.equal(result.rows.find((row) => row.registrationId === 'a').judgeVotes, 2);
+  });
+
+  it('applies an admin ranking without changing judge point totals', () => {
+    const heat = { id: 'r2', participantIds: ['a', 'b'], submissions: [sub('j1', { ranks: { a: 5, b: 1 } })] };
+    const result = computeRound2Results(heat, [heat], people, ['b', 'a']);
+    assert.deepEqual(result.rows.map((row) => row.registrationId), ['b', 'a']);
+    assert.deepEqual(result.rows.map((row) => row.position), [1, 2]);
+    assert.equal(result.rows.find((row) => row.registrationId === 'a').total, 5);
+  });
+
+  it('lets admin settle a tied title vote while retaining judge counts', () => {
+    const heat = { id: 'r3', participantIds: ['a', 'b'], titles: ['Best Poser'], submissions: [sub('j1', { titles: { 'Best Poser': 'a' } }), sub('j2', { titles: { 'Best Poser': 'b' } })] };
+    const [result] = computeRound3Results(heat, people, [heat], { a: 1, b: 2 });
+    assert.equal(result.winnerId, 'b');
+    assert.equal(result.votes.find((vote) => vote.registrationId === 'b').judgeVotes, 1);
+  });
+});

@@ -89,8 +89,8 @@ export async function createJudge(payload) {
     : competitionId ? [competitionId] : [];
   if (Array.isArray(payload?.competitionIds)) {
     if (!competitionIds.length) throw new HttpError(400, 'Select at least one live competition.');
-    const live = await prisma.competition.findMany({ where: { id: { in: competitionIds }, isPublished: true, isCompleted: false }, select: { id: true } });
-    if (live.length !== competitionIds.length) throw new HttpError(400, 'One or more selected competitions are not live.');
+    const active = await prisma.competition.findMany({ where: { id: { in: competitionIds }, isCompleted: false }, select: { id: true } });
+    if (active.length !== competitionIds.length) throw new HttpError(400, 'One or more selected competitions do not exist or have ended.');
   }
 
   const judge = await prisma.judge.create({

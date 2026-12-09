@@ -5,6 +5,7 @@ import {
 } from '../utils/competitionValidation.js';
 import { HttpError } from '../utils/httpError.js';
 import { REGISTRATION_INCLUDE, serializeRegistration } from '../utils/serializers.js';
+import { assertTrunkInCategoryRange } from './trunkRange.service.js';
 
 /**
  * Checks whether automatic trunk number assignment has already been initiated for a competition.
@@ -150,12 +151,18 @@ export async function assignTrunkNumbersForCompetition(competitionId) {
       (r) => r.trunkNumber === null || r.trunkNumber === undefined
     );
 
-    let nextAvailable = 1;
+    const categories = await tx.competitionCategory.findMany({ where: { competitionId } });
+    const categoriesById = new Map(categories.map((category) => [category.id, category]));
+    const nextByCategory = new Map();
     let newlyAssignedCount = 0;
 
     for (const candidate of unassignedCandidates) {
-      while (usedNumbers.has(nextAvailable)) {
-        nextAvailable++;
+      const category = categoriesById.get(candidate.categoryId);
+      assertTrunkInCategoryRange(category, category?.trunkStart);
+      let nextAvailable = nextByCategory.get(category.id) ?? category.trunkStart;
+      while (usedNumbers.has(nextAvailable) && nextAvailable <= category.trunkEnd) nextAvailable++;
+      if (nextAvailable > category.trunkEnd) {
+        throw new HttpError(409, `${category.name} has no free trunk numbers in ${category.trunkStart}–${category.trunkEnd}. Increase its range before bulk assigning.`);
       }
 
       await tx.registration.update({
@@ -166,7 +173,7 @@ export async function assignTrunkNumbersForCompetition(competitionId) {
       usedNumbers.add(nextAvailable);
       candidate.trunkNumber = nextAvailable;
       newlyAssignedCount++;
-      nextAvailable++;
+      nextByCategory.set(category.id, nextAvailable + 1);
     }
 
     // Mark trunk numbers as assigned on competition record if not already marked
@@ -248,6 +255,9 @@ export async function editRegistrationTrunkNumber(competitionId, registrationId,
         'Registration does not belong to the specified competition.'
       );
     }
+
+    const category = await tx.competitionCategory.findUnique({ where: { id: registration.categoryId } });
+    assertTrunkInCategoryRange(category, newNumber);
 
     // If unchanged, return existing
     if (registration.trunkNumber === newNumber) {

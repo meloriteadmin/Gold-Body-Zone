@@ -55,16 +55,18 @@ const DIVISION_STATUS = {
 // Start-heat modal (Round 1 main / tie-break)
 // ---------------------------------------------------------------------------
 function StartFormModal({ config, onClose, onConfirm, busy }) {
-  const { title, description, participants = [], showLimit, defaultLimit = 20, groups = [] } = config;
+  const { title, description, participants = [], showLimit, defaultLimit = 20, groups = [], absentParticipants = [] } = config;
   const [limitMode, setLimitMode] = useState(defaultLimit ? 'custom' : 'none');
   const [limit, setLimit] = useState(defaultLimit ? String(defaultLimit) : '');
   const [groupId, setGroupId] = useState('');
+  const [confirmAbsent, setConfirmAbsent] = useState(false);
   const presets = [5, 10, 15, 20];
 
   const confirm = () => {
     const payload = {};
     if (showLimit) payload.selectionLimit = limitMode === 'none' ? null : Number(limit) || null;
     if (groupId) payload.groupId = groupId;
+    if (confirmAbsent) payload.confirmAbsent = true;
     onConfirm(payload);
   };
 
@@ -82,6 +84,11 @@ function StartFormModal({ config, onClose, onConfirm, busy }) {
           </button>
         </div>
         <div className="space-y-4 p-5">
+          {absentParticipants.length > 0 && <label className="block rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 text-sm text-amber-100">
+            <strong>{absentParticipants.length} paid participant(s) have no trunk number.</strong> Starting the competition will mark them absent and remove them from judging. Their payment records remain.
+            <span className="mt-2 block text-xs">{absentParticipants.slice(0, 6).map((person) => person.participantName).join(', ')}{absentParticipants.length > 6 ? '…' : ''}</span>
+            <span className="mt-3 flex items-center gap-2 font-semibold"><input type="checkbox" checked={confirmAbsent} onChange={(event) => setConfirmAbsent(event.target.checked)} className="h-5 w-5 accent-[#F15A24]" /> I checked the line-up. Remove people without a trunk number.</span>
+          </label>}
           {groups.length > 0 && (
             <div>
               <p className="mb-1.5 text-[10px] font-bold tracking-wider text-zinc-400 uppercase">Which participants?</p>
@@ -111,7 +118,7 @@ function StartFormModal({ config, onClose, onConfirm, busy }) {
                   className="h-8 w-32 rounded-lg border border-white/10 bg-[#222222] px-2 text-xs text-white"
                 />
               </div>
-              <p className="mt-1 text-[10px] text-zinc-500">Choose the number of participants who can advance. Enter more than 20 for a larger category.</p>
+              <p className="mt-1 text-xs text-zinc-300">This controls each judge’s form only. After the form closes, you choose exactly who advances.</p>
             </div>
           )}
           {participants.length > 0 && (
@@ -128,7 +135,7 @@ function StartFormModal({ config, onClose, onConfirm, busy }) {
         </div>
         <div className="flex justify-end gap-2 border-t border-white/[0.08] p-4">
           <GhostButton onClick={onClose}>Cancel</GhostButton>
-          <PrimaryButton onClick={confirm} disabled={busy || (showLimit && limitMode === 'custom' && !(Number(limit) >= 1))}>
+          <PrimaryButton onClick={confirm} disabled={busy || (absentParticipants.length > 0 && !confirmAbsent) || (showLimit && limitMode === 'custom' && !(Number(limit) >= 1))}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Start on judges’ screens
           </PrimaryButton>
         </div>
@@ -212,7 +219,44 @@ function OpenHeatPanel({ heat, judges, busy, onClose, onCancel, onUnlock }) {
 // ---------------------------------------------------------------------------
 // ROUND 1
 // ---------------------------------------------------------------------------
-function Round1Division({ division, category, judges, openHeat, busy, stage, onStart, onTiebreak, onQualify }) {
+function AdminVoteControls({ heatId, rows, busy, onSave }) {
+  const [totals, setTotals] = useState(() => Object.fromEntries(rows.map((row) => [row.registrationId, row.votes])));
+  const [reason, setReason] = useState('');
+  useEffect(() => { setTotals(Object.fromEntries(rows.map((row) => [row.registrationId, row.votes]))); }, [heatId, rows.map((row) => `${row.registrationId}:${row.votes}`).join(',')]);
+  return <details className="mt-4 rounded-xl border border-white/10 bg-[#222222] p-4">
+    <summary className="cursor-pointer text-sm font-bold text-white">Admin control: adjust vote totals</summary>
+    <p className="mt-2 text-xs text-zinc-300">Judge sheets remain saved. These totals determine the displayed result and are recorded with your reason.</p>
+    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+      {rows.map((row) => <label key={row.registrationId} className="flex items-center justify-between gap-3 rounded-lg bg-black/20 p-2 text-sm text-white">
+        <span>#{row.participant?.trunkNumber} {row.participant?.participantName} <small className="block text-zinc-400">Judge votes: {row.judgeVotes ?? row.votes}</small></span>
+        <input type="number" min="0" max="999" inputMode="numeric" value={totals[row.registrationId] ?? 0} onChange={(event) => setTotals((prev) => ({ ...prev, [row.registrationId]: event.target.value }))} className="h-11 w-20 rounded-lg border border-white/20 bg-[#141414] px-2 text-center text-white" aria-label={`Vote total for trunk ${row.participant?.trunkNumber}`} />
+      </label>)}
+    </div>
+    <label className="mt-3 block text-sm text-white">Reason for change<input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Record why you changed the totals" className="mt-1 h-11 w-full rounded-lg border border-white/20 bg-[#141414] px-3 text-white" /></label>
+    <PrimaryButton className="mt-3" disabled={busy || reason.trim().length < 6} onClick={() => onSave(heatId, totals, reason).then((ok) => { if (ok) setReason(''); })}>Save adjusted votes</PrimaryButton>
+  </details>;
+}
+
+function AdminRankingControls({ heatId, rows, busy, onSave }) {
+  const [order, setOrder] = useState(() => rows.map((row) => row.registrationId));
+  const [reason, setReason] = useState('');
+  useEffect(() => { setOrder(rows.map((row) => row.registrationId)); }, [heatId, rows.map((row) => row.registrationId).join(',')]);
+  const byId = new Map(rows.map((row) => [row.registrationId, row]));
+  const move = (index, step) => setOrder((prev) => { const next = [...prev]; [next[index], next[index + step]] = [next[index + step], next[index]]; return next; });
+  return <details className="mt-4 rounded-xl border border-white/10 bg-[#222222] p-4">
+    <summary className="cursor-pointer text-sm font-bold text-white">Admin control: set final ranking</summary>
+    <p className="mt-2 text-xs text-zinc-300">Move participants into final order. Judges’ points remain visible. Your reason is recorded.</p>
+    <div className="mt-3 space-y-2">{order.map((id, index) => { const row = byId.get(id); return <div key={id} className="flex items-center gap-3 rounded-lg bg-black/20 p-2 text-sm text-white">
+      <strong className="w-7">{index + 1}.</strong><span className="flex-1">#{row?.participant?.trunkNumber} {row?.participant?.participantName} <small className="text-zinc-400">· Judge points {row?.total}</small></span>
+      <button type="button" disabled={index === 0} onClick={() => move(index, -1)} className="min-h-11 rounded-lg border border-white/20 px-3 disabled:opacity-40" aria-label={`Move ${row?.participant?.participantName} up`}>↑</button>
+      <button type="button" disabled={index === order.length - 1} onClick={() => move(index, 1)} className="min-h-11 rounded-lg border border-white/20 px-3 disabled:opacity-40" aria-label={`Move ${row?.participant?.participantName} down`}>↓</button>
+    </div>; })}</div>
+    <label className="mt-3 block text-sm text-white">Reason for change<input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Record why you changed the ranking" className="mt-1 h-11 w-full rounded-lg border border-white/20 bg-[#141414] px-3 text-white" /></label>
+    <PrimaryButton className="mt-3" disabled={busy || reason.trim().length < 6} onClick={() => onSave(heatId, order, reason).then((ok) => { if (ok) setReason(''); })}>Save final ranking</PrimaryButton>
+  </details>;
+}
+
+function Round1Division({ division, category, judges, openHeat, busy, stage, round2Started, onStart, onTiebreak, onCompare, onQualify, onAdvance, onPlacements, onSaveVoteTotals }) {
   const [expanded, setExpanded] = useState(division.status === 'RESULTS_READY');
   const stageData = division.stages?.[stage - 1];
   const results = stageData?.results;
@@ -223,13 +267,22 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
     if (stageData?.rootHeatId && seenResultKey.current !== latestResultKey) setExpanded(true);
     seenResultKey.current = latestResultKey;
   }, [latestResultKey, stageData?.rootHeatId]);
-  const suggested = stage === 3 ? (division.qualifierIds.length ? division.qualifierIds : results?.suggestedQualifierIds || []) : [];
+  const suggested = stage === 3
+    ? (division.qualifierIds.length ? division.qualifierIds : results?.suggestedQualifierIds || [])
+    : (stageData?.decisionSaved ? stageData.advancementIds : results?.rows.slice(0, stageData?.target || 5).map((row) => row.registrationId) || []);
   const [picked, setPicked] = useState(() => new Set(suggested));
+  const [comparisonPicked, setComparisonPicked] = useState([]);
+  const [places, setPlaces] = useState(() => division.placementIds || []);
+  const placeGap = places.some((id, index) => Boolean(id) && index > 0 && !places[index - 1]);
+  const duplicatePlace = places.filter(Boolean).length !== new Set(places.filter(Boolean)).size;
+  const requiredPlaces = Math.min(3, results?.rows?.length || 0);
 
   useEffect(() => {
     setPicked(new Set(suggested));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stage, stageData?.rootHeatId, division.qualifierIds.join(','), (results?.suggestedQualifierIds || []).join(','), results?.tiebreakHeatIds?.length]);
+  }, [stage, stageData?.rootHeatId, division.qualifierIds.join(','), (stageData?.advancementIds || []).join(','), stageData?.decisionSaved, results?.tiebreakHeatIds?.length]);
+
+  useEffect(() => { setPlaces(division.placementIds || []); }, [division.placementIds?.join(',')]);
 
   const currentHeatOpen = openHeat?.round === 1 && openHeat.categoryId === division.categoryId && (openHeat.groupId || null) === (division.groupId || null) &&
     (openHeat.parentHeatId === stageData?.rootHeatId || (!openHeat.isTiebreak && openHeat.label?.includes(`Stage ${stage}`)));
@@ -241,15 +294,22 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
   const missing = division.groupId
     ? category?.groups?.find((g) => g.id === division.groupId)?.missingTrunkCount ?? 0
     : category?.missingTrunkCount ?? 0;
+  const measurementMismatch = division.groupId
+    ? category?.groups?.find((g) => g.id === division.groupId)?.measurementMismatchCount ?? 0
+    : category?.measurementMismatchCount ?? 0;
+  const rangeMissing = category?.trunkStart == null || category?.trunkEnd == null;
   const priorStage = stage > 1 ? division.stages?.[stage - 2] : null;
   const readyCount = stage === 1 ? eligible : (priorStage?.advancementIds?.length || 0);
-  const startBlocked = stage === 1 ? missing > 0 : !priorStage?.rootHeatId || Boolean(priorStage?.advanceError) || readyCount === 0;
+  const startBlocked = rangeMissing || measurementMismatch > 0 || (stage === 1 ? readyCount === 0 : !priorStage?.decisionSaved || Boolean(priorStage?.advanceError) || readyCount === 0);
 
   const toggle = (id) => {
     setPicked((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
-      else next.add(id);
+      else {
+        if (stage === 3) next.clear();
+        next.add(id);
+      }
       return next;
     });
   };
@@ -259,6 +319,7 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
   const tieGroups = results?.tieGroups || [];
   const qualifierChanged =
     pickedIds.length !== division.qualifierIds.length || pickedIds.some((id) => !division.qualifierIds.includes(id));
+  const advancementChanged = !stageData?.decisionSaved || pickedIds.length !== (stageData?.advancementIds || []).length || pickedIds.some((id) => !stageData?.advancementIds?.includes(id));
 
   return (
     <div className={`rounded-xl border ${stageStatus === 'IN_PROGRESS' ? 'border-amber-500/50' : 'border-white/[0.08]'} bg-[#1b1b1b]`}>
@@ -274,6 +335,8 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
           <p className="mt-0.5 text-[11px] text-zinc-500">
             {readyCount} {stage === 1 ? 'ready (confirmed, paid, trunk no.)' : `selected from Stage ${stage - 1}`}
             {stage === 1 && missing > 0 && <span className="font-semibold text-amber-400"> · {missing} without trunk number</span>}
+            {rangeMissing && <span className="font-semibold text-amber-400"> · Set this category’s trunk range in Check-in</span>}
+            {measurementMismatch > 0 && <span className="font-semibold text-amber-400"> · {measurementMismatch} need category or measurement correction in Check-in</span>}
             {stage > 1 && priorStage?.advanceError && <span className="font-semibold text-amber-400"> · Finish Stage {stage - 1} results</span>}
             {division.qualifiers.length > 0 && (
               <span className="text-emerald-400"> · Round 2: {division.qualifiers.map((q) => `#${q.trunkNumber}`).join(', ')}</span>
@@ -286,7 +349,7 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
               {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />} Results
             </GhostButton>
           )}
-          <PrimaryButton disabled={busy || Boolean(openHeat) || readyCount === 0 || startBlocked} onClick={() => onStart(division)} title={startBlocked ? (stage === 1 ? 'Assign trunk numbers first' : `Finish Stage ${stage - 1} first`) : ''}>
+          <PrimaryButton disabled={busy || Boolean(openHeat) || judges.length === 0 || readyCount === 0 || startBlocked} onClick={() => onStart(division)} title={judges.length === 0 ? 'Create a judge first' : rangeMissing ? 'Set the category trunk range in Check-in first' : measurementMismatch > 0 ? 'Correct participant categories or measurements in Check-in first' : startBlocked ? (stage === 1 ? 'Assign at least one trunk number first' : `Choose who advances from Stage ${stage - 1} first`) : ''}>
             <Play className="h-3.5 w-3.5" /> {results ? `Re-run Stage ${stage}` : `Start Stage ${stage}`}
           </PrimaryButton>
         </div>
@@ -308,18 +371,20 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
                   </GhostButton>
                 </div>
               ))}
-              <p className="text-[10px] text-zinc-500">A tie-break is optional. The highest vote totals proceed automatically; a tie at the last place is ordered by trunk number unless you re-vote it.</p>
+              <p className="text-xs text-zinc-300">A comparison is optional. You choose who advances after reviewing the votes.</p>
             </div>
           )}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
                 <tr>
-                  <th className="px-2 py-2">{stage === 3 ? 'Finalist' : 'Select'}</th>
+                  <th className="px-2 py-2">{stage === 3 ? 'Top performer' : 'Advance'}</th>
+                  <th className="px-2 py-2">Compare</th>
                   <th className="px-2 py-2">Pos.</th>
                   <th className="px-2 py-2">Trunk</th>
                   <th className="px-2 py-2">Participant</th>
-                  <th className="px-2 py-2 text-center">Votes</th>
+                  <th className="px-2 py-2 text-center">Judge votes</th>
+                  <th className="px-2 py-2 text-center">Final votes</th>
                   <th className="px-2 py-2">Marked by</th>
                   {results.tiebreakHeatIds.length > 0 && <th className="px-2 py-2 text-center">Tie-break votes</th>}
                 </tr>
@@ -328,8 +393,9 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
                 {results.rows.map((row) => (
                   <tr key={row.registrationId} className={row.eliminated ? 'opacity-50' : row.isTied ? 'bg-amber-500/[0.06]' : row.position === 1 ? 'bg-emerald-500/[0.06]' : ''}>
                     <td className="px-2 py-2">
-                      {stage === 3 ? <input type="checkbox" checked={picked.has(row.registrationId)} onChange={() => toggle(row.registrationId)} className="h-4 w-4 accent-[#F15A24]" disabled={row.eliminated} aria-label={`Select finalist trunk ${row.participant?.trunkNumber || 'unknown'}`} /> : <span className={results.rows.indexOf(row) < cutoff ? 'font-semibold text-emerald-400' : 'text-zinc-500'}>{results.rows.indexOf(row) < cutoff ? 'Selected' : 'Out'}</span>}
+                      <input type="checkbox" checked={picked.has(row.registrationId)} onChange={() => toggle(row.registrationId)} className="h-5 w-5 accent-[#F15A24]" aria-label={`${stage === 3 ? 'Choose top performer' : 'Advance'} trunk ${row.participant?.trunkNumber || 'unknown'}`} />
                     </td>
+                    <td className="px-2 py-2"><input type="checkbox" checked={comparisonPicked.includes(row.registrationId)} onChange={() => setComparisonPicked((prev) => prev.includes(row.registrationId) ? prev.filter((id) => id !== row.registrationId) : [...prev, row.registrationId])} className="h-5 w-5 accent-amber-400" aria-label={`Compare trunk ${row.participant?.trunkNumber || 'unknown'}`} /></td>
                     <td className="px-2 py-2 font-display text-lg font-bold text-white">
                       {row.eliminated ? <span className="text-xs font-bold text-red-400">OUT</span> : row.position}
                       {row.isTied && <span className="ml-1 text-[9px] font-bold text-amber-300">TIE</span>}
@@ -339,6 +405,7 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
                       <p className="font-bold text-white">{row.participant?.participantName}</p>
                       <p className="text-[10px] text-zinc-500">{row.participant?.gymName} · {row.participant?.district}</p>
                     </td>
+                    <td className="px-2 py-2 text-center font-display text-lg font-bold text-zinc-200">{row.judgeVotes}</td>
                     <td className="px-2 py-2 text-center font-display text-xl font-extrabold text-[#F15A24]">{row.votes}</td>
                     <td className="px-2 py-2">
                       <div className="flex flex-wrap gap-1">
@@ -357,17 +424,38 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
               </tbody>
             </table>
           </div>
+          <AdminVoteControls heatId={stageData.rootHeatId} rows={results.rows} busy={busy || Boolean(openHeat)} onSave={onSaveVoteTotals} />
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-[#222222] p-3">
+            <p className="flex-1 text-sm text-zinc-200">Want a fresh comparison? Tick any 2 or more boxes in the Compare column and send only them back to the judges.</p>
+            <GhostButton disabled={busy || Boolean(openHeat) || comparisonPicked.length < 2} onClick={() => onCompare(stageData.rootHeatId, comparisonPicked, results)}><Swords className="h-4 w-4" /> Compare selected</GhostButton>
+          </div>
+          {stage < 3 && <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-[#F15A24]/30 bg-[#F15A24]/5 p-4">
+            <p className="flex-1 text-sm text-white">You selected <strong>{pickedIds.length}</strong> participant(s) for Stage {stage + 1}. Judges’ votes above are guidance; your saved choice controls the next form.</p>
+            <PrimaryButton disabled={busy || Boolean(openHeat) || !advancementChanged} onClick={() => onAdvance(stageData.rootHeatId, pickedIds)}><CheckCircle2 className="h-4 w-4" /> Save who advances</PrimaryButton>
+          </div>}
           {stage === 3 && <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.06] bg-black/20 p-3">
             <Crown className="h-4 w-4 text-[#F15A24]" />
             <p className="text-xs text-zinc-300">
-              {results.leaderTie
-                ? 'Top position is tied — run a tie-break or tick the winner manually.'
-                : 'The participant with the highest votes is pre-selected for Round 2.'}
+              Choose one top performer for Round 2. You can choose any Stage 3 participant after reviewing the judges’ votes.
             </p>
             <PrimaryButton className="ml-auto" disabled={busy || (!qualifierChanged && division.qualifierIds.length > 0)} onClick={() => onQualify(division, pickedIds)}>
               <CheckCircle2 className="h-3.5 w-3.5" />
-              {pickedIds.length === 0 ? 'Clear Round 2 selection' : `Confirm ${pickedIds.length} for Round 2`}
+              {pickedIds.length === 0 ? 'Clear top performer' : 'Confirm top performer'}
             </PrimaryButton>
+          </div>}
+          {stage === 3 && <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-4">
+            <p className="text-sm font-bold text-white">Category prizes</p>
+            <p className="mt-1 text-xs text-zinc-300">Choose {requiredPlaces === 1 ? '1st place' : requiredPlaces === 2 ? '1st and 2nd place' : '1st, 2nd and 3rd place'} from the Stage 3 participants before Round 2.</p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-3">
+              {[0, 1, 2].map((index) => <label key={index} className="text-sm text-zinc-200">{index + 1}{index === 0 ? 'st' : index === 1 ? 'nd' : 'rd'} place
+                <select value={places[index] || ''} onChange={(event) => setPlaces((prev) => { const next = [...prev]; next[index] = event.target.value; if (!event.target.value) next.splice(index + 1); return next; })} disabled={index > 0 && !places[index - 1]} className="mt-1 h-11 w-full rounded-lg border border-white/20 bg-[#222222] px-2 text-white disabled:opacity-50">
+                  <option value="">No award</option>
+                  {results.rows.filter((row) => row.registrationId === places[index] || !places.includes(row.registrationId)).map((row) => <option key={row.registrationId} value={row.registrationId}>#{row.participant?.trunkNumber} {row.participant?.participantName}</option>)}
+                </select>
+              </label>)}
+            </div>
+            <PrimaryButton className="mt-3" disabled={busy || Boolean(openHeat) || placeGap || duplicatePlace || places.filter(Boolean).length !== requiredPlaces} onClick={() => onPlacements(division, places.filter(Boolean))}>Save category places</PrimaryButton>
+            {division.placementIds?.length > 0 && <GhostButton className="ml-2" disabled={busy || Boolean(openHeat) || round2Started} onClick={() => { if (window.confirm(`Clear category places for ${division.categoryName}?`)) onPlacements(division, []); }}>Clear places</GhostButton>}
           </div>}
         </div>
       )}
@@ -378,9 +466,12 @@ function Round1Division({ division, category, judges, openHeat, busy, stage, onS
 // ---------------------------------------------------------------------------
 // ROUND 2
 // ---------------------------------------------------------------------------
-function Round2Panel({ dash, busy, onStart, onTiebreak }) {
+function Round2Panel({ dash, busy, onStart, onTiebreak, onSaveRanking, onCompare }) {
   const { round2, judges, openHeat } = dash;
   const results = round2.results;
+  const pendingCategories = dash.round1.divisions.filter((division) => !division.groupId && (dash.categories.find((category) => category.id === division.categoryId)?.eligibleCount || 0) > 0 && (!division.qualifierIds.length || !division.placementIds?.length));
+  const [comparisonSelected, setComparisonSelected] = useState([]);
+  const toggleComparison = (id) => setComparisonSelected((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]);
   return (
     <div className="space-y-4">
       <SectionCard
@@ -388,11 +479,12 @@ function Round2Panel({ dash, busy, onStart, onTiebreak }) {
         subtitle="Every category winner competes in Round 2. Judges give each trunk number unique numeric points; the highest total ranks first."
         icon={Crown}
         actions={
-          <PrimaryButton disabled={busy || Boolean(openHeat) || round2.finalists.length === 0} onClick={onStart}>
+          <PrimaryButton disabled={busy || Boolean(openHeat) || round2.finalists.length === 0 || pendingCategories.length > 0} onClick={onStart}>
             <Play className="h-3.5 w-3.5" /> {results ? 'Re-run Form 2' : 'Start Form 2 (Ranking)'}
           </PrimaryButton>
         }
       >
+        {pendingCategories.length > 0 && <Banner tone="warn">Finish Round 1, save category places, and choose a top performer in: {pendingCategories.map((division) => division.categoryName).join(', ')}.</Banner>}
         {round2.finalists.length === 0 ? (
           <Banner tone="warn">No finalists yet. In Round 1, open each category’s results and press “Confirm for Round 2”.</Banner>
         ) : (
@@ -428,6 +520,7 @@ function Round2Panel({ dash, busy, onStart, onTiebreak }) {
             <table className="w-full text-left text-xs">
               <thead className="text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
                 <tr>
+                  <th className="px-2 py-2">Compare</th>
                   <th className="px-2 py-2">Position</th>
                   <th className="px-2 py-2">Trunk</th>
                   <th className="px-2 py-2">Participant</th>
@@ -445,6 +538,7 @@ function Round2Panel({ dash, busy, onStart, onTiebreak }) {
               <tbody className="divide-y divide-white/[0.05]">
                 {results.rows.map((row) => (
                   <tr key={row.registrationId} className={row.isTied ? 'bg-amber-500/[0.06]' : row.position === 1 ? 'bg-emerald-500/[0.06]' : ''}>
+                    <td className="px-2 py-2"><input type="checkbox" checked={comparisonSelected.includes(row.registrationId)} onChange={() => toggleComparison(row.registrationId)} className="h-5 w-5 accent-[#F15A24]" aria-label={`Compare trunk ${row.participant?.trunkNumber}`} /></td>
                     <td className="px-2 py-2 font-display text-xl font-extrabold text-white">
                       {row.position}{row.isTied && <span className="ml-1 text-[9px] text-amber-300">TIE</span>}
                     </td>
@@ -463,6 +557,8 @@ function Round2Panel({ dash, busy, onStart, onTiebreak }) {
               </tbody>
             </table>
           </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-[#222222] p-3"><p className="flex-1 text-sm text-zinc-200">Select any two or more participants above for another judge comparison.</p><GhostButton disabled={busy || Boolean(openHeat) || comparisonSelected.length < 2} onClick={() => onCompare(comparisonSelected, results)}><Swords className="h-4 w-4" /> Compare selected</GhostButton></div>
+          <AdminRankingControls heatId={round2.rootHeatId} rows={results.rows} busy={busy || Boolean(openHeat)} onSave={onSaveRanking} />
         </SectionCard>
       )}
     </div>
@@ -472,9 +568,10 @@ function Round2Panel({ dash, busy, onStart, onTiebreak }) {
 // ---------------------------------------------------------------------------
 // ROUND 3
 // ---------------------------------------------------------------------------
-function Round3Panel({ dash, busy, onStartForm3, onTitleTiebreak, onSaveAwards }) {
+function Round3Panel({ dash, busy, onStartForm3, onTitleTiebreak, onSaveAwards, onSaveVoteTotals }) {
   const { round2, round3, titleAwards, standardTitles, openHeat, judges = [] } = dash;
   const [formTitle, setFormTitle] = useState('');
+  const [winnerChoices, setWinnerChoices] = useState({});
   const awardedTitles = useMemo(
     () => new Set(titleAwards.map((award) => award.title.toLowerCase())),
     [titleAwards]
@@ -485,7 +582,8 @@ function Round3Panel({ dash, busy, onStartForm3, onTitleTiebreak, onSaveAwards }
   );
   const activeTitle = completedTitles.some((t) => t.toLowerCase() === formTitle.toLowerCase()) ? '' : formTitle;
   const pendingResults = round3.titleResults.filter((result) => !awardedTitles.has(result.title.toLowerCase()));
-  const winnerIds = useMemo(() => new Set(titleAwards.map((award) => award.registrationId)), [titleAwards]);
+  const winnerIds = useMemo(() => new Set(titleAwards.filter((award) => award.excludeFromFutureTitles).map((award) => award.registrationId)), [titleAwards]);
+  const [allowRepeatTitle, setAllowRepeatTitle] = useState({});
 
   const rankedPool = useMemo(
     () => round2.results?.rows.map((row) => row.participant).filter(Boolean) || round2.finalists || [],
@@ -511,10 +609,10 @@ function Round3Panel({ dash, busy, onStartForm3, onTitleTiebreak, onSaveAwards }
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
-  const confirmWinner = async (result) => {
+  const confirmWinner = async (result, registrationId) => {
     const awards = [
-      ...titleAwards.map((award) => ({ title: award.title, registrationId: award.registrationId, excludeFromFutureTitles: true })),
-      { title: result.title, registrationId: result.winnerId, excludeFromFutureTitles: true },
+      ...titleAwards.map((award) => ({ title: award.title, registrationId: award.registrationId, excludeFromFutureTitles: award.excludeFromFutureTitles })),
+      { title: result.title, registrationId, excludeFromFutureTitles: !allowRepeatTitle[result.title] },
     ];
     if (await onSaveAwards(awards)) {
       setFormTitle('');
@@ -525,7 +623,7 @@ function Round3Panel({ dash, busy, onStartForm3, onTitleTiebreak, onSaveAwards }
     if (!window.confirm(`Remove awarded title "${titleToRemove}"?`)) return;
     const awards = titleAwards
       .filter((award) => award.title.toLowerCase() !== titleToRemove.toLowerCase())
-      .map((award) => ({ title: award.title, registrationId: award.registrationId, excludeFromFutureTitles: true }));
+      .map((award) => ({ title: award.title, registrationId: award.registrationId, excludeFromFutureTitles: award.excludeFromFutureTitles }));
     await onSaveAwards(awards);
   };
 
@@ -540,6 +638,7 @@ function Round3Panel({ dash, busy, onStartForm3, onTitleTiebreak, onSaveAwards }
 
   return (
     <div className="space-y-4">
+      {!round2.results && <Banner tone="warn">Finish and reveal the Round 2 ranking before opening title votes.</Banner>}
       {pendingResults.length > 0 && (
         <SectionCard
           title="Confirm voted title winner"
@@ -567,13 +666,14 @@ function Round3Panel({ dash, busy, onStartForm3, onTitleTiebreak, onSaveAwards }
                         <div>
                           <p className="font-bold text-white">{v.participant?.participantName || 'Finalist'}</p>
                           <p className="text-[10px] text-zinc-400">
-                            <strong className="text-[#F15A24]">{v.votes}</strong> vote{v.votes === 1 ? '' : 's'}
+                            <strong className="text-[#F15A24]">{v.votes}</strong> final vote{v.votes === 1 ? '' : 's'}{v.judgeVotes !== v.votes ? ` · ${v.judgeVotes} judge votes` : ''}
                             {v.votedByJudgeIds?.length > 0 && ` (${v.votedByJudgeIds.map((jid) => judgeIndexById.get(jid) || 'J').join(', ')})`}
                           </p>
                         </div>
                       </div>
                     ))}
                   </div>
+                  <AdminVoteControls heatId={t.rootHeatId} rows={t.votes} busy={busy || Boolean(openHeat)} onSave={onSaveVoteTotals} />
                   {t.tiebreaks?.length > 0 && (
                     <div className="mt-3 rounded-lg border border-purple-500/25 bg-purple-500/10 p-2.5">
                       <p className="mb-1.5 font-bold text-purple-200">Tie-break votes</p>
@@ -594,16 +694,16 @@ function Round3Panel({ dash, busy, onStartForm3, onTitleTiebreak, onSaveAwards }
                       </PrimaryButton>
                     </div>
                   )}
-                  {!t.isTied && t.winnerId && (
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
-                      <span className="text-sm font-bold text-emerald-100">
-                        Winner: #{winnerPerson?.trunkNumber} · {winnerPerson?.participantName || 'Finalist'}
-                      </span>
-                      <PrimaryButton disabled={busy || Boolean(openHeat)} onClick={() => confirmWinner(t)}>
-                        <CheckCircle2 className="h-4 w-4" /> Confirm winner &amp; continue
-                      </PrimaryButton>
-                    </div>
-                  )}
+                  <div className="mt-3 flex flex-wrap items-end gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
+                    <label className="min-w-44 flex-1 text-sm font-semibold text-white">Admin’s title winner
+                      <select value={winnerChoices[t.title] ?? t.winnerId ?? ''} onChange={(event) => setWinnerChoices((prev) => ({ ...prev, [t.title]: event.target.value }))} className="mt-1 h-11 w-full rounded-lg border border-white/20 bg-[#222222] px-2 text-white">
+                        <option value="">Choose a participant</option>
+                        {t.votes.map((vote) => <option key={vote.registrationId} value={vote.registrationId}>#{vote.participant?.trunkNumber} {vote.participant?.participantName} · {vote.votes} votes</option>)}
+                      </select>
+                    </label>
+                    <PrimaryButton disabled={busy || Boolean(openHeat) || !(winnerChoices[t.title] ?? t.winnerId)} onClick={() => confirmWinner(t, winnerChoices[t.title] ?? t.winnerId)}><CheckCircle2 className="h-4 w-4" /> Award title</PrimaryButton>
+                  </div>
+                  <label className="mt-2 flex min-h-11 items-center gap-2 text-xs text-zinc-200"><input type="checkbox" checked={Boolean(allowRepeatTitle[t.title])} onChange={(event) => setAllowRepeatTitle((prev) => ({ ...prev, [t.title]: event.target.checked }))} className="h-5 w-5 accent-[#F15A24]" /> Allow this winner to compete for another title</label>
                 </div>
               );
             })}
@@ -698,7 +798,7 @@ function Round3Panel({ dash, busy, onStartForm3, onTitleTiebreak, onSaveAwards }
             )}
           </div>
           <PrimaryButton
-            disabled={busy || Boolean(openHeat) || pendingResults.length > 0 || selectedIds.length === 0 || !activeTitle}
+            disabled={busy || Boolean(openHeat) || !round2.results || pendingResults.length > 0 || selectedIds.length === 0 || !activeTitle}
             onClick={startVote}
           >
             <Play className="h-3.5 w-3.5" /> Start title vote
@@ -715,7 +815,7 @@ function Round3Panel({ dash, busy, onStartForm3, onTitleTiebreak, onSaveAwards }
         )}
       </SectionCard>
 
-      <SectionCard title="Awarded titles" subtitle="Each confirmed winner is automatically excluded from remaining title votes." icon={Award}>
+      <SectionCard title="Awarded titles" subtitle="A winner stays out of later title votes unless you ticked ‘Allow this winner to compete for another title’." icon={Award}>
         {titleAwards.length === 0 ? (
           <p className="text-xs text-zinc-500">No title awarded yet. Open a title vote above and confirm the winner once judges submit.</p>
         ) : (
@@ -743,7 +843,7 @@ function Round3Panel({ dash, busy, onStartForm3, onTitleTiebreak, onSaveAwards }
 // ---------------------------------------------------------------------------
 function FinalResultsPanel({ dash }) {
   const { competition, round1, round2, titleAwards } = dash;
-  const qualified = round1.divisions.filter((d) => d.qualifiers.length);
+  const qualified = round1.divisions.filter((d) => d.qualifiers.length || d.placements?.length);
   return (
     <div id="live-final-results" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
@@ -790,7 +890,7 @@ function FinalResultsPanel({ dash }) {
             )}
           </div>
           <div>
-            <p className="mb-2 text-[11px] font-bold tracking-wider text-[#F15A24] uppercase">Round 1 · Category winners</p>
+            <p className="mb-2 text-[11px] font-bold tracking-wider text-[#F15A24] uppercase">Round 1 · Category prizes and top performers</p>
             {qualified.length === 0 ? (
               <p className="text-xs text-zinc-500">No category winners confirmed yet.</p>
             ) : (
@@ -798,8 +898,9 @@ function FinalResultsPanel({ dash }) {
                 {qualified.map((d) => (
                   <div key={d.divisionKey} className="rounded-lg border border-white/[0.06] bg-[#1d1d1d] px-3 py-2">
                     <p className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">{d.categoryName}{d.groupName ? ` · ${d.groupName}` : ''}</p>
+                    {d.placements?.map((person, index) => <p key={person.id} className="text-sm text-white"><strong>{index + 1}{index === 0 ? 'st' : index === 1 ? 'nd' : 'rd'} place:</strong> {participantLabel(person)}</p>)}
                     {d.qualifiers.map((q) => (
-                      <p key={q.id} className="text-sm font-bold text-white">{participantLabel(q)} <span className="text-xs font-normal text-zinc-500">({q.gymName})</span></p>
+                      <p key={q.id} className="text-sm font-bold text-[#F15A24]">Top performer for Round 2: {participantLabel(q)}</p>
                     ))}
                   </div>
                 ))}
@@ -823,6 +924,7 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
   const [busy, setBusy] = useState(false);
   const [roundTab, setRoundTab] = useState(1);
   const [round1Stage, setRound1Stage] = useState(1);
+  const [selectedDivisionKey, setSelectedDivisionKey] = useState('');
   const [modal, setModal] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   const autoTabbed = useRef(false);
@@ -925,10 +1027,11 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
       showLimit: round1Stage !== 3,
       defaultLimit: round1Stage === 1 ? 20 : round1Stage === 2 ? 5 : 1,
       participants: previousIds.map((id) => dash.eligibleParticipants.find((person) => person.id === id)).filter(Boolean),
-      groups: division.groupId ? [] : (category?.groups || []).filter((g) => g.eligibleCount > 0),
+      groups: [],
+      absentParticipants: dash.heats.some((heat) => heat.status !== 'CANCELLED') ? [] : dash.absentParticipants,
       onConfirm: (opts) =>
         run(
-          () => apiClient.openLiveHeat(competition.id, { round: 1, stage: round1Stage, categoryId: division.categoryId, groupId: division.groupId || opts.groupId || undefined, selectionLimit: opts.selectionLimit }),
+          () => apiClient.openLiveHeat(competition.id, { round: 1, stage: round1Stage, categoryId: division.categoryId, groupId: division.groupId || undefined, selectionLimit: opts.selectionLimit, confirmAbsent: opts.confirmAbsent }),
           `Form 1 for ${division.categoryName} is now on the judges’ screens.`
         ).then((ok) => ok && setModal(null)),
     });
@@ -955,6 +1058,18 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
     });
   };
 
+  const startComparison = (round, rootHeatId, ids, results) => {
+    const participants = ids.map((id) => results.rows.find((row) => row.registrationId === id)?.participant).filter(Boolean);
+    setModal({
+      title: `Round ${round} · Compare selected participants`,
+      description: 'Judges will see a new form with only these trunk numbers. You will choose the final outcome after they submit.',
+      participants,
+      showLimit: false,
+      defaultLimit: 1,
+      onConfirm: () => run(() => apiClient.openLiveHeat(competition.id, { round, parentHeatId: rootHeatId, participantIds: ids, comparison: true, selectionLimit: 1 }), 'Comparison sent to judges.').then((ok) => ok && setModal(null)),
+    });
+  };
+
   const closeHeat = (heat) => {
     run(() => apiClient.closeLiveHeat(heat.id), 'Form closed. Judges’ screens are now black. Results are shown below.').then(() => {
       setRoundTab(heat.round);
@@ -977,10 +1092,13 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
       ids.length ? `${division.categoryName}: ${ids.length} participant(s) sent to Round 2.` : `${division.categoryName}: Round 2 selection cleared.`
     );
 
+  const advance = (heatId, ids) => run(() => apiClient.setLiveAdvancements(competition.id, heatId, ids), `${ids.length} participant(s) selected for the next stage.`);
+  const savePlacements = (division, ids) => run(() => apiClient.setCategoryPlacements(competition.id, division.categoryId, division.groupId, ids), ids.length ? `${division.categoryName} prizes saved.` : `${division.categoryName} prizes cleared.`);
+
   const startRound2 = () => {
-    const missing = dash.round1.divisions.filter((d) => (categoriesById.get(d.categoryId)?.eligibleCount || 0) > 0 && d.qualifierIds.length === 0 && !d.groupId);
-    const warn = missing.length ? `\n\nThese categories have no Round 2 winner yet: ${missing.map((d) => d.categoryName).join(', ')}.` : '';
-    if (!window.confirm(`Start Form 2 with ${dash.round2.finalists.length} finalist(s)?${warn}`)) return;
+    const missing = dash.round1.divisions.filter((d) => (categoriesById.get(d.categoryId)?.eligibleCount || 0) > 0 && !d.groupId && (!d.qualifierIds.length || !d.placementIds?.length));
+    if (missing.length) return;
+    if (!window.confirm(`Start Form 2 with ${dash.round2.finalists.length} top performer(s), one from each category?`)) return;
     run(() => apiClient.openLiveHeat(competition.id, { round: 2 }), 'Form 2 (ranking) is now on the judges’ screens.');
   };
 
@@ -1004,6 +1122,8 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
   };
 
   const saveAwards = (awards) => run(() => apiClient.setLiveTitleAwards(competition.id, awards), 'Title awards saved.');
+  const saveVoteTotals = (heatId, totals, reason) => run(() => apiClient.setLiveVoteTotals(competition.id, heatId, totals, reason), 'Adjusted vote totals saved.');
+  const saveRanking = (heatId, orderedIds, reason) => run(() => apiClient.setLiveRanking(competition.id, heatId, orderedIds, reason), 'Final ranking saved.');
 
   const resetAll = () => {
     const typed = window.prompt(`This deletes ALL live scoring data (forms, votes, qualifiers, titles) for "${competition.name}". Participants are NOT affected.\n\nType RESET to confirm.`);
@@ -1079,13 +1199,19 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
       </div>
 
       {roundTab === 1 && (
-        <SectionCard title="Round 1 · Three elimination stages" subtitle="Stage 1 selects up to 20, Stage 2 selects up to 5, Stage 3 selects one winner per category." icon={Vote}>
+        <SectionCard title="Round 1 · Finish one category at a time" subtitle="Run Stage 1, choose who advances, run Stage 2, choose again, then run Stage 3. Award category places and choose its top performer for Round 2." icon={Vote}>
           <div className="space-y-3">
+            {dash.round1.divisions.length > 0 && <label className="block rounded-xl border border-[#F15A24]/30 bg-[#F15A24]/5 p-4 text-sm font-bold text-white">Choose the category to judge
+              <select value={selectedDivisionKey || dash.round1.divisions[0].divisionKey} onChange={(event) => { setSelectedDivisionKey(event.target.value); setRound1Stage(1); }} className="mt-2 h-12 w-full rounded-xl border border-white/20 bg-[#222222] px-3 text-base text-white">
+                {dash.round1.divisions.map((division) => <option key={division.divisionKey} value={division.divisionKey}>{division.categoryName}{division.groupName ? ` · ${division.groupName}` : ''}{division.qualifierIds.length ? ' · Top performer chosen' : ''}</option>)}
+              </select>
+              <span className="mt-2 block text-xs font-normal text-zinc-300">Complete all three stages and the category prizes here. Then choose the next category from this list.</span>
+            </label>}
             <div className="flex flex-wrap gap-2" role="tablist" aria-label="Round 1 elimination stage">
-              {[1, 2, 3].map((stage) => <button key={stage} type="button" role="tab" aria-selected={round1Stage === stage} onClick={() => setRound1Stage(stage)} className={`rounded-lg border px-4 py-2 text-xs font-bold ${round1Stage === stage ? 'border-[#F15A24] bg-[#F15A24]/15 text-white' : 'border-white/10 text-zinc-400'}`}>Stage {stage} · Select {stage === 1 ? '20' : stage === 2 ? '5' : '1'}</button>)}
+              {[1, 2, 3].map((stage) => <button key={stage} type="button" role="tab" aria-selected={round1Stage === stage} onClick={() => setRound1Stage(stage)} className={`min-h-11 rounded-lg border px-4 py-2 text-sm font-bold ${round1Stage === stage ? 'border-[#F15A24] bg-[#F15A24]/15 text-white' : 'border-white/10 text-zinc-300'}`}>Stage {stage}</button>)}
             </div>
             {dash.round1.divisions.length === 0 && <p className="text-xs text-zinc-500">This competition has no categories.</p>}
-            {dash.round1.divisions.map((d) => (
+            {dash.round1.divisions.filter((division) => division.divisionKey === (selectedDivisionKey || dash.round1.divisions[0]?.divisionKey)).map((d) => (
               <Round1Division
                 key={d.divisionKey}
                 division={d}
@@ -1094,11 +1220,16 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
                 openHeat={openHeat}
                 busy={busy}
                 stage={round1Stage}
+                round2Started={dash.heats.some((heat) => heat.round === 2 && heat.status !== 'CANCELLED')}
                 onStart={startRound1}
                 onTiebreak={(division, group, results) =>
                   startTiebreak(1, division.stages?.[round1Stage - 1]?.rootHeatId, group, results, `${division.categoryName} Stage ${round1Stage} (position ${group.position})`, division.stages?.[round1Stage - 1]?.target || (round1Stage === 1 ? 20 : round1Stage === 2 ? 5 : 1))
                 }
+                onCompare={(rootHeatId, ids, results) => startComparison(1, rootHeatId, ids, results)}
                 onQualify={qualify}
+                onAdvance={advance}
+                onPlacements={savePlacements}
+                onSaveVoteTotals={saveVoteTotals}
               />
             ))}
           </div>
@@ -1111,6 +1242,8 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
           busy={busy}
           onStart={startRound2}
           onTiebreak={(group, results) => startTiebreak(2, dash.round2.rootHeatId, group, results, `Round 2 (position ${group.position})`)}
+          onSaveRanking={saveRanking}
+          onCompare={(ids, results) => startComparison(2, dash.round2.rootHeatId, ids, results)}
         />
       )}
 
@@ -1121,10 +1254,17 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
           onStartForm3={startForm3}
           onTitleTiebreak={startTitleTiebreak}
           onSaveAwards={saveAwards}
+          onSaveVoteTotals={saveVoteTotals}
         />
       )}
 
       {roundTab === 4 && <FinalResultsPanel dash={dash} />}
+
+      {dash.decisionLog?.length > 0 && <details className="rounded-xl border border-white/10 bg-[#171717] p-4">
+        <summary className="cursor-pointer text-sm font-bold text-white">Recent admin decisions ({dash.decisionLog.length})</summary>
+        <p className="mt-2 text-xs text-zinc-400">Judge sheets are kept separately. Changes to advancement, places, vote totals, ranking and titles are recorded here.</p>
+        <ol className="mt-3 space-y-2">{dash.decisionLog.map((entry, index) => <li key={`${entry.at}-${index}`} className="rounded-lg bg-[#222222] p-3 text-xs text-zinc-200"><strong className="text-white">{String(entry.action || 'Decision').replaceAll('_', ' ')}</strong> · {new Date(entry.at).toLocaleString('en-IN')}{entry.reason ? ` · ${entry.reason}` : ''}</li>)}</ol>
+      </details>}
 
       {modal && <StartFormModal config={modal} busy={busy} onClose={() => setModal(null)} onConfirm={modal.onConfirm} />}
     </div>

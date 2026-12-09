@@ -39,8 +39,12 @@ export function createApp() {
         if (!origin) {
           return callback(null, true);
         }
+        const isLocalDevelopmentOrigin =
+          env.nodeEnv !== 'production' &&
+          /^http:\/\/(?:localhost|127\.0\.0\.1):\d{1,5}$/.test(origin);
         if (
           allowedOrigins.includes(origin) ||
+          isLocalDevelopmentOrigin ||
           (env.nodeEnv !== 'production' && allowedOrigins.includes('*'))
         ) {
           return callback(null, true);

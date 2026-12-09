@@ -1,23 +1,11 @@
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Calendar, MapPin } from 'lucide-react';
 import { StatusBadge } from '../common/StatusBadge.jsx';
 import { getCompetitionPoster } from '../../utils/competitionHelpers.js';
 import { formatDate, formatFee } from '../../utils/formatters.js';
 
-export function CompetitionCard({
-  competition,
-  onClick,
-}) {
-  const navigate = useNavigate();
+export function CompetitionCard({ competition }) {
   const posterSrc = getCompetitionPoster(competition);
-
-  const handleClick = () => {
-    if (onClick) {
-      onClick(competition);
-    } else {
-      navigate(`/admin/competitions/${competition.id}`);
-    }
-  };
 
   const statusVariant = competition.isCompleted
     ? 'completed'
@@ -32,9 +20,9 @@ export function CompetitionCard({
       : 'Draft';
 
   return (
-    <article
-      onClick={handleClick}
-      className="group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.08] bg-[#1a1a1a] shadow-lg transition-all duration-200 hover:-translate-y-1 hover:border-[#F15A24]/50 hover:shadow-xl hover:shadow-[#F15A24]/10"
+    <Link
+      to={`/admin/competitions/${competition.id}`}
+      className="group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.08] bg-[#1a1a1a] text-left shadow-lg transition-all duration-200 hover:-translate-y-1 hover:border-[#F15A24]/50 hover:shadow-xl hover:shadow-[#F15A24]/10"
     >
       {/* Poster Container */}
       <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#121212]">
@@ -84,12 +72,13 @@ export function CompetitionCard({
         </div>
 
         {/* Card Footer */}
-        <div className="flex items-center justify-end border-t border-white/[0.08] pt-3 text-xs">
+        <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] pt-3 text-xs">
+          <span className="text-zinc-400">{competition.registrationStats?.total ?? 0} registrations</span>
           <span className="font-bold tracking-wider text-[#F15A24] uppercase text-[11px] transition-transform group-hover:translate-x-0.5">
             View Details →
           </span>
         </div>
       </div>
-    </article>
+    </Link>
   );
 }

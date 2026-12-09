@@ -203,7 +203,7 @@ export function DashboardOverviewPage() {
                 onClick={() => navigate('/admin/competitions')}
                 className="text-xs font-semibold text-[#F15A24] transition-colors hover:text-[#E94B16]"
               >
-                Open Manage Competitions →
+                Open Competitions →
               </button>
             </div>
 

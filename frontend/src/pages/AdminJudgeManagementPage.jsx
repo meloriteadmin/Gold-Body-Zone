@@ -1297,7 +1297,7 @@ export function AdminJudgeManagementPage() {
         <span className="font-bold text-white uppercase tracking-wider">
           Judging Requirements:
         </span>{' '}
-        Competitions appear here after registrations close and confirmed, paid contestants receive trunk numbers. Finish judging before marking a competition completed.
+        Competitions appear here after registrations close and confirmed, paid contestants receive trunk numbers. You can mark a competition completed from its details page at any time.
       </div>
 
       {/* Competitions Grid */}

@@ -28,7 +28,7 @@ const inputCls =
  * Create a judge and choose the competition the judge belongs to.
  */
 export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '', onClose, onCreated }) {
-  const [competitionId, setCompetitionId] = useState(defaultCompetitionId || competitions[0]?.id || '');
+  const [competitionId, setCompetitionId] = useState(defaultCompetitionId || '');
   const [allCompetitions, setAllCompetitions] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -36,10 +36,12 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
   const [city, setCity] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const assignableCompetitions = competitions.filter((competition) => !competition.isCompleted);
 
   const submit = async (e) => {
     e.preventDefault();
     if (!competitionId && !allCompetitions) return setError('Select the competition for this judge.');
+    if (allCompetitions && !assignableCompetitions.length) return setError('There are no active competitions to assign.');
     if (name.trim().length < 2) return setError('Enter the judge’s full name.');
     setSaving(true);
     setError('');
@@ -50,10 +52,10 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
         email: email.trim() || null,
         city: city.trim() || null,
         isActive: true,
-        competitionId,
-        ...(allCompetitions ? { competitionIds: competitions.filter((competition) => competition.isPublished && !competition.isCompleted).map((competition) => competition.id) } : {}),
+        competitionId: allCompetitions ? null : competitionId,
+        ...(allCompetitions ? { competitionIds: assignableCompetitions.map((competition) => competition.id) } : {}),
       });
-      onCreated?.(res.judge, competitionId);
+      onCreated?.(res.judge, allCompetitions ? null : competitionId, allCompetitions ? assignableCompetitions.length : 1);
       onClose();
     } catch (err) {
       setError(err.message || 'Failed to create judge.');
@@ -89,14 +91,14 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
             <label className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
               Competition <span className="text-[#F15A24]">*</span>
             </label>
-            <select value={competitionId} onChange={(e) => setCompetitionId(e.target.value)} className={inputCls}>
+            <select value={competitionId} onChange={(e) => setCompetitionId(e.target.value)} disabled={allCompetitions} className={`${inputCls} disabled:opacity-50`}>
               <option value="">— Select competition —</option>
               {competitions.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
             <label className="mt-2 flex items-center gap-2 text-xs text-zinc-300">
-              <input type="checkbox" checked={allCompetitions} onChange={(event) => setAllCompetitions(event.target.checked)} /> Assign this judge to all active competitions
+              <input type="checkbox" checked={allCompetitions} onChange={(event) => setAllCompetitions(event.target.checked)} /> Assign this judge to all {assignableCompetitions.length} active competitions (including drafts)
             </label>
           </div>
           <div>

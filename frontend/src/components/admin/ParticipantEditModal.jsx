@@ -38,6 +38,8 @@ export function ParticipantEditModal({ participant, categories = [], competition
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [loadingNext, setLoadingNext] = useState(false);
+  const [checkingPayment, setCheckingPayment] = useState(false);
+  const [paymentNote, setPaymentNote] = useState('');
 
   useEffect(() => {
     setForm(toForm(participant));
@@ -112,7 +114,7 @@ export function ParticipantEditModal({ participant, categories = [], competition
     if (!competitionId) return;
     setLoadingNext(true);
     try {
-      const res = await apiClient.fetchNextTrunkNumber(competitionId);
+      const res = await apiClient.fetchNextTrunkNumber(competitionId, form.categoryId);
       setForm((prev) => ({ ...prev, trunkNumber: res.nextTrunkNumber }));
       setSaved(false);
     } catch (err) {
@@ -123,6 +125,28 @@ export function ParticipantEditModal({ participant, categories = [], competition
   };
 
   const hasChanges = Object.keys(changedPayload()).length > 0;
+
+  const verifyPayment = async () => {
+    setCheckingPayment(true);
+    setError('');
+    try {
+      const result = await apiClient.verifyRegistrationPayment(null, participant.id);
+      if (result.isPaid) onSaved?.(result.registration);
+      else setError('Payment has not been confirmed by the payment provider yet. Check the receipt, then use the on-site confirmation below if you have verified it personally.');
+    } catch (err) { setError(err.message || 'Could not check payment.'); }
+    finally { setCheckingPayment(false); }
+  };
+
+  const confirmPayment = async () => {
+    if (!window.confirm(`Confirm payment for ${participant.participantName} based on this proof? This makes them eligible to compete.`)) return;
+    setCheckingPayment(true);
+    setError('');
+    try {
+      const result = await apiClient.confirmOnSitePayment(participant.id, paymentNote);
+      onSaved?.(result.registration);
+    } catch (err) { setError(err.message || 'Could not confirm payment.'); }
+    finally { setCheckingPayment(false); }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm" role="dialog" aria-modal="true">
@@ -143,6 +167,19 @@ export function ParticipantEditModal({ participant, categories = [], competition
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          {participant.paymentStatus !== 'PAID' && participant.paymentStatus !== 'REFUNDED' && (
+            <section className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4">
+              <h4 className="text-base font-bold text-white">Payment needs checking</h4>
+              <p className="mt-1 text-sm text-amber-100">This participant cannot compete until payment is confirmed and a trunk number is given.</p>
+              <button type="button" disabled={checkingPayment} onClick={verifyPayment} className="mt-3 min-h-11 rounded-lg border border-amber-400/40 px-4 text-sm font-bold text-amber-100 disabled:opacity-50">Check payment provider</button>
+              <div className="mt-4 border-t border-amber-500/30 pt-3">
+                <label className="block text-sm font-semibold text-white">Payment proof or reference
+                  <input value={paymentNote} onChange={(event) => setPaymentNote(event.target.value)} placeholder="Receipt number, UPI reference or cash receipt" className={`${inputCls} mt-1 w-full`} />
+                </label>
+                <button type="button" disabled={checkingPayment || paymentNote.trim().length < 6} onClick={confirmPayment} className="mt-3 min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white disabled:opacity-50">Confirm payment at venue</button>
+              </div>
+            </section>
+          )}
           {/* Trunk number & verification — most used at the desk */}
           <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#F15A24]/30 bg-[#F15A24]/5 p-4 sm:grid-cols-2">
             <div>
@@ -169,7 +206,7 @@ export function ParticipantEditModal({ participant, categories = [], competition
                   {loadingNext ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Next free'}
                 </button>
               </div>
-              <p className="mt-1 text-[10px] text-zinc-500">Unique across the entire competition—even in different categories. Leave empty to remove.</p>
+              <p className="mt-1 text-xs text-zinc-400">{selectedCategory?.trunkStart != null ? `Use ${selectedCategory.trunkStart}–${selectedCategory.trunkEnd} for ${selectedCategory.name}.` : 'Set this category’s trunk range before assigning a number.'} Numbers stay unique across the competition. Leave empty to remove.</p>
             </div>
             <div className="flex flex-col justify-center">
               <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-[#222222] px-3 py-2.5">

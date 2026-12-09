@@ -32,6 +32,10 @@ export function isPastEvent(eventDateValue) {
   return new Date() > eventDay;
 }
 
+export function isCurrentCompetition(competition) {
+  return competition.isPublished && !competition.isCompleted && !isPastEvent(competition.eventDate);
+}
+
 export function getRegistrationStatus(competition) {
   if (!competition) return 'Closed';
   if (competition.isCompleted) return 'Closed';
