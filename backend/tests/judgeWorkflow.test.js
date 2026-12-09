@@ -559,6 +559,11 @@ describe('Judge Management & Initial Judging Workflow — GOLD BODY ZONE', () =>
     assert.equal(sessionData.competition.id, 'comp-101');
     assert.equal(sessionData.session.status, 'ACTIVE');
 
+    mockCompetitions[0].isCompleted = true;
+    await assert.rejects(() => getJudgingSessionByToken(session.token), /Judging is closed/);
+    mockCompetitions[0].isCompleted = false;
+    assert.equal((await getJudgingSessionByToken(session.token)).session.status, 'ACTIVE');
+
     // Revoke link
     await revokeJudgingSession(session.id);
 

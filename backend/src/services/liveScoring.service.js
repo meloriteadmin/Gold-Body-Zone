@@ -1543,6 +1543,9 @@ async function resolveJudgeToken(prisma, token) {
   if (!assignment || !assignment.judge) {
     throw new HttpError(404, 'This judge link is not valid any more. Please ask the admin for your new link.');
   }
+  if (assignment.competition?.isCompleted) {
+    throw new HttpError(403, 'This competition is completed. Scoring is closed.');
+  }
   if (!assignment.judge.isActive) {
     throw new HttpError(403, 'Your judge profile is inactive. Please contact the admin.');
   }

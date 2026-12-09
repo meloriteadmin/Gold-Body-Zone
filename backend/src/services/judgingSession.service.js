@@ -366,6 +366,10 @@ export async function getJudgingSessionByToken(token, { judgeId, key } = {}) {
     throw new HttpError(404, 'Invalid judging session link. Please verify the URL.');
   }
 
+  if (session.competition?.isCompleted) {
+    throw new HttpError(403, 'This competition is completed. Judging is closed.');
+  }
+
   if (session.status === 'REVOKED') {
     throw new HttpError(
       403,

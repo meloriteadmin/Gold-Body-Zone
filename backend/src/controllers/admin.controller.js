@@ -682,38 +682,29 @@ export async function toggleCompetitionCompletion(req, res, next) {
         ? Boolean(req.body.isCompleted)
         : !existing.isCompleted;
 
-    if (nextCompleted) {
-      const liveState = await prisma.liveCompetitionState.findUnique({ where: { competitionId: existing.id } });
-      const openLiveHeat = await prisma.liveHeat.findFirst({ where: { competitionId: existing.id, status: 'OPEN' } });
-      if (openLiveHeat) throw new HttpError(400, 'Close or cancel the active judging form before ending this competition.');
-      if (Array.isArray(liveState?.titleAwards) && liveState.titleAwards.length) {
-        const ranking = await prisma.liveHeat.findFirst({ where: { competitionId: existing.id, round: 2, status: 'CLOSED', isTiebreak: false } });
-        if (!ranking) throw new HttpError(400, 'Finish Round 2 ranking before ending this competition.');
-      }
-      if (computeRegistrationStatus(existing) !== 'CLOSED' && !liveState?.titleAwards?.length) {
-        throw new HttpError(400, 'Close registrations before completing the competition.');
-      }
-
-      const paidContestants = await prisma.registration.count({
-        where: { competitionId: existing.id, registrationStatus: 'CONFIRMED', paymentStatus: 'PAID' },
-      });
-      if (paidContestants > 0) {
-        const finishedJudging = await prisma.judgingSession.findFirst({
-          where: { competitionId: existing.id, status: 'COMPLETED' },
-        });
-        if (!finishedJudging && !liveState?.titleAwards?.length) {
-          throw new HttpError(400, 'Finish judging before marking this competition completed.');
-        }
-      }
-    }
-
     const updated = await prisma.competition.update({
       where: { id: existing.id },
       data: {
         isCompleted: nextCompleted,
-        completedAt: nextCompleted ? new Date() : null,
-        ...(nextCompleted ? { isRegistrationClosed: true, registrationClosedAt: existing.registrationClosedAt || new Date() } : {}),
-        ...(nextCompleted ? { isPublished: false } : {}),
+        completedAt: nextCompleted ? existing.completedAt || new Date() : null,
+        ...(nextCompleted && !existing.isCompleted ? {
+          publishedBeforeCompletion: existing.isPublished,
+          registrationClosedBeforeCompletion: existing.isRegistrationClosed,
+          registrationClosedAtBeforeCompletion: existing.registrationClosedAt,
+          isRegistrationClosed: true,
+          registrationClosedAt: existing.registrationClosedAt || new Date(),
+          isPublished: false,
+        } : {}),
+        ...(!nextCompleted && existing.isCompleted ? {
+          isPublished: existing.publishedBeforeCompletion ?? existing.isPublished,
+          isRegistrationClosed: existing.registrationClosedBeforeCompletion ?? existing.isRegistrationClosed,
+          registrationClosedAt: existing.registrationClosedBeforeCompletion === false
+            ? existing.registrationClosedAtBeforeCompletion
+            : existing.registrationClosedAt,
+          publishedBeforeCompletion: null,
+          registrationClosedBeforeCompletion: null,
+          registrationClosedAtBeforeCompletion: null,
+        } : {}),
       },
       include: ADMIN_COMPETITION_INCLUDE,
     });

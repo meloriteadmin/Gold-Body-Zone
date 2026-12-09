@@ -361,6 +361,24 @@ export function AdminCompetitionDetailPage() {
     }
   };
 
+  const handleCompleteCompetition = async () => {
+    if (!competition || competition.isCompleted || actionLoading) return;
+    if (!window.confirm(`Mark “${competition.name}” completed? This will close registrations, hide it from the public website, and stop judging. You can undo this later.`)) return;
+
+    setActionLoading(true);
+    setError('');
+    try {
+      const res = await apiClient.toggleCompetitionCompletion(accessToken, competition.id, true);
+      setCompetition((prev) => ({ ...prev, ...res.competition }));
+      setSuccessMsg('Competition marked completed and closed.');
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } catch (err) {
+      setError(err.message || 'Failed to mark competition completed.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const handleDirectPhotoSelect = async (e) => {
     const files = Array.from(e.target.files || []);
     if (!files.length || !competition?.id || !accessToken) return;
@@ -931,22 +949,33 @@ export function AdminCompetitionDetailPage() {
               disabled={actionLoading}
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-[#A1A1AA] transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
             >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Mark as In-Progress
+              <RefreshCw className="h-3.5 w-3.5" />
+              Undo Completion
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={handleTogglePublish}
-              disabled={actionLoading}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#222222] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/5 disabled:opacity-50"
-            >
-              {competition.isPublished ? (
-                <><EyeOff className="h-3.5 w-3.5 text-amber-400" />Remove from Website</>
-              ) : (
-                <><Eye className="h-3.5 w-3.5 text-emerald-400" />Show on Website</>
-              )}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleCompleteCompetition}
+                disabled={actionLoading}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs font-bold text-blue-300 transition-colors hover:bg-blue-500/20 disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Mark Completed
+              </button>
+              <button
+                type="button"
+                onClick={handleTogglePublish}
+                disabled={actionLoading}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#222222] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/5 disabled:opacity-50"
+              >
+                {competition.isPublished ? (
+                  <><EyeOff className="h-3.5 w-3.5 text-amber-400" />Remove from Website</>
+                ) : (
+                  <><Eye className="h-3.5 w-3.5 text-emerald-400" />Show on Website</>
+                )}
+              </button>
+            </>
           )}
 
           {compStatus === 'Draft' && stats.total === 0 && (
@@ -973,7 +1002,7 @@ export function AdminCompetitionDetailPage() {
                 ? 'Registration is closed and remains visible publicly. Confirm paid participants before assigning trunk numbers.'
                 : numberedConfirmedCount < confirmedPaidCandidates.length
                   ? 'Registration is closed. Add any missing trunk numbers in the Trunk Numbers tab before judging.'
-                  : 'Registration is closed. Manage scoring and completion in the Judging Control Room.'}
+                  : 'Registration is closed. Manage scoring in the Judging Control Room, or mark the competition completed here.'}
           {isRegClosed && confirmedPaidCandidates.length > 0 && numberedConfirmedCount === confirmedPaidCandidates.length && (
             <button type="button" onClick={() => navigate('/admin/judge')} className="ml-2 font-bold text-[#F15A24] hover:underline">
               Open Judging →

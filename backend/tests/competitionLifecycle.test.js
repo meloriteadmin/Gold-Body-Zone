@@ -38,31 +38,51 @@ describe('competition lifecycle', () => {
     assert.equal(result.competition.status, 'PUBLISHED');
   });
 
-  it('keeps an event in Judging until evaluation is complete', async () => {
+  it('closes an event regardless of judging state and restores its previous settings on undo', async () => {
     const competition = {
       id: 'event-1', name: 'Nashik Championship', competitionType: 'Bodybuilding',
-      isPublished: true, isRegistrationClosed: true, isCompleted: false,
+      isPublished: true, isRegistrationClosed: false, registrationClosedAt: null, isCompleted: false,
     };
-    let judgingFinished = false;
+    let stored = competition;
     globalThis.__prisma = {
       competition: {
-        async findUnique() { return competition; },
-        async update({ data }) { return { ...competition, ...data, categories: [], registrations: [] }; },
+        async findUnique() { return stored; },
+        async update({ data }) { stored = { ...stored, ...data, categories: [], registrations: [] }; return stored; },
       },
-      registration: { async count() { return 2; } },
-      liveCompetitionState: { async findUnique() { return null; } },
-      liveHeat: { async findFirst() { return null; } },
-      judgingSession: { async findFirst() { return judgingFinished ? { status: 'COMPLETED' } : null; } },
     };
 
-    const premature = await invoke(toggleCompetitionCompletion, { isCompleted: true });
-    assert.match(premature.error?.message || '', /Finish judging/);
-    assert.equal(premature.result, undefined);
-
-    judgingFinished = true;
     const finished = await invoke(toggleCompetitionCompletion, { isCompleted: true });
     assert.equal(finished.error, undefined);
     assert.equal(finished.result.competition.status, 'COMPLETED');
     assert.equal(finished.result.competition.isPublished, false);
+    assert.equal(finished.result.competition.isRegistrationClosed, true);
+
+    const reopened = await invoke(toggleCompetitionCompletion, { isCompleted: false });
+    assert.equal(reopened.error, undefined);
+    assert.equal(reopened.result.competition.isCompleted, false);
+    assert.equal(reopened.result.competition.isPublished, true);
+    assert.equal(reopened.result.competition.isRegistrationClosed, false);
+    assert.equal(reopened.result.competition.registrationClosedAt, null);
+  });
+
+  it('restores a hidden competition with already closed registrations', async () => {
+    const closedAt = new Date('2026-12-01T00:00:00.000Z');
+    let stored = {
+      id: 'event-1', name: 'Hidden event', competitionType: 'Bodybuilding',
+      isPublished: false, isRegistrationClosed: true, registrationClosedAt: closedAt, isCompleted: false,
+    };
+    globalThis.__prisma = {
+      competition: {
+        async findUnique() { return stored; },
+        async update({ data }) { stored = { ...stored, ...data, categories: [], registrations: [] }; return stored; },
+      },
+    };
+
+    await invoke(toggleCompetitionCompletion, { isCompleted: true });
+    const reopened = await invoke(toggleCompetitionCompletion, { isCompleted: false });
+    assert.equal(reopened.error, undefined);
+    assert.equal(reopened.result.competition.isPublished, false);
+    assert.equal(reopened.result.competition.isRegistrationClosed, true);
+    assert.equal(reopened.result.competition.registrationClosedAt, closedAt.toISOString());
   });
 });
