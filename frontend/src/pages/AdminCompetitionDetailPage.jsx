@@ -231,7 +231,7 @@ export function AdminCompetitionDetailPage() {
     setError('');
     try {
       await apiClient.deleteCompetition(accessToken, competition.id);
-      navigate('/admin/competitions?view=other', { replace: true });
+      navigate('/admin/competitions', { replace: true });
     } catch (err) {
       setError(err.message || 'Failed to delete draft.');
     } finally {
@@ -861,7 +861,7 @@ export function AdminCompetitionDetailPage() {
             if (isCompleted) {
               navigate('/admin/history');
             } else {
-              navigate(isCurrentCompetition(competition) ? '/admin/competitions' : '/admin/competitions?view=other');
+              navigate('/admin/competitions');
             }
           }}
           className="inline-flex items-center gap-2 text-xs font-semibold text-[#A1A1AA] transition-colors hover:text-white"

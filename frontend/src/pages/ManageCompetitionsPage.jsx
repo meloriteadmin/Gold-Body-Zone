@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   CheckCircle2,
@@ -14,13 +14,11 @@ import { CompetitionFormModal } from '../components/admin/CompetitionFormModal.j
 import { ManualRegistrationModal } from '../components/admin/ManualRegistrationModal.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
-import { isCurrentCompetition } from '../utils/competitionHelpers.js';
+import { isCurrentCompetition, isPastEvent } from '../utils/competitionHelpers.js';
 
 export function ManageCompetitionsPage() {
   const { accessToken } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const showingOtherCompetitions = searchParams.get('view') === 'other';
-
   const [competitions, setCompetitions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -31,15 +29,28 @@ export function ManageCompetitionsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCompetition, setEditingCompetition] = useState(null);
   const currentCompetitions = competitions.filter(isCurrentCompetition);
-  const displayedCompetitions = showingOtherCompetitions
-    ? competitions.filter((competition) => !isCurrentCompetition(competition))
-    : currentCompetitions;
   const search = competitionSearch.trim().toLowerCase();
-  const visibleCompetitions = displayedCompetitions.filter((competition) =>
+  const visibleCompetitions = competitions.filter((competition) =>
     [competition.name, competition.competitionType, competition.venue].some((value) =>
       value?.toLowerCase().includes(search)
     )
   );
+  const competitionGroups = [
+    {
+      title: 'Published & Upcoming',
+      competitions: visibleCompetitions.filter(isCurrentCompetition),
+    },
+    {
+      title: 'Past Events Awaiting Completion',
+      competitions: visibleCompetitions.filter(
+        (competition) => competition.isPublished && isPastEvent(competition.eventDate)
+      ),
+    },
+    {
+      title: 'Drafts & Hidden',
+      competitions: visibleCompetitions.filter((competition) => !competition.isPublished),
+    },
+  ];
 
   const loadCompetitions = useCallback(async ({ silent = false } = {}) => {
     if (!silent) { setLoading(true); setError(''); }
@@ -124,46 +135,34 @@ export function ManageCompetitionsPage() {
       <div className="flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#222222] p-5 sm:flex-row sm:items-center">
         <div>
           <h2 className="font-display text-2xl font-extrabold tracking-wide text-white uppercase">
-            {showingOtherCompetitions ? 'Other Competitions' : 'Current Competitions'}
+            Competitions
           </h2>
           <p className="mt-0.5 text-xs text-[#A1A1AA]">
-            {showingOtherCompetitions
-              ? 'Drafts, hidden competitions, and past events awaiting completion.'
-              : 'Published competitions that are underway or upcoming.'}
+            All competitions stay here until you mark them completed. Completed competitions move to History.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <Link
-            to={showingOtherCompetitions ? '/admin/competitions' : '/admin/competitions?view=other'}
-            className="inline-flex items-center rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:border-[#F15A24]/50"
+          <button
+            type="button"
+            onClick={() => setManualRegistrationOpen(true)}
+            disabled={currentCompetitions.length === 0}
+            className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:border-[#F15A24]/50 disabled:opacity-50"
           >
-            {showingOtherCompetitions ? 'Current Competitions' : 'Drafts & Other Competitions'}
-          </Link>
-          {!showingOtherCompetitions && (
-            <button
-              type="button"
-              onClick={() => setManualRegistrationOpen(true)}
-              disabled={currentCompetitions.length === 0}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:border-[#F15A24]/50 disabled:opacity-50"
-            >
-              <UserPlus className="h-4 w-4 text-[#F15A24]" />
-              Manual Registration
-            </button>
-          )}
-          {!showingOtherCompetitions && (
-            <button
-              type="button"
-              onClick={() => {
-                setEditingCompetition(null);
-                setModalOpen(true);
-              }}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-5 py-2.5 text-xs font-bold tracking-wider text-white uppercase shadow-lg shadow-[#F15A24]/25 transition-all hover:brightness-110"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Add Competition</span>
-            </button>
-          )}
+            <UserPlus className="h-4 w-4 text-[#F15A24]" />
+            Manual Registration
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingCompetition(null);
+              setModalOpen(true);
+            }}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-5 py-2.5 text-xs font-bold tracking-wider text-white uppercase shadow-lg shadow-[#F15A24]/25 transition-all hover:brightness-110"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add Competition</span>
+          </button>
         </div>
       </div>
 
@@ -187,7 +186,7 @@ export function ManageCompetitionsPage() {
         </div>
       )}
 
-      {displayedCompetitions.length > 0 && (
+      {competitions.length > 0 && (
         <label className="relative block">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-500" />
           <input
@@ -209,18 +208,24 @@ export function ManageCompetitionsPage() {
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#222222] px-6 py-16 text-center">
           <Trophy className="h-10 w-10 text-[#F15A24]" />
           <h3 className="font-display mt-4 text-2xl font-bold tracking-wide text-white uppercase">
-            {search && displayedCompetitions.length > 0
+            {search && competitions.length > 0
               ? 'No Matching Competitions'
-              : showingOtherCompetitions ? 'No Other Competitions' : 'No Current Competitions'}
+              : 'No Competitions Yet'}
           </h3>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {visibleCompetitions.map((comp) => (
-            <CompetitionCard
-              key={comp.id}
-              competition={comp}
-            />
+        <div className="space-y-8">
+          {competitionGroups.filter((group) => group.competitions.length > 0).map((group) => (
+            <section key={group.title} className="space-y-3">
+              <h3 className="font-display text-lg font-bold tracking-wide text-white uppercase">
+                {group.title} <span className="text-sm text-zinc-500">({group.competitions.length})</span>
+              </h3>
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+                {group.competitions.map((comp) => (
+                  <CompetitionCard key={comp.id} competition={comp} />
+                ))}
+              </div>
+            </section>
           ))}
         </div>
       )}
