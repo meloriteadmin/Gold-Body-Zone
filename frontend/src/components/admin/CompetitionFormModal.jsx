@@ -19,6 +19,28 @@ import { CategoryEditor } from './CategoryEditor.jsx';
 import { NEUTRAL_COMPETITION_POSTER } from '../../utils/competitionHelpers.js';
 import { toDateInputValue } from '../../utils/formatters.js';
 
+function ageFields(rule, competitionType) {
+  const text = String(rule || '');
+  const range = /\b(\d+)\s*(?:to|and|-|–|—)\s*(\d+)\b/i.exec(text);
+  const above = /\b(?:above|over|more than)\s+(\d+)\b/i.exec(text);
+  const below = /\b(?:below|under|less than)\s+(\d+)\b/i.exec(text);
+  const minimum = /\b(?:at least|minimum|min\.?)\s+(\d+)\b|\b(\d+)\s*\+/i.exec(text);
+  const maximum = /\b(?:at most|maximum|max\.?|up to|upto)\s+(\d+)\b/i.exec(text);
+  const from = range?.[1]
+    || (above ? String(Number(above[1]) + 1) : null)
+    || minimum?.[1] || minimum?.[2]
+    || (competitionType === 'Masters' ? '41' : below || maximum ? '10' : '');
+  const to = range?.[2]
+    || (below ? String(Number(below[1]) - 1) : null)
+    || maximum?.[1]
+    || (above || minimum || competitionType === 'Masters' ? '100' : '');
+  return {
+    enabled: Boolean(text) || competitionType === 'Masters',
+    from,
+    to,
+  };
+}
+
 export function CompetitionFormModal({
   isOpen,
   editingCompetition,
@@ -33,7 +55,9 @@ export function CompetitionFormModal({
   const [venue, setVenue] = useState('');
   const [registrationFee, setRegistrationFee] = useState('');
   const [genderEligibility, setGenderEligibility] = useState('ALL');
-  const [ageEligibility, setAgeEligibility] = useState('');
+  const [hasAgeEligibility, setHasAgeEligibility] = useState(false);
+  const [ageFrom, setAgeFrom] = useState('');
+  const [ageTo, setAgeTo] = useState('');
   const [categories, setCategories] = useState([]);
 
   const [posterFile, setPosterFile] = useState(null);
@@ -61,7 +85,10 @@ export function CompetitionFormModal({
           : ''
       );
       setGenderEligibility(editingCompetition.genderEligibility || 'ALL');
-      setAgeEligibility(editingCompetition.ageEligibility || '');
+      const ageRule = ageFields(editingCompetition.ageEligibility, editingCompetition.competitionType);
+      setHasAgeEligibility(ageRule.enabled);
+      setAgeFrom(ageRule.from);
+      setAgeTo(ageRule.to);
       setCategories(editingCompetition.categories || []);
       setPosterFile(null);
       setPosterPreviewUrl(editingCompetition.posterUrl || '');
@@ -82,7 +109,10 @@ export function CompetitionFormModal({
     setVenue('');
     setRegistrationFee('');
     setGenderEligibility(defaultConfig?.genderEligibility || 'ALL');
-    setAgeEligibility(defaultConfig?.ageEligibility || '');
+    const ageRule = ageFields(defaultConfig?.ageEligibility, defaultType);
+    setHasAgeEligibility(ageRule.enabled);
+    setAgeFrom(ageRule.from);
+    setAgeTo(ageRule.to);
     setCategories(defaultConfig?.categories || []);
     setPosterFile(null);
     setPosterPreviewUrl('');
@@ -122,7 +152,10 @@ export function CompetitionFormModal({
         setName(config.defaultName);
       }
       setGenderEligibility(config.genderEligibility || 'ALL');
-      setAgeEligibility(config.ageEligibility || '');
+      const ageRule = ageFields(config.ageEligibility, selectedType);
+      setHasAgeEligibility(ageRule.enabled);
+      setAgeFrom(ageRule.from);
+      setAgeTo(ageRule.to);
       setCategories(config.categories || []);
     }
   };
@@ -168,9 +201,14 @@ export function CompetitionFormModal({
         return 'Registration deadline cannot be after the competition date.';
       }
     }
-    if (competitionType === 'Masters') {
-      if (!ageEligibility.trim()) {
-        setAgeEligibility('Above 40 years of age');
+    if (hasAgeEligibility || competitionType === 'Masters') {
+      const from = Number(ageFrom);
+      const to = Number(ageTo);
+      if (!ageFrom || !ageTo || !Number.isInteger(from) || !Number.isInteger(to) || from < 10 || to > 100 || from > to) {
+        return 'Enter a valid age range from 10 to 100, with From no greater than To.';
+      }
+      if (competitionType === 'Masters' && from < 41) {
+        return 'Masters competitions require a From age of at least 41.';
       }
     }
     return null;
@@ -199,10 +237,9 @@ export function CompetitionFormModal({
         registrationFee:
           registrationFee !== '' ? Number(registrationFee) : null,
         genderEligibility,
-        ageEligibility:
-          competitionType === 'Masters'
-            ? 'Above 40 years of age'
-            : ageEligibility.trim() || null,
+        ageEligibility: hasAgeEligibility || competitionType === 'Masters'
+          ? `${ageFrom} to ${ageTo}`
+          : null,
         categories: categories.map((cat, index) => ({
           ...(cat.id ? { id: cat.id } : {}),
           categoryType: cat.categoryType,
@@ -395,16 +432,36 @@ export function CompetitionFormModal({
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-zinc-300">
-                  Age Eligibility
+                <label className="flex items-center gap-2 text-xs font-semibold text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={hasAgeEligibility || competitionType === 'Masters'}
+                    disabled={competitionType === 'Masters'}
+                    onChange={(e) => setHasAgeEligibility(e.target.checked)}
+                    className="h-4 w-4 accent-[#F15A24]"
+                  />
+                  Add age eligibility
                 </label>
-                <input
-                  type="text"
-                  value={ageEligibility}
-                  onChange={(e) => setAgeEligibility(e.target.value)}
-                  placeholder="e.g. Above 40 years of age"
-                  className="w-full rounded-xl border border-white/10 bg-[#222222] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none"
-                />
+                {competitionType === 'Masters' && (
+                  <p className="mt-1 text-xs text-amber-300">Masters requires participants to be at least 41.</p>
+                )}
+                {(hasAgeEligibility || competitionType === 'Masters') && (
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <label className="text-xs text-zinc-300">
+                      From age
+                      <input type="number" min={competitionType === 'Masters' ? '41' : '10'} max="100" step="1" required
+                        value={ageFrom} onChange={(e) => setAgeFrom(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-white/10 bg-[#222222] px-3 py-2.5 text-sm text-white focus:border-[#F15A24] focus:outline-none" />
+                    </label>
+                    <label className="text-xs text-zinc-300">
+                      To age
+                      <input type="number" min="10" max="100" step="1" required
+                        value={ageTo} onChange={(e) => setAgeTo(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-white/10 bg-[#222222] px-3 py-2.5 text-sm text-white focus:border-[#F15A24] focus:outline-none" />
+                    </label>
+                    <p className="col-span-2 text-xs text-zinc-500">Both ages are included. For example, 20 to 25 accepts ages 20 through 25.</p>
+                  </div>
+                )}
               </div>
             </div>
 

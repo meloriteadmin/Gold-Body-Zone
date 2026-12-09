@@ -85,63 +85,30 @@ export function getCompetitionPoster(competition) {
   return NEUTRAL_COMPETITION_POSTER;
 }
 
-/**
- * Evaluates participant age against configured competition ageEligibility text
- * (e.g. "Above 40 years of age", "40+", "Minimum 18").
- */
+/** Check the age rules configured for a competition. */
 export function checkAgeEligibility(ageEligibility, rawAge, competitionType = '') {
-  if (
-    competitionType === 'Masters' ||
-    (ageEligibility && /above\s*40/i.test(ageEligibility))
-  ) {
-    if (rawAge === '' || rawAge === null || rawAge === undefined) {
-      return { eligible: true, message: '' };
-    }
-    const numericAge = Number(rawAge);
-    if (!Number.isNaN(numericAge) && numericAge <= 40) {
-      return {
-        eligible: false,
-        message:
-          'Ineligible: Masters competition eligibility strictly requires participant age to be above 40 years.',
-      };
-    }
-  }
+  const rules = String(ageEligibility || '');
+  const limits = [];
+  const add = (minimum, maximum) => limits.push({ minimum, maximum });
 
-  if (!ageEligibility || rawAge === '' || rawAge === null || rawAge === undefined) {
-    return { eligible: true, message: '' };
+  for (const match of rules.matchAll(/\bbetween\s+(\d+)\s+(?:and|to)\s+(\d+)\b|\b(\d+)\s*(?:-|–|—|to)\s*(\d+)\b/gi)) {
+    add(Number(match[1] || match[3]), Number(match[2] || match[4]));
   }
+  for (const match of rules.matchAll(/\b(?:above|over|more than|older than)\s+(\d+)\b/gi)) add(Number(match[1]) + 1, Infinity);
+  for (const match of rules.matchAll(/\b(?:below|under|less than|younger than)\s+(\d+)\b/gi)) add(-Infinity, Number(match[1]) - 1);
+  for (const match of rules.matchAll(/\b(?:at least|minimum|min\.?|from)\s+(\d+)\b|\b(\d+)\s*\+/gi)) add(Number(match[1] || match[2]), Infinity);
+  for (const match of rules.matchAll(/\b(?:at most|maximum|max\.?|up to|upto)\s+(\d+)\b/gi)) add(-Infinity, Number(match[1]));
+  if (competitionType === 'Masters') add(41, Infinity);
 
   const numericAge = Number(rawAge);
-  if (Number.isNaN(numericAge)) {
+  if (rawAge === '' || rawAge === null || rawAge === undefined || !Number.isFinite(numericAge)) {
     return { eligible: true, message: '' };
   }
-
-  const aboveMatch = /\babove\s+(\d+)\b/i.exec(ageEligibility);
-  if (aboveMatch) {
-    const threshold = Number.parseInt(aboveMatch[1], 10);
-    if (numericAge <= threshold) {
-      return {
-        eligible: false,
-        message: `Ineligible: ${ageEligibility} (your age must be over ${threshold}).`,
-      };
-    }
-    return { eligible: true, message: '' };
-  }
-
-  const minMatch = /\b(?:at least|minimum|min\.?|over)\s+(\d+)\b|\b(\d+)\+/i.exec(
-    ageEligibility
-  );
-  if (minMatch) {
-    const threshold = Number.parseInt(minMatch[1] || minMatch[2], 10);
-    if (numericAge < threshold) {
-      return {
-        eligible: false,
-        message: `Ineligible: ${ageEligibility} (minimum age ${threshold}).`,
-      };
-    }
-  }
-
-  return { eligible: true, message: '' };
+  const eligible = limits.every(({ minimum, maximum }) => numericAge >= minimum && numericAge <= maximum);
+  return {
+    eligible,
+    message: eligible ? '' : `Ineligible: Age must meet ${rules || 'the Masters age requirement (above 40)'}.`,
+  };
 }
 
 export function groupCategoriesByGender(categories = [], competitionType = '') {
