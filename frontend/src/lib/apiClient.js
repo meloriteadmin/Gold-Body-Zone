@@ -399,6 +399,9 @@ export const apiClient = {
       method: 'POST',
       token,
     }),
+  confirmOnSitePayment: (id, note) => request(`/admin/registrations/${encodeURIComponent(id)}/confirm-onsite-payment`, {
+    method: 'POST', body: { note },
+  }),
   fetchRefunds: (id) => request(`/admin/registrations/${encodeURIComponent(id)}/refunds`),
   requestRefund: (id, payload) => request(`/admin/registrations/${encodeURIComponent(id)}/refunds`, {
     method: 'POST', body: payload,
@@ -675,6 +678,18 @@ export const apiClient = {
       method: 'PUT',
       body: payload,
     }),
+  setLiveAdvancements: (competitionId, heatId, registrationIds) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/advancements`, {
+    method: 'PUT', body: { heatId, registrationIds },
+  }),
+  setCategoryPlacements: (competitionId, categoryId, groupId, registrationIds) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-placements`, {
+    method: 'PUT', body: { categoryId, groupId, registrationIds },
+  }),
+  setLiveVoteTotals: (competitionId, heatId, totals, reason) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/vote-totals`, {
+    method: 'PUT', body: { heatId, totals, reason },
+  }),
+  setLiveRanking: (competitionId, heatId, orderedIds, reason) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/ranking`, {
+    method: 'PUT', body: { heatId, orderedIds, reason },
+  }),
   setLiveTitleAwards: (competitionId, awards) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/titles`, {
       method: 'PUT',
@@ -695,8 +710,12 @@ export const apiClient = {
     ),
   fetchCategoryBoard: (competitionId) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-board`),
-  fetchNextTrunkNumber: (competitionId) =>
-    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/next-trunk-number`),
+  fetchNextTrunkNumber: (competitionId, categoryId) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/next-trunk-number?categoryId=${encodeURIComponent(categoryId || '')}`),
+  setCategoryTrunkRange: (competitionId, categoryId, start, end) =>
+    request(`/admin/competitions/${encodeURIComponent(competitionId)}/categories/${encodeURIComponent(categoryId)}/trunk-range`, {
+      method: 'PUT', body: { start, end },
+    }),
   updateParticipant: (registrationId, payload) =>
     request(`/admin/live/registrations/${encodeURIComponent(registrationId)}`, {
       method: 'PATCH',

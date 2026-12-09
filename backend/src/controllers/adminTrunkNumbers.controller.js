@@ -6,6 +6,14 @@ import {
 } from '../services/trunkNumber.service.js';
 import { HttpError } from '../utils/httpError.js';
 import { REGISTRATION_INCLUDE, serializeRegistration } from '../utils/serializers.js';
+import { setCategoryTrunkRange } from '../services/trunkRange.service.js';
+
+export async function setCategoryTrunkRangeHandler(req, res, next) {
+  try {
+    const category = await setCategoryTrunkRange(req.params.id, req.params.categoryId, req.body || {});
+    res.json({ category });
+  } catch (error) { next(error); }
+}
 
 export async function assignTrunkNumbersHandler(req, res, next) {
   try {

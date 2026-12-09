@@ -8,7 +8,11 @@ import {
   regenerateJudgeLink,
   resetLiveScoring,
   setRound1Qualifiers,
+  setRound1Advancements,
+  setCategoryPlacements,
   setTitleAwards,
+  setAdminVoteTotals,
+  setAdminRanking,
   submitJudgeScores,
   unlockJudgeSubmission,
 } from '../services/liveScoring.service.js';
@@ -35,8 +39,12 @@ export const openHeatHandler = wrap((req) => openHeat(req.params.id, req.body ||
 export const closeHeatHandler = wrap((req) => closeHeat(req.params.heatId));
 export const cancelHeatHandler = wrap((req) => cancelHeat(req.params.heatId));
 export const unlockJudgeSubmissionHandler = wrap((req) => unlockJudgeSubmission(req.params.heatId, req.params.judgeId));
-export const setRound1QualifiersHandler = wrap((req) => setRound1Qualifiers(req.params.id, req.body || {}));
-export const setTitleAwardsHandler = wrap((req) => setTitleAwards(req.params.id, req.body || {}));
+export const setRound1QualifiersHandler = wrap((req) => setRound1Qualifiers(req.params.id, req.body || {}, req.admin.id));
+export const setRound1AdvancementsHandler = wrap((req) => setRound1Advancements(req.params.id, req.body || {}, req.admin.id));
+export const setCategoryPlacementsHandler = wrap((req) => setCategoryPlacements(req.params.id, req.body || {}, req.admin.id));
+export const setTitleAwardsHandler = wrap((req) => setTitleAwards(req.params.id, req.body || {}, req.admin.id));
+export const setAdminVoteTotalsHandler = wrap((req) => setAdminVoteTotals(req.params.id, req.body || {}, req.admin.id));
+export const setAdminRankingHandler = wrap((req) => setAdminRanking(req.params.id, req.body || {}, req.admin.id));
 export const resetLiveScoringHandler = wrap((req) => resetLiveScoring(req.params.id));
 export const regenerateJudgeLinkHandler = wrap((req) => regenerateJudgeLink(req.params.id, req.params.judgeId));
 
@@ -45,7 +53,7 @@ export const searchParticipantsHandler = wrap((req) =>
   searchCompetitionParticipants(req.params.id, typeof req.query.q === 'string' ? req.query.q : '')
 );
 export const categoryBoardHandler = wrap((req) => getCompetitionCategoryBoard(req.params.id));
-export const nextTrunkNumberHandler = wrap((req) => getNextFreeTrunkNumber(req.params.id));
+export const nextTrunkNumberHandler = wrap((req) => getNextFreeTrunkNumber(req.params.id, req.query.categoryId));
 export const updateParticipantHandler = wrap(async (req) => ({
   registration: await updateParticipantDetails(req.params.registrationId, req.body || {}),
 }));

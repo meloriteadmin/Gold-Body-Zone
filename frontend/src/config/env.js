@@ -2,7 +2,7 @@
 
 function normalizeApiBaseUrl(raw) {
   let url = (raw || '').trim().replace(/\/+$/, '');
-  if (!url) return import.meta.env.PROD ? '/api' : 'http://localhost:5001/api';
+  if (!url) return '/api';
   // Ensure /api suffix exists if origin only was supplied
   if (!url.endsWith('/api')) {
     url = `${url}/api`;

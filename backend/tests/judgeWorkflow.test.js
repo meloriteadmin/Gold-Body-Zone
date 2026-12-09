@@ -88,6 +88,9 @@ describe('Judge Management & Initial Judging Workflow — GOLD BODY ZONE', () =>
     competition: {
       async findMany({ where = {}, include = {} }) {
         let list = [...mockCompetitions];
+        if (where.id?.in) {
+          list = list.filter((c) => where.id.in.includes(c.id));
+        }
         if (where.isPublished !== undefined) {
           list = list.filter((c) => c.isPublished === where.isPublished);
         }
@@ -469,6 +472,14 @@ describe('Judge Management & Initial Judging Workflow — GOLD BODY ZONE', () =>
     );
   });
 
+  it('assigns one new judge to published and draft active competitions', async () => {
+    mockCompetitions.push({ id: 'comp-draft', name: 'Draft event', isPublished: false, isCompleted: false });
+    const judge = await createJudge({ name: 'Judge For All', competitionIds: ['comp-101', 'comp-draft'] });
+    const stored = mockJudges.find((item) => item.id === judge.id);
+    assert.equal(stored.competitionId, 'comp-101');
+    assert.deepEqual(stored.assignments.create.map((item) => item.competitionId), ['comp-101', 'comp-draft']);
+  });
+
   // -------------------------------------------------------------
   // 2. START COMPETITION & TEMPORARY SESSION LINK
   // -------------------------------------------------------------
@@ -547,6 +558,11 @@ describe('Judge Management & Initial Judging Workflow — GOLD BODY ZONE', () =>
     const sessionData = await getJudgingSessionByToken(session.token);
     assert.equal(sessionData.competition.id, 'comp-101');
     assert.equal(sessionData.session.status, 'ACTIVE');
+
+    mockCompetitions[0].isCompleted = true;
+    await assert.rejects(() => getJudgingSessionByToken(session.token), /Judging is closed/);
+    mockCompetitions[0].isCompleted = false;
+    assert.equal((await getJudgingSessionByToken(session.token)).session.status, 'ACTIVE');
 
     // Revoke link
     await revokeJudgingSession(session.id);

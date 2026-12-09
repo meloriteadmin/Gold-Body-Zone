@@ -13,9 +13,14 @@ describe('Trunk Number Assignment – GOLD BODY ZONE', () => {
   let mockCompetition1 = null;
   let mockCompetition2 = null;
   let mockRegistrations = [];
+  let mockCategories = [];
 
   // In-memory mock Prisma client
   const mockPrisma = {
+    competitionCategory: {
+      async findMany({ where }) { return mockCategories.filter((category) => category.competitionId === where.competitionId); },
+      async findUnique({ where }) { return mockCategories.find((category) => category.id === where.id) || null; },
+    },
     competition: {
       async findUnique({ where }) {
         if (where.id === mockCompetition1?.id) return mockCompetition1;
@@ -37,10 +42,13 @@ describe('Trunk Number Assignment – GOLD BODY ZONE', () => {
     },
     registration: {
       async findUnique({ where }) {
-        return mockRegistrations.find((r) => r.id === where.id) || null;
+        const reg = mockRegistrations.find((r) => r.id === where.id) || null;
+        if (reg && !reg.categoryId) reg.categoryId = `cat-${reg.competitionId}`;
+        return reg;
       },
       async findMany({ where = {}, orderBy = [] } = {}) {
         let list = [...mockRegistrations];
+        list.forEach((reg) => { if (!reg.categoryId) reg.categoryId = `cat-${reg.competitionId}`; });
         if (where.competitionId) {
           list = list.filter((r) => r.competitionId === where.competitionId);
         }
@@ -137,6 +145,10 @@ describe('Trunk Number Assignment – GOLD BODY ZONE', () => {
     };
 
     mockRegistrations = [];
+    mockCategories = [
+      { id: 'cat-comp-closed-1', competitionId: 'comp-closed-1', name: 'Category A', trunkStart: 1, trunkEnd: 100 },
+      { id: 'cat-comp-closed-2', competitionId: 'comp-closed-2', name: 'Category B', trunkStart: 1, trunkEnd: 100 },
+    ];
   });
 
   it('1. Ten eligible candidates receive numbers 1–10', async () => {
@@ -617,5 +629,28 @@ describe('Trunk Number Assignment – GOLD BODY ZONE', () => {
     assert.equal(result.newlyAssignedCount, 1);
     assert.equal(mockRegistrations[0].trunkNumber, 1);
     assert.equal(mockRegistrations[1].trunkNumber, 2);
+  });
+
+  it('assigns each category only inside its own configured range', async () => {
+    mockCategories[0].trunkEnd = 50;
+    mockCategories.push({ id: 'cat-second', competitionId: 'comp-closed-1', name: 'Category B', trunkStart: 51, trunkEnd: 60 });
+    mockRegistrations = [
+      { id: 'first', competitionId: 'comp-closed-1', categoryId: 'cat-comp-closed-1', participantName: 'First', createdAt: new Date('2026-01-01'), registrationStatus: 'CONFIRMED', paymentStatus: 'PAID', trunkNumber: null },
+      { id: 'second', competitionId: 'comp-closed-1', categoryId: 'cat-second', participantName: 'Second', createdAt: new Date('2026-01-02'), registrationStatus: 'CONFIRMED', paymentStatus: 'PAID', trunkNumber: null },
+    ];
+    await assignTrunkNumbersForCompetition('comp-closed-1');
+    assert.equal(mockRegistrations[0].trunkNumber, 1);
+    assert.equal(mockRegistrations[1].trunkNumber, 51);
+    await assert.rejects(() => editRegistrationTrunkNumber('comp-closed-1', 'second', 50), /between 51 and 60/);
+  });
+
+  it('rejects bulk assignment when a category range is full', async () => {
+    mockCategories[0].trunkEnd = 1;
+    mockRegistrations = [
+      { id: 'one', competitionId: 'comp-closed-1', participantName: 'One', createdAt: new Date('2026-01-01'), registrationStatus: 'CONFIRMED', paymentStatus: 'PAID', trunkNumber: 1 },
+      { id: 'two', competitionId: 'comp-closed-1', participantName: 'Two', createdAt: new Date('2026-01-02'), registrationStatus: 'CONFIRMED', paymentStatus: 'PAID', trunkNumber: null },
+    ];
+    await assert.rejects(() => assignTrunkNumbersForCompetition('comp-closed-1'), /no free trunk numbers/);
+    assert.equal(mockRegistrations[1].trunkNumber, null);
   });
 });
