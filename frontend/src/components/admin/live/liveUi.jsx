@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, Plus, Search, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Plus, Search, X } from 'lucide-react';
 
 export function Banner({ tone = 'info', children, onClose }) {
   const tones = {
@@ -187,4 +187,118 @@ export function TitleCombobox({ options = [], value = '', onChange, placeholder 
 export function participantLabel(p) {
   if (!p) return 'Unknown';
   return `#${p.trunkNumber ?? '—'} · ${p.participantName}`;
+}
+
+export function IosNavBar({ backLabel, onBack, title, subtitle, right }) {
+  return (
+    <div className="sticky top-0 z-30 -mx-1 rounded-2xl border border-white/[0.08] bg-[#161618]/95 px-3 py-3 shadow-lg backdrop-blur-md sm:px-4">
+      <div className="flex items-center justify-between gap-3">
+        {onBack ? (
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex min-h-10 shrink-0 items-center gap-0.5 rounded-xl bg-white/[0.06] pr-3 pl-2 text-sm font-semibold text-[#F15A24] transition-colors hover:bg-white/[0.12] active:scale-[0.98]"
+          >
+            <ChevronLeft className="h-5 w-5" />
+            <span>{backLabel || 'Back'}</span>
+          </button>
+        ) : (
+          <div />
+        )}
+        {right && <div className="flex shrink-0 items-center gap-2">{right}</div>}
+      </div>
+      {title && (
+        <div className="mt-2.5 px-1">
+          <h2 className="font-display text-2xl leading-tight font-extrabold tracking-wide text-white uppercase sm:text-3xl">{title}</h2>
+          {subtitle && <p className="mt-0.5 text-xs text-zinc-400">{subtitle}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function IosGroupedSection({ title, footer, children, className = '' }) {
+  return (
+    <div className={className}>
+      {title && (
+        <p className="mb-1.5 px-3 text-[11px] font-bold tracking-[0.14em] text-zinc-400 uppercase">{title}</p>
+      )}
+      <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#1c1c1e] divide-y divide-white/[0.06]">
+        {children}
+      </div>
+      {footer && <p className="mt-1.5 px-3 text-[11px] text-zinc-500">{footer}</p>}
+    </div>
+  );
+}
+
+export function IosRow({ icon: Icon, iconTone = 'orange', title, subtitle, badge, badgeTone = 'zinc', onClick, disabled = false }) {
+  const iconTones = {
+    orange: 'bg-[#F15A24]/15 text-[#F15A24]',
+    emerald: 'bg-emerald-500/15 text-emerald-400',
+    blue: 'bg-blue-500/15 text-blue-400',
+    amber: 'bg-amber-500/15 text-amber-400',
+    red: 'bg-red-500/15 text-red-400',
+    zinc: 'bg-white/10 text-zinc-300',
+  };
+  const badgeTones = {
+    orange: 'bg-[#F15A24]/15 text-[#F15A24]',
+    emerald: 'bg-emerald-500/15 text-emerald-300',
+    blue: 'bg-blue-500/15 text-blue-300',
+    amber: 'bg-amber-500/15 text-amber-300',
+    red: 'bg-red-500/15 text-red-300',
+    zinc: 'bg-white/[0.07] text-zinc-300',
+  };
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.04] active:bg-white/[0.07] disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {Icon && (
+        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${iconTones[iconTone] || iconTones.orange}`}>
+          <Icon className="h-4.5 w-4.5" />
+        </span>
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-bold text-white">{title}</span>
+        {subtitle && <span className="mt-0.5 block truncate text-xs text-zinc-400">{subtitle}</span>}
+      </span>
+      {badge && (
+        <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${badgeTones[badgeTone] || badgeTones.zinc}`}>
+          {badge}
+        </span>
+      )}
+      {onClick && <ChevronRight className="h-4.5 w-4.5 shrink-0 text-zinc-500" />}
+    </button>
+  );
+}
+
+export function IosSegmentedControl({ options, value, onChange }) {
+  return (
+    <div className="flex flex-wrap gap-1 rounded-xl border border-white/[0.08] bg-[#141416] p-1">
+      {options.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => onChange(opt.value)}
+            className={`min-h-9 flex-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+              active
+                ? 'bg-[#2c2c2e] text-white shadow-sm'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            {opt.label}
+            {opt.count != null && (
+              <span className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] ${active ? 'bg-[#F15A24] text-white' : 'bg-white/[0.06] text-zinc-400'}`}>
+                {opt.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
 }

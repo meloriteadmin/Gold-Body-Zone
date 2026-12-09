@@ -171,14 +171,13 @@ export function ParticipantEditModal({ participant, categories = [], competition
   };
 
   const confirmPayment = async () => {
-    if (!window.confirm(`Confirm payment for ${currentParticipant.participantName} based on this proof? This makes them eligible to compete.`)) return;
     setCheckingPayment(true);
     setError('');
     try {
-      const result = await apiClient.confirmOnSitePayment(currentParticipant.id, paymentNote);
+      const result = await apiClient.confirmOnSitePayment(currentParticipant.id, paymentNote.trim() || 'Verified by admin at venue');
       setCurrentParticipant(result.registration);
       setForm((prev) => ({ ...prev, registrationStatus: result.registration.registrationStatus }));
-      setPaymentConfirmedMsg('Payment confirmed at venue! Now assign a trunk number below (if needed) and click Save Changes.');
+      setPaymentConfirmedMsg('Payment verified! You can now assign a trunk number and mark Present below.');
       onSaved?.(result.registration, { keepOpen: true });
     } catch (err) { setError(err.message || 'Could not confirm payment.'); }
     finally { setCheckingPayment(false); }
@@ -210,23 +209,39 @@ export function ParticipantEditModal({ participant, categories = [], competition
           )}
           {currentParticipant.paymentStatus !== 'PAID' && currentParticipant.paymentStatus !== 'REFUNDED' && (
             <section className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4">
-              <h4 className="text-base font-bold text-white">Payment needs checking</h4>
-              <p className="mt-1 text-sm text-amber-100">This participant cannot compete until payment is confirmed and a trunk number is given.</p>
-              <button type="button" disabled={checkingPayment} onClick={verifyPayment} className="mt-3 min-h-11 rounded-lg border border-amber-400/40 px-4 text-sm font-bold text-amber-100 disabled:opacity-50">Check payment provider</button>
-              <div className="mt-4 border-t border-amber-500/30 pt-3">
-                <label className="block text-sm font-semibold text-white">Payment proof or reference
-                  <input value={paymentNote} onChange={(event) => setPaymentNote(event.target.value)} placeholder="Receipt number, UPI reference or cash receipt" className={`${inputCls} mt-1 w-full`} />
-                </label>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {['Cash paid at venue desk', 'UPI payment verified on phone'].map((preset) => (
-                    <button key={preset} type="button" onClick={() => setPaymentNote(preset)} className="rounded-lg border border-white/15 bg-black/30 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:border-emerald-400">
-                      {preset}
-                    </button>
-                  ))}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-base font-bold text-white">Payment: {currentParticipant.paymentStatus}</h4>
+                  <p className="mt-0.5 text-xs text-amber-100">Tap below once payment is verified so you can assign a trunk number &amp; mark Present.</p>
                 </div>
-                <button type="button" disabled={checkingPayment || paymentNote.trim().length < 6} onClick={confirmPayment} className="mt-3 min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white disabled:opacity-50">Confirm payment at venue</button>
-                {paymentNote.trim().length < 6 && <p className="mt-1 text-[11px] text-amber-200/80">Enter a short note (or tap a quick option above) to enable Confirm.</p>}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={checkingPayment}
+                    onClick={confirmPayment}
+                    className="min-h-11 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    {checkingPayment ? 'Verifying…' : '✓ Verify Payment Done'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={checkingPayment}
+                    onClick={verifyPayment}
+                    className="min-h-11 rounded-xl border border-amber-400/40 px-3 text-xs font-bold text-amber-100 hover:bg-amber-500/10 disabled:opacity-50"
+                  >
+                    Check Online
+                  </button>
+                </div>
               </div>
+              <details className="mt-2.5">
+                <summary className="cursor-pointer text-[11px] font-semibold text-amber-200/80">Optional: add payment note / reference</summary>
+                <input
+                  value={paymentNote}
+                  onChange={(event) => setPaymentNote(event.target.value)}
+                  placeholder="Optional note (e.g. Cash or UPI ref)"
+                  className={`${inputCls} mt-2 w-full`}
+                />
+              </details>
             </section>
           )}
           {/* Trunk number & verification — most used at the desk */}

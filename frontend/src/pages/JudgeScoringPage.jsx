@@ -24,11 +24,11 @@ function SheetHeader({ state }) {
       <div className="min-w-0">
         <p className="text-[11px] font-bold tracking-wider text-black/60 uppercase">{competition.name}</p>
         <h1 className="font-display text-2xl leading-tight font-extrabold text-black uppercase">
-          {heat.round === 1 ? 'Selection' : heat.round === 2 ? 'Final Ranking' : 'Title Winner'}
+          {heat.round === 1 ? 'Elimination' : heat.round === 2 ? 'Ranking' : 'Title Winner'}
           {heat.isTiebreak && <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 align-middle text-xs text-white">TIE-BREAK</span>}
         </h1>
         <p className="text-sm font-semibold text-black/80">
-          {heat.categoryName ? `Category: ${heat.categoryName}` : heat.label}
+          {heat.label || (heat.categoryName ? `Category: ${heat.categoryName}` : '')}
         </p>
         <p className="text-[11px] text-black/60">Judge: {judge.name}</p>
       </div>
@@ -216,93 +216,118 @@ function Form2({ heat, onSubmit, busy }) {
 
 // ---------------- Form 3: titles ----------------
 function Form3({ heat, onSubmit, busy }) {
-  const [choice, setChoice] = useState({});
+  const [assigned, setAssigned] = useState({}); // { [participantId]: title }
   const [confirm, setConfirm] = useState(false);
-  const byId = new Map(heat.participants.map((p) => [p.id, p]));
-  const complete = heat.titles.length > 0 && heat.titles.every((t) => Boolean(choice[t]) && byId.has(choice[t]));
+  const byId = useMemo(() => new Map(heat.participants.map((p) => [p.id, p])), [heat.participants]);
+  const requiredCount = Math.min(heat.titles.length, heat.participants.length);
 
-  const toggleChoice = (title, participantId) => {
-    setChoice((prev) => ({
-      ...prev,
-      [title]: prev[title] === participantId ? undefined : participantId,
-    }));
+  const ownerByTitle = useMemo(() => {
+    const map = new Map();
+    Object.entries(assigned).forEach(([regId, title]) => {
+      if (title) map.set(title, regId);
+    });
+    return map;
+  }, [assigned]);
+
+  const assignedCount = ownerByTitle.size;
+  const complete = requiredCount > 0 && assignedCount >= requiredCount;
+
+  const handleSelect = (participantId, nextTitle) => {
+    setAssigned((prev) => {
+      const next = { ...prev };
+      if (!nextTitle) {
+        delete next[participantId];
+      } else {
+        // Prevent duplicate assignment across participants
+        const existingOwner = Object.entries(next).find(([id, t]) => t === nextTitle && id !== participantId);
+        if (existingOwner) return prev;
+        next[participantId] = nextTitle;
+      }
+      return next;
+    });
   };
+
+  const confirmLines = heat.titles
+    .filter((t) => ownerByTitle.has(t))
+    .map((t) => `${t} → Trunk #${byId.get(ownerByTitle.get(t))?.trunkNumber}`);
 
   return (
     <>
-      <p className="mt-3 text-sm font-semibold text-black">Tap one trunk number for the title below, verify your selection, then submit.</p>
-      <div className="mt-3 space-y-4">
-        {heat.titles.map((title) => {
-          const pickedId = choice[title];
-          const pickedParticipant = pickedId ? byId.get(pickedId) : null;
+      <p className="mt-3 text-sm font-semibold text-black">
+        Assign each title using the dropdown beside each trunk number. Once a title is assigned, it cannot be given to another participant.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        {heat.titles.map((t) => {
+          const ownerId = ownerByTitle.get(t);
+          const owner = ownerId ? byId.get(ownerId) : null;
           return (
-            <div key={title} className="overflow-hidden rounded-2xl border-2 border-black bg-white">
-              <div className="bg-zinc-950 px-4 py-3 text-white">
-                <p className="text-[10px] font-bold tracking-[0.2em] text-[#F15A24] uppercase">Title being judged</p>
-                <h2 className="mt-0.5 font-display text-2xl font-extrabold tracking-wide uppercase sm:text-3xl">{title}</h2>
-              </div>
-              <div className="p-4">
-                <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
-                  {heat.participants.map((p) => {
-                    const on = pickedId === p.id;
-                    return (
-                      <button
-                        type="button"
-                        key={p.id}
-                        aria-pressed={on}
-                        onClick={() => toggleChoice(title, p.id)}
-                        className={`relative flex h-20 flex-col items-center justify-center rounded-xl border-2 px-2 transition-all active:scale-[0.98] ${
-                          on
-                            ? 'border-red-700 bg-red-600 text-white shadow-lg shadow-red-600/25'
-                            : 'border-black/25 bg-zinc-50 text-black hover:border-black'
-                        }`}
-                      >
-                        {on && <CheckCircle2 className="absolute top-1.5 right-1.5 h-4 w-4 text-white" />}
-                        <span className="font-display text-3xl leading-none font-extrabold">#{p.trunkNumber}</span>
-                        <span className={`mt-1 text-[10px] font-bold tracking-wider uppercase ${on ? 'text-white' : 'text-black/45'}`}>
-                          {on ? 'Selected' : 'Tap'}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div
-                  role="status"
-                  className={`mt-3 flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-bold ${
-                    pickedParticipant
-                      ? 'border-red-600/30 bg-red-50 text-red-700'
-                      : 'border-black/10 bg-black/5 text-black/60'
-                  }`}
-                >
-                  <span>
-                    {pickedParticipant
-                      ? `${title} → Trunk #${pickedParticipant.trunkNumber}`
-                      : `Choose one trunk number for ${title}`}
-                  </span>
-                  {pickedParticipant && (
-                    <button
-                      type="button"
-                      onClick={() => toggleChoice(title, pickedParticipant.id)}
-                      className="rounded-lg border border-red-600/30 bg-white px-2 py-0.5 text-[11px] font-bold text-red-700"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
+            <span
+              key={t}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                owner
+                  ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                  : 'border-black/15 bg-black/5 text-black/70'
+              }`}
+            >
+              {t}{owner ? ` → #${owner.trunkNumber}` : ''}
+            </span>
           );
         })}
       </div>
+
+      <table className="mt-3 w-full border-2 border-black text-black">
+        <thead>
+          <tr className="bg-black/5 text-xs font-bold uppercase">
+            <th className="border border-black px-3 py-2 text-left">Trunk No.</th>
+            <th className="border border-black px-3 py-2 text-left">Assign Title</th>
+          </tr>
+        </thead>
+        <tbody>
+          {heat.participants.map((p) => {
+            const currentTitle = assigned[p.id] || '';
+            return (
+              <tr key={p.id} className={currentTitle ? 'bg-red-50' : ''}>
+                <td className="w-28 border border-black px-3 py-2.5 text-center font-display text-3xl font-extrabold">
+                  #{p.trunkNumber ?? '—'}
+                </td>
+                <td className="border border-black p-2.5">
+                  <select
+                    value={currentTitle}
+                    onChange={(e) => handleSelect(p.id, e.target.value)}
+                    className={`h-12 w-full rounded-xl border-2 px-3 text-sm font-bold focus:outline-none ${
+                      currentTitle
+                        ? 'border-red-600 bg-white text-red-700'
+                        : 'border-black/25 bg-zinc-50 text-black'
+                    }`}
+                  >
+                    <option value="">— No title —</option>
+                    {heat.titles.map((title) => {
+                      const ownerId = ownerByTitle.get(title);
+                      const takenByOther = Boolean(ownerId && ownerId !== p.id);
+                      const ownerTrunk = takenByOther ? byId.get(ownerId)?.trunkNumber : null;
+                      return (
+                        <option key={title} value={title} disabled={takenByOther}>
+                          {takenByOther ? `${title} (Assigned to #${ownerTrunk})` : title}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
       <div className="sticky bottom-0 mt-4 -mx-4 border-t-2 border-black/10 bg-white px-4 py-3 sm:-mx-6 sm:px-6">
         <div className="flex items-center gap-2">
           <p className="flex-1 text-sm font-bold text-black">
-            {heat.titles.filter((t) => choice[t]).length} / {heat.titles.length} selected
+            {assignedCount} / {requiredCount} title{requiredCount === 1 ? '' : 's'} assigned
           </p>
           <button
             type="button"
-            onClick={() => setChoice({})}
-            disabled={!heat.titles.some((t) => choice[t])}
+            onClick={() => setAssigned({})}
+            disabled={assignedCount === 0}
             className="rounded-xl border-2 border-black/20 px-3 py-3 text-sm font-bold text-black disabled:opacity-40"
             aria-label="Reset selection"
           >
@@ -313,16 +338,18 @@ function Form3({ heat, onSubmit, busy }) {
           </button>
         </div>
       </div>
+
       {confirm && (
         <ConfirmSheet
-          title="Submit your title vote?"
-          lines={heat.titles.map((t) => `${t} → Trunk #${byId.get(choice[t])?.trunkNumber}`)}
+          title="Submit your title selections?"
+          lines={confirmLines}
           busy={busy}
           onCancel={() => setConfirm(false)}
           onConfirm={async () => {
             const cleanTitles = {};
             heat.titles.forEach((t) => {
-              if (choice[t]) cleanTitles[t] = choice[t];
+              const ownerId = ownerByTitle.get(t);
+              if (ownerId) cleanTitles[t] = ownerId;
             });
             await onSubmit({ titles: cleanTitles });
             setConfirm(false);
@@ -391,7 +418,7 @@ export function JudgeScoringPage() {
 
   useEffect(() => {
     load();
-    const timer = window.setInterval(load, 2500);
+    const timer = window.setInterval(load, 1500);
     return () => window.clearInterval(timer);
   }, [load]);
 

@@ -733,8 +733,9 @@ export async function verifyRegistrationPayment(req, res, next) {
 
 export async function confirmOnSitePayment(req, res, next) {
   try {
-    const note = String(req.body?.note || '').trim().replace(/\s+/g, ' ');
-    if (note.length < 6 || note.length > 200) throw new HttpError(400, 'Enter a payment proof or reference (6–200 characters).');
+    const rawNote = String(req.body?.note || '').trim().replace(/\s+/g, ' ');
+    if (rawNote.length > 200) throw new HttpError(400, 'Payment note must be 200 characters or fewer.');
+    const note = rawNote || 'Verified by admin at venue';
     const prisma = getPrismaClient();
     const registration = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${req.params.id}))`;
@@ -754,7 +755,11 @@ export async function confirmOnSitePayment(req, res, next) {
         include: REGISTRATION_INCLUDE,
       });
     });
-    res.json({ registration: serializeRegistration(registration), message: 'Payment confirmed at venue. Participant is now eligible once a trunk number is assigned.' });
+    const serialized = serializeRegistration(registration);
+    res.json({
+      registration: { ...serialized, verifiedAt: registration.verifiedAt ? registration.verifiedAt.toISOString() : null },
+      message: 'Payment verified. Assign a trunk number and mark present.',
+    });
   } catch (error) { next(error); }
 }
 
