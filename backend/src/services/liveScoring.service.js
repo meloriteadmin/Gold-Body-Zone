@@ -378,7 +378,7 @@ export function computeRound1Results(rootHeat, heats, participantsById, voteOver
       const row = rowById.get(id);
       if (!row) return;
       row.tiebreaks[level] = counts.get(id) || 0;
-      if ((!/Stage [123]\b/.test(String(rootHeat.label || '')) || round1Stage(rootHeat) === 3) && !row.eliminated && (counts.get(id) || 0) < max) {
+      if (!String(tb.label || '').includes('Admin comparison') && (!/Stage [123]\b/.test(String(rootHeat.label || '')) || round1Stage(rootHeat) === 3) && !row.eliminated && (counts.get(id) || 0) < max) {
         row.eliminated = true;
         row.eliminatedInHeatId = tb.id;
       }
@@ -601,6 +601,14 @@ export async function listLiveCompetitions() {
           select: { id: true, registrationStatus: true, paymentStatus: true, trunkNumber: true },
         },
         liveHeats: { select: { id: true, round: true, status: true } },
+        assignedJudges: {
+          where: { judge: { isActive: true } },
+          select: { judgeId: true },
+        },
+        judges: {
+          where: { isActive: true },
+          select: { id: true },
+        },
       },
       orderBy: [{ eventDate: 'asc' }, { createdAt: 'desc' }],
     });
@@ -610,6 +618,10 @@ export async function listLiveCompetitions() {
         (r) => r.registrationStatus === 'CONFIRMED' && r.paymentStatus === 'PAID'
       );
       const maxRound = c.liveHeats.reduce((m, h) => (h.status === 'CANCELLED' ? m : Math.max(m, h.round)), 0);
+      const judgeIds = new Set([
+        ...(c.assignedJudges || []).map((a) => a.judgeId),
+        ...(c.judges || []).map((j) => j.id),
+      ]);
       return {
         id: c.id,
         name: c.name,
@@ -623,6 +635,7 @@ export async function listLiveCompetitions() {
         totalRegistrations: c.registrations.length,
         eligibleCount: eligible.length,
         withTrunkCount: eligible.filter((r) => r.trunkNumber != null).length,
+        judgesCount: judgeIds.size,
         hasOpenHeat: c.liveHeats.some((h) => h.status === LIVE_HEAT_STATUS.OPEN),
         liveRound: maxRound,
       };
@@ -901,10 +914,20 @@ export async function openHeat(competitionId, body = {}) {
       }
       await assertNoOpenHeat(tx, competitionId);
 
+      const parentHeatId = typeof body.parentHeatId === 'string' && body.parentHeatId ? body.parentHeatId : null;
       const started = await tx.liveHeat.count({ where: { competitionId, status: { not: LIVE_HEAT_STATUS.CANCELLED } } });
-      if (started === 0) {
+      if (!parentHeatId && round === 1) {
+        const absentWhere = started === 0
+          ? { competitionId, ...ELIGIBLE_REGISTRATION_WHERE, trunkNumber: null }
+          : {
+              competitionId,
+              ...(typeof body.categoryId === 'string' && body.categoryId ? { categoryId: body.categoryId } : {}),
+              ...(typeof body.groupId === 'string' && body.groupId ? { groupId: body.groupId } : {}),
+              ...ELIGIBLE_REGISTRATION_WHERE,
+              trunkNumber: null,
+            };
         const absent = await tx.registration.findMany({
-          where: { competitionId, ...ELIGIBLE_REGISTRATION_WHERE, trunkNumber: null },
+          where: absentWhere,
           select: { id: true, participantName: true },
         });
         if (absent.length && !body.confirmAbsent) {
@@ -914,8 +937,6 @@ export async function openHeat(competitionId, body = {}) {
           await tx.registration.updateMany({ where: { id: { in: absent.map((person) => person.id) } }, data: { registrationStatus: 'CANCELLED' } });
         }
       }
-
-      const parentHeatId = typeof body.parentHeatId === 'string' && body.parentHeatId ? body.parentHeatId : null;
       let data;
 
       if (parentHeatId) {
@@ -923,27 +944,9 @@ export async function openHeat(competitionId, body = {}) {
       } else if (round === 1) {
         data = await buildRound1Heat(tx, competition, body);
       } else if (round === 2) {
-        data = await buildRound2Heat(tx, competition);
+        data = await buildRound2Heat(tx, competition, body);
       } else {
         data = await buildRound3Heat(tx, competition, body);
-      }
-
-      if (round === 1 && !parentHeatId) {
-        const stage = Number(body.stage || 1);
-        const state = await getOrCreateState(tx, competitionId);
-        const earlier = await tx.liveHeat.findMany({ where: { competitionId, round: 1, categoryId: data.categoryId, groupId: data.groupId, isTiebreak: false, status: { not: LIVE_HEAT_STATUS.CANCELLED } }, select: { id: true, label: true } });
-        const stale = earlier.filter((heat) => round1Stage(heat) >= stage);
-        if (stale.length) {
-          const advancements = { ...asObject(state.round1Advancements) };
-          const voteOverrides = { ...asObject(state.voteOverrides) };
-          stale.forEach((heat) => { delete advancements[heat.id]; delete voteOverrides[heat.id]; });
-          const qualifiers = { ...asObject(state.round1Qualifiers) };
-          const placements = { ...asObject(state.categoryPlacements) };
-          const key = divisionKeyOf(data.categoryId, data.groupId);
-          delete qualifiers[key];
-          delete placements[key];
-          await tx.liveCompetitionState.update({ where: { id: state.id }, data: { round1Advancements: advancements, voteOverrides, round1Qualifiers: qualifiers, categoryPlacements: placements } });
-        }
       }
 
       const heat = await tx.liveHeat.create({
@@ -983,10 +986,6 @@ async function buildRound1Heat(tx, competition, body) {
 
   const stage = Number(body.stage || 1);
   if (![1, 2, 3].includes(stage)) throw new HttpError(400, 'Choose Round 1 Stage 1, 2 or 3.');
-  const laterHeats = await tx.liveHeat.findMany({ where: { competitionId: competition.id, round: 1, categoryId, groupId, status: { not: LIVE_HEAT_STATUS.CANCELLED }, isTiebreak: false }, select: { label: true } });
-  if (laterHeats.some((heat) => round1Stage(heat) > stage)) {
-    throw new HttpError(400, `Stage ${stage + 1} has already started for this category. Later stages must be cleared before re-running Stage ${stage}.`);
-  }
   const regs = await eligibleIdsForDivision(tx, competition.id, category, groupId);
   const missing = regs.filter((r) => r.trunkNumber == null);
   if (missing.length && body.allowMissingTrunk !== true) {
@@ -1004,64 +1003,71 @@ async function buildRound1Heat(tx, competition, body) {
   }
 
   let participantIds = scoredRegs.map((reg) => reg.id);
-  if (stage > 1) {
+  const customIds = [...new Set(asIdArray(body.participantIds))];
+  if (customIds.length > 0) {
+    const allowedSet = new Set(participantIds);
+    if (customIds.some((id) => !allowedSet.has(id))) {
+      throw new HttpError(400, 'One or more selected participants are not eligible in this category.');
+    }
+    participantIds = scoredRegs.filter((reg) => customIds.includes(reg.id)).map((reg) => reg.id);
+  } else if (stage > 1) {
     const prior = await tx.liveHeat.findMany({ where: { competitionId: competition.id, round: 1, categoryId, groupId, status: LIVE_HEAT_STATUS.CLOSED }, include: { submissions: true }, orderBy: { openedAt: 'asc' } });
-    const previous = [...prior].reverse().find((heat) => !heat.isTiebreak && round1Stage(heat) === stage - 1);
-    if (!previous) throw new HttpError(400, `Finish Stage ${stage - 1} before starting Stage ${stage}.`);
     const state = await getOrCreateState(tx, competition.id);
     const advancements = asObject(state.round1Advancements);
-    if (!Object.hasOwn(advancements, previous.id)) throw new HttpError(400, `Choose who advances from Stage ${stage - 1} before starting Stage ${stage}.`);
-    participantIds = asIdArray(advancements[previous.id]);
-    if (participantIds.some((id) => !scoredRegs.some((reg) => reg.id === id))) throw new HttpError(400, 'A selected participant is no longer eligible. Correct the category before continuing.');
+    const previous = [...prior].reverse().find((heat) => !heat.isTiebreak && round1Stage(heat) === stage - 1);
+    const fallbackStage1 = stage === 3 ? [...prior].reverse().find((heat) => !heat.isTiebreak && round1Stage(heat) === 1) : null;
+    const sourceHeat = previous && Object.hasOwn(advancements, previous.id)
+      ? previous
+      : fallbackStage1 && Object.hasOwn(advancements, fallbackStage1.id)
+        ? fallbackStage1
+        : null;
+    if (sourceHeat) {
+      const saved = asIdArray(advancements[sourceHeat.id]).filter((id) => scoredRegs.some((reg) => reg.id === id));
+      if (saved.length > 0) participantIds = saved;
+    }
   }
-  const target = Math.min(stage === 3 ? 1 : Number(body.selectionLimit || (stage === 1 ? 20 : 5)), participantIds.length);
-  if (!Number.isInteger(target) || target < 1) throw new HttpError(400, 'Select a valid number of participants.');
+
+  const rawLimit = body.selectionLimit;
+  let selectionLimit = null;
+  if (rawLimit === undefined) {
+    selectionLimit = Math.min(stage === 1 ? 20 : stage === 2 ? 5 : 1, participantIds.length);
+  } else if (rawLimit !== null && rawLimit !== '' && Number(rawLimit) !== 0) {
+    const parsed = Number(rawLimit);
+    if (!Number.isInteger(parsed) || parsed < 1) throw new HttpError(400, 'Select a valid number of X marks (1 or more, or no limit).');
+    selectionLimit = Math.min(parsed, participantIds.length);
+  }
 
   return {
     categoryId,
     groupId,
     isTiebreak: false,
     label: `Round 1 · Stage ${stage} · ${category.name}${group ? ` (${group.name})` : ''}`,
-    selectionLimit: target,
+    selectionLimit,
     participantIds,
     titles: [],
   };
 }
 
-async function buildRound2Heat(tx, competition) {
-  const round3Started = await tx.liveHeat.count({ where: { competitionId: competition.id, round: 3, status: { not: LIVE_HEAT_STATUS.CANCELLED } } });
-  if (round3Started) throw new HttpError(409, 'Round 3 has started. Do not re-run Round 2 without resetting the later round.');
+async function buildRound2Heat(tx, competition, body = {}) {
   const state = await getOrCreateState(tx, competition.id);
-  const ids = allQualifierIds(state.round1Qualifiers);
+  const customIds = [...new Set(asIdArray(body.participantIds))];
+  const ids = customIds.length > 0 ? customIds : allQualifierIds(state.round1Qualifiers);
   if (ids.length === 0) {
-    throw new HttpError(400, 'No Round 1 qualifiers yet. Finalize at least one category in Round 1 first.');
-  }
-  for (const category of competition.categories) {
-    const eligibleCount = await tx.registration.count({ where: { competitionId: competition.id, categoryId: category.id, ...ELIGIBLE_REGISTRATION_WHERE } });
-    if (eligibleCount && !Object.keys(asObject(state.round1Qualifiers)).some((key) => key === category.id || key.startsWith(`${category.id}:`))) {
-      throw new HttpError(400, `Finish all three Round 1 stages and confirm a winner for ${category.name} before starting Round 2.`);
-    }
-    if (eligibleCount) {
-      const categoryPlaces = Object.entries(asObject(state.categoryPlacements)).filter(([key]) => key === category.id || key.startsWith(`${category.id}:`));
-      if (!categoryPlaces.some(([, places]) => asIdArray(places).length > 0)) {
-        throw new HttpError(400, `Save the category prizes for ${category.name} before starting Round 2.`);
-      }
-    }
+    throw new HttpError(400, 'Select at least one participant (or confirm category Top Performers) before starting Round 2.');
   }
   const regs = await tx.registration.findMany({
     where: { id: { in: ids }, competitionId: competition.id },
     select: { id: true, categoryId: true, trunkNumber: true, participantName: true, registrationStatus: true, paymentStatus: true },
   });
-  if (new Set(regs.map((reg) => reg.categoryId)).size !== regs.length) throw new HttpError(409, 'Round 2 must have only one top performer from each category. Review the Round 1 selections.');
   const invalid = regs.filter(
     (r) => r.trunkNumber == null || r.registrationStatus !== 'CONFIRMED' || r.paymentStatus !== 'PAID'
   );
   if (invalid.length || regs.length !== ids.length) {
     throw new HttpError(
       400,
-      `Some qualifiers are no longer eligible (missing trunk number or not confirmed/paid): ${invalid
+      `Some selected participants are not eligible (missing trunk number or not confirmed/paid): ${invalid
         .map((r) => r.participantName)
-        .join(', ') || 'removed registration'}. Fix them or re-finalize the category.`
+        .join(', ') || 'removed registration'}.`
     );
   }
   regs.sort((a, b) => a.trunkNumber - b.trunkNumber);
@@ -1084,49 +1090,40 @@ async function buildRound3Heat(tx, competition, body) {
     select: { id: true, participantIds: true },
     orderBy: { openedAt: 'desc' },
   });
-  if (!completedRanking) throw new HttpError(400, 'Finish and reveal Round 2 ranking before starting Round 3 titles.');
 
   const state = await getOrCreateState(tx, competition.id);
-  const titleKey = titles[0].toLowerCase();
   const awards = Array.isArray(state.titleAwards) ? state.titleAwards : [];
-  if (awards.some((award) => String(award?.title || '').toLowerCase() === titleKey)) {
-    throw new HttpError(400, `"${titles[0]}" is already awarded. Choose a different title.`);
-  }
-  const previousTitleHeats = await tx.liveHeat.findMany({
-    where: {
-      competitionId: competition.id,
-      round: 3,
-      isTiebreak: false,
-      status: { in: [LIVE_HEAT_STATUS.OPEN, LIVE_HEAT_STATUS.CLOSED] },
-    },
-    select: { titles: true },
-  });
-  if (previousTitleHeats.some((heat) => (Array.isArray(heat.titles) ? heat.titles : []).some((title) => title.toLowerCase() === titleKey))) {
-    throw new HttpError(400, `Judges have already voted for "${titles[0]}". Resolve its result before starting another form with that title.`);
-  }
-  const unfinished = previousTitleHeats.flatMap((heat) => Array.isArray(heat.titles) ? heat.titles : [])
-    .find((title) => !awards.some((award) => String(award?.title || '').toLowerCase() === title.toLowerCase()));
-  if (unfinished) throw new HttpError(400, `Resolve the vote and save the winner for "${unfinished}" before opening another title.`);
+  const customIds = [...new Set(asIdArray(body.participantIds))];
+  let participantIds = customIds;
 
-  let participantIds = asIdArray(body.participantIds);
   if (participantIds.length === 0) {
-    participantIds = asIdArray(completedRanking.participantIds);
+    participantIds = asIdArray(completedRanking?.participantIds);
+    if (participantIds.length === 0) {
+      participantIds = allQualifierIds(state.round1Qualifiers);
+    }
+    if (participantIds.length === 0) {
+      const allEligible = await tx.registration.findMany({
+        where: { competitionId: competition.id, ...ELIGIBLE_REGISTRATION_WHERE, trunkNumber: { not: null } },
+        select: { id: true },
+        orderBy: { trunkNumber: 'asc' },
+      });
+      participantIds = allEligible.map((r) => r.id);
+    }
+    const excludedIds = new Set(
+      awards.filter((award) => award?.excludeFromFutureTitles).map((award) => award.registrationId)
+    );
+    participantIds = participantIds.filter((id) => !excludedIds.has(id));
   }
-  const finalists = new Set(asIdArray(completedRanking.participantIds));
-  if (participantIds.some((id) => !finalists.has(id))) throw new HttpError(400, 'Round 3 titles can include only Round 2 finalists.');
-  const excludedIds = new Set(
-    awards.filter((award) => award?.excludeFromFutureTitles).map((award) => award.registrationId)
-  );
-  participantIds = participantIds.filter((id) => !excludedIds.has(id));
+
   const regs = await tx.registration.findMany({
     where: { id: { in: participantIds }, competitionId: competition.id, ...ELIGIBLE_REGISTRATION_WHERE, trunkNumber: { not: null } },
     select: { id: true, trunkNumber: true },
     orderBy: { trunkNumber: 'asc' },
   });
   if (regs.length === 0) {
-    throw new HttpError(400, 'No eligible finalists remain for this title. Review the previous title exclusions.');
+    throw new HttpError(400, 'Select at least one eligible participant with a trunk number for this title.');
   }
-  if (regs.length !== participantIds.length) throw new HttpError(400, 'A selected finalist is no longer eligible. Correct the line-up before starting this title.');
+  if (regs.length !== participantIds.length) throw new HttpError(400, 'A selected participant is no longer eligible. Correct the line-up before starting this title.');
   return {
     categoryId: null,
     groupId: null,
@@ -1150,15 +1147,6 @@ async function buildTiebreakHeat(tx, competition, round, parentHeatId, body) {
   if (!root || root.status !== LIVE_HEAT_STATUS.CLOSED) {
     throw new HttpError(400, 'Results of the original heat must be revealed before a tie-break.');
   }
-  if (round === 1) {
-    const allMain = await tx.liveHeat.findMany({
-      where: { competitionId: competition.id, round: 1, categoryId: root.categoryId, groupId: root.groupId, isTiebreak: false, status: { not: LIVE_HEAT_STATUS.CANCELLED } },
-      select: { label: true },
-    });
-    if (allMain.some((heat) => round1Stage(heat) > round1Stage(root))) {
-      throw new HttpError(400, 'A later elimination stage has started. Its earlier result can no longer be re-voted.');
-    }
-  }
 
   const ids = [...new Set(asIdArray(body.participantIds))];
   if (ids.length < 2) throw new HttpError(400, 'Select at least two participants for a comparison.');
@@ -1172,22 +1160,25 @@ async function buildTiebreakHeat(tx, competition, round, parentHeatId, body) {
     include: { submissions: true },
   });
   const participantsById = new Map(asIdArray(root.participantIds).map((id) => [id, { id }]));
+  const state = await getOrCreateState(tx, competition.id);
+  const voteOverrides = asObject(asObject(state.voteOverrides)[root.id]);
+  const rankingOverrides = asIdArray(asObject(state.rankingOverrides)[root.id]);
   let tiedGroup;
   let title = null;
   let tiebreakSelectionLimit = null;
   if (round === 3) {
-    const result = computeRound3Results(root, participantsById, heats)[0];
+    const result = computeRound3Results(root, participantsById, heats, voteOverrides)[0];
     title = result?.title || (Array.isArray(root.titles) ? root.titles[0] : null);
     const tiedIds = result?.tieRegistrationIds || [];
     const exactTie = ids.length === tiedIds.length && ids.every((id) => tiedIds.includes(id));
-    if (!result?.isTied || !exactTie) {
+    if (!comparison && (!result?.isTied || !exactTie)) {
       throw new HttpError(400, 'Only all participants tied for this title can enter its tie-break.');
     }
-    tiedGroup = { position: null, registrationIds: tiedIds };
+    tiedGroup = { position: null, registrationIds: comparison ? ids : tiedIds };
   } else {
     const results = round === 1
-      ? computeRound1Results(root, heats, participantsById)
-      : computeRound2Results(root, heats, participantsById);
+      ? computeRound1Results(root, heats, participantsById, voteOverrides)
+      : computeRound2Results(root, heats, participantsById, rankingOverrides);
     tiedGroup = results.tieGroups.find((group) => ids.every((id) => group.registrationIds.includes(id)));
     if (!tiedGroup && !comparison) {
       throw new HttpError(400, 'The selected participants are not tied on the same position. Pick participants from one tie group.');
@@ -1243,14 +1234,7 @@ export async function closeHeat(heatId) {
     if (heat.status !== LIVE_HEAT_STATUS.OPEN) throw new HttpError(400, 'This heat is not open.');
     const count = await prisma.liveHeatSubmission.count({ where: { heatId } });
     if (count === 0) {
-      throw new HttpError(400, 'No judge has submitted this form yet. Wait for submissions or cancel the heat.');
-    }
-    const panel = await getCompetitionPanel(heat.competitionId, prisma);
-    const submitted = await prisma.liveHeatSubmission.findMany({ where: { heatId }, select: { judgeId: true } });
-    const submittedIds = new Set(submitted.map((item) => item.judgeId));
-    const pending = panel.filter((judge) => !submittedIds.has(judge.id));
-    if (pending.length) {
-      throw new HttpError(400, `Wait for all judges before closing this form: ${pending.map((judge) => judge.name).join(', ')}.`);
+      throw new HttpError(400, 'No judge has submitted this form yet. Wait for at least one submission or cancel the form.');
     }
     const updated = await prisma.liveHeat.updateMany({
       where: { id: heatId, status: LIVE_HEAT_STATUS.OPEN },
@@ -1303,8 +1287,6 @@ export async function setRound1Advancements(competitionId, body = {}, adminId = 
       }
       const stage = round1Stage(root);
       if (stage === 3) throw new HttpError(400, 'Use Top Performer selection for Stage 3.');
-      const later = await tx.liveHeat.findMany({ where: { competitionId, round: 1, categoryId: root.categoryId, groupId: root.groupId, isTiebreak: false, status: { not: LIVE_HEAT_STATUS.CANCELLED } }, select: { label: true } });
-      if (later.some((heat) => round1Stage(heat) > stage)) throw new HttpError(409, 'A later stage has started. Clear that stage before changing this decision.');
       const ids = [...new Set(asIdArray(body.registrationIds))];
       const allowed = new Set(asIdArray(root.participantIds));
       if (ids.some((id) => !allowed.has(id))) throw new HttpError(400, 'Choose only participants who competed in this form.');
@@ -1334,16 +1316,8 @@ export async function setRound1Qualifiers(competitionId, body = {}, adminId = nu
     if (groupId && !category.groups.some((g) => g.id === groupId)) {
       throw new HttpError(400, 'Selected group does not belong to this category.');
     }
-    const round2Started = await tx.liveHeat.count({ where: { competitionId, round: 2, status: { not: LIVE_HEAT_STATUS.CANCELLED } } });
-    if (round2Started) throw new HttpError(409, 'Round 2 has started. Its finalists cannot be changed until Round 2 is reset.');
     const ids = [...new Set(asIdArray(body.registrationIds))];
     if (ids.length > 1) throw new HttpError(400, 'Choose one top performer from this category for Round 2.');
-    if (ids.length) {
-      const heats = await tx.liveHeat.findMany({ where: { competitionId, round: 1, categoryId, groupId, status: LIVE_HEAT_STATUS.CLOSED }, include: { submissions: true }, orderBy: { openedAt: 'asc' } });
-      const root = [...heats].reverse().find((heat) => !heat.isTiebreak && round1Stage(heat) === 3);
-      if (!root) throw new HttpError(400, 'Finish all three Round 1 stages before choosing the finalist.');
-      if (!asIdArray(root.participantIds).includes(ids[0])) throw new HttpError(400, 'The top performer must have competed in Stage 3.');
-    }
     if (ids.length) {
       const regs = await tx.registration.findMany({
         where: { id: { in: ids }, competitionId, categoryId, ...ELIGIBLE_REGISTRATION_WHERE },
@@ -1379,24 +1353,13 @@ export async function setCategoryPlacements(competitionId, body = {}, adminId = 
       const groupId = body.groupId || null;
       if (groupId && !(await tx.categoryGroup.findFirst({ where: { id: groupId, categoryId: category.id } }))) throw new HttpError(400, 'Choose a group in this category.');
       const rawIds = body.registrationIds;
-      if (!Array.isArray(rawIds) || rawIds.length > 3 || rawIds.some((id, index) => typeof id !== 'string' || !id || (index > 0 && !rawIds[index - 1]))) {
+      if (!Array.isArray(rawIds) || rawIds.some((id, index) => typeof id !== 'string' || !id || (index > 0 && !rawIds[index - 1]))) {
         throw new HttpError(400, 'Choose category places in order, starting with 1st place.');
       }
       const ids = asIdArray(rawIds);
-      if (ids.length > 3 || new Set(ids).size !== ids.length) throw new HttpError(400, 'Choose up to three different participants for 1st, 2nd and 3rd place.');
-      const heats = await tx.liveHeat.findMany({ where: { competitionId, round: 1, categoryId: category.id, groupId, isTiebreak: false, status: LIVE_HEAT_STATUS.CLOSED }, orderBy: { openedAt: 'desc' } });
-      const stage3 = heats.find((heat) => round1Stage(heat) === 3);
-      if (!stage3) throw new HttpError(400, 'Finish Stage 3 before awarding category places.');
-      const requiredPlaces = Math.min(3, asIdArray(stage3.participantIds).length);
-      if (ids.length !== 0 && ids.length !== requiredPlaces) throw new HttpError(400, `Choose ${requiredPlaces} place${requiredPlaces === 1 ? '' : 's'} for this category before saving.`);
-      if (ids.length === 0) {
-        const round2Started = await tx.liveHeat.count({ where: { competitionId, round: 2, status: { not: LIVE_HEAT_STATUS.CANCELLED } } });
-        if (round2Started) throw new HttpError(409, 'Round 2 has started. Keep category places or reset scoring before clearing them.');
-      }
-      const eligible = new Set(asIdArray(stage3.participantIds));
-      if (ids.some((id) => !eligible.has(id))) throw new HttpError(400, 'Choose only participants who competed in Stage 3.');
+      if (new Set(ids).size !== ids.length) throw new HttpError(400, 'Choose a different participant for each place.');
       const current = await tx.registration.findMany({ where: { id: { in: ids }, competitionId, categoryId: category.id, ...ELIGIBLE_REGISTRATION_WHERE, trunkNumber: { not: null } }, select: { id: true } });
-      if (current.length !== ids.length) throw new HttpError(400, 'A selected participant is no longer eligible. Correct the line-up first.');
+      if (current.length !== ids.length) throw new HttpError(400, 'A selected participant is no longer eligible in this category. Correct the line-up first.');
       const state = await getOrCreateState(tx, competitionId);
       const key = divisionKeyOf(category.id, groupId);
       const previous = asObject(state.categoryPlacements);
@@ -1420,8 +1383,8 @@ export async function setAdminVoteTotals(competitionId, body = {}, adminId = nul
       await assertNoOpenHeat(tx, competitionId);
       const heat = await tx.liveHeat.findUnique({ where: { id: body.heatId } });
       if (!heat || heat.competitionId !== competitionId || ![1, 3].includes(heat.round) || heat.isTiebreak || heat.status !== LIVE_HEAT_STATUS.CLOSED) throw new HttpError(400, 'Close a Round 1 or title form before adjusting vote totals.');
-      const note = String(body.reason || '').trim();
-      if (note.length < 6 || note.length > 200) throw new HttpError(400, 'Explain the adjustment in 6–200 characters.');
+      const note = String(body.reason || '').trim() || 'Admin adjustment';
+      if (note.length > 200) throw new HttpError(400, 'Adjustment note must be 200 characters or fewer.');
       const totals = asObject(body.totals);
       const ids = new Set(asIdArray(heat.participantIds));
       if (Object.entries(totals).some(([id, value]) => !ids.has(id) || !Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > 999)) throw new HttpError(400, 'Each adjusted vote total must be a whole number from 0 to 999 for a participant on this form.');
@@ -1448,8 +1411,8 @@ export async function setAdminRanking(competitionId, body = {}, adminId = null) 
       const ids = asIdArray(body.orderedIds);
       const participants = asIdArray(heat.participantIds);
       if (ids.length !== participants.length || new Set(ids).size !== ids.length || ids.some((id) => !participants.includes(id))) throw new HttpError(400, 'Rank every Round 2 participant exactly once.');
-      const note = String(body.reason || '').trim();
-      if (note.length < 6 || note.length > 200) throw new HttpError(400, 'Explain the ranking change in 6–200 characters.');
+      const note = String(body.reason || '').trim() || 'Admin adjustment';
+      if (note.length > 200) throw new HttpError(400, 'Ranking note must be 200 characters or fewer.');
       const state = await getOrCreateState(tx, competitionId);
       const previous = asObject(state.rankingOverrides);
       await tx.liveCompetitionState.update({ where: { id: state.id }, data: {
@@ -1487,17 +1450,6 @@ export async function setTitleAwards(competitionId, body = {}, adminId = null) {
       });
     }
     if (awards.length) {
-      const titleHeats = await tx.liveHeat.findMany({ where: { competitionId, round: 3, status: LIVE_HEAT_STATUS.CLOSED }, include: { submissions: true } });
-      const resolvedTitles = new Map();
-      titleHeats.filter((heat) => !heat.isTiebreak).forEach((heat) => {
-        (Array.isArray(heat.titles) ? heat.titles : []).forEach((title) => resolvedTitles.set(title.toLowerCase(), heat));
-      });
-      for (const award of awards) {
-        const heat = resolvedTitles.get(award.title.toLowerCase());
-        if (!heat || !asIdArray(heat.participantIds).includes(award.registrationId)) {
-          throw new HttpError(400, `Finish the title form and choose a participant who competed for "${award.title}".`);
-        }
-      }
       const regs = await tx.registration.findMany({
         where: { id: { in: awards.map((a) => a.registrationId) }, competitionId, ...ELIGIBLE_REGISTRATION_WHERE, trunkNumber: { not: null } },
         select: { id: true },
@@ -1505,7 +1457,6 @@ export async function setTitleAwards(competitionId, body = {}, adminId = null) {
       const found = new Set(regs.map((r) => r.id));
       const bad = awards.find((a) => !found.has(a.registrationId));
       if (bad) throw new HttpError(400, `Winner for "${bad.title}" is not a participant of this competition.`);
-
     }
     const state = await getOrCreateState(tx, competitionId);
     await tx.liveCompetitionState.update({ where: { id: state.id }, data: { titleAwards: awards, decisionLog: [...(Array.isArray(state.decisionLog) ? state.decisionLog : []), { at: new Date().toISOString(), adminId, action: 'TITLE_AWARDS', before: state.titleAwards, after: awards }] } });

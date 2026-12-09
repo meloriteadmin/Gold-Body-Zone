@@ -39,67 +39,139 @@ function athlete(competition, category, number, name, { weightKg = 60, heightCm 
 }
 
 async function removeOldDemoData(tx) {
-  const old = await tx.competition.findMany({ where: { slug: { startsWith: 'demo-' } }, select: { id: true } });
+  const old = await tx.competition.findMany({
+    where: {
+      OR: [
+        { slug: { startsWith: 'demo-' } },
+        { slug: { startsWith: 'test-' } },
+      ],
+    },
+    select: { id: true },
+  });
   const ids = old.map((competition) => competition.id);
+
+  // Clean up test/demo registrations, judges, and stale judging state across ALL competitions
+  const testRegWhere = {
+    OR: [
+      { registrationCode: { startsWith: 'TEST' } },
+      { registrationCode: { startsWith: 'DEMO' } },
+      { email: { endsWith: '@example.test' } },
+    ],
+  };
+  await tx.refund.deleteMany({ where: { payment: { registration: testRegWhere } } });
+  await tx.payment.deleteMany({ where: { registration: testRegWhere } });
+  await tx.registration.deleteMany({ where: testRegWhere });
+
+  // Clean up test judges & live scoring heats created during prior testing
+  await tx.liveHeatSubmission.deleteMany({});
+  await tx.liveHeat.deleteMany({});
+  await tx.liveCompetitionState.deleteMany({});
+  await tx.judgingSession.deleteMany({});
+  await tx.competitionJudge.deleteMany({});
+  await tx.judge.deleteMany({});
+
+  // Reset trunk ranges/assignment flags on remaining default competitions so they start clean
+  await tx.competitionCategory.updateMany({
+    where: { competitionId: { notIn: ids } },
+    data: { trunkStart: null, trunkEnd: null },
+  });
+  await tx.competition.updateMany({
+    where: { id: { notIn: ids } },
+    data: { trunkNumbersAssignedAt: null },
+  });
+
   if (!ids.length) return 0;
   const where = { competitionId: { in: ids } };
-  await tx.judge.updateMany({
-    where: { competitionId: { in: ids }, assignments: { some: { competitionId: { notIn: ids } } } },
-    data: { competitionId: null },
-  });
-  await tx.liveHeat.deleteMany({ where });
-  await tx.liveCompetitionState.deleteMany({ where });
-  await tx.judgingSession.deleteMany({ where });
-  await tx.competitionJudge.deleteMany({ where });
   await tx.refund.deleteMany({ where: { payment: { registration: where } } });
   await tx.payment.deleteMany({ where: { registration: where } });
   await tx.registration.deleteMany({ where });
-  await tx.judge.deleteMany({ where: { competitionId: { in: ids }, assignments: { none: { competitionId: { notIn: ids } } } } });
   await tx.competitionCategory.deleteMany({ where });
   await tx.competition.deleteMany({ where: { id: { in: ids } } });
   return ids.length;
 }
 
+const NAMES_MALE = [
+  'Aarav Kulkarni', 'Vivaan Deshmukh', 'Aditya Joshi', 'Rohan Patil', 'Karan Shinde',
+  'Siddharth Jadhav', 'Omkar Pawar', 'Pranav Sawant', 'Nikhil Chavan', 'Saurabh More',
+  'Tejas Bhosale', 'Harshad Kale', 'Akash Gaikwad', 'Yashwant Mane', 'Vikramaditya Rane',
+  'Mayur Salunkhe', 'Swapnil Jagtap', 'Ruturaj Thorat', 'Gaurav Nikam', 'Shubham Gokhale',
+  'Tanmay Phadke', 'Chetan Waghmare', 'Abhishek Deshpande', 'Mandar Oak', 'Kunal Bhave',
+  'Dinesh Shelke', 'Ritesh Mali', 'Ajinkya Kadam', 'Sagar Borse', 'Nilesh Sonawane',
+  'Varun Tambe', 'Pankaj Lokhande', 'Sanket Zende', 'Amey Chitale', 'Prashant Mahajan',
+  'Vinayak Patwardhan', 'Kshitij Nene', 'Rohan Gokhale', 'Sameer Kamble', 'Parag Kshirsagar',
+  'Om Sathe', 'Chinmay Deo', 'Darshan Barve', 'Hrishikesh Gadgil', 'Aniket Shirke',
+  'Tushar Dighe', 'Mangesh Naik', 'Rahul Ingale', 'Pratik Kulkarni', 'Atharva Bendre',
+];
+
+const NAMES_FEMALE = [
+  'Ananya Deshmukh', 'Priya Kulkarni', 'Sneha Patil', 'Diya Jadhav', 'Pooja Shinde',
+  'Rutuja Pawar', 'Kavya Sawant', 'Neha Chavan', 'Meera More', 'Tanvi Bhosale',
+  'Aishwarya Kale', 'Shraddha Gaikwad',
+];
+
+const DISTRICTS = ['Pune', 'Mumbai City', 'Nashik', 'Nagpur', 'Kolhapur', 'Thane', 'Satara', 'Aurangabad'];
+
 async function seedRehearsal(tx) {
   const competition = await tx.competition.create({
     data: {
-      slug: 'demo-judging-rehearsal',
-      name: 'DEMO · Event Day Rehearsal',
+      slug: 'demo-classic-2026',
+      name: 'DEMO · Gold Body Zone Classic 2026',
       competitionType: 'Mixed Categories',
-      description: 'Practice check-in, payment confirmation, category moves, trunk ranges, absent warning, judge creation and all three rounds. All people and payments are fictional.',
+      description: 'Full rehearsal event with Weight, Height, and Open categories: test trunk ranges, pending/failed payment verification, auto category move, absent removal, and all 3 judging rounds.',
       eventDate: eventDate(10),
       registrationDeadline: eventDate(9),
-      venue: 'Demo Arena, Pune',
+      venue: 'Shivaji Stadium, Pune',
       registrationFee: 750,
-      isPublished: false,
+      isPublished: true,
       isRegistrationClosed: true,
       categories: {
         create: [
           { name: '0–55 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 1, trunkStart: 1, trunkEnd: 30 },
           { name: '56–75 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 2, trunkStart: 31, trunkEnd: 60 },
           { name: 'Under 175 cm', categoryType: 'HEIGHT', gender: 'MALE', sortOrder: 3, trunkStart: 61, trunkEnd: 90 },
-          { name: 'Open showcase', categoryType: 'OPEN', gender: 'OPEN', sortOrder: 4 },
+          { name: 'Open Showcase', categoryType: 'OPEN', gender: 'OPEN', sortOrder: 4 },
         ],
       },
     },
     include: { categories: { orderBy: { sortOrder: 'asc' } } },
   });
   const [light, middle, height, open] = competition.categories;
-  const entries = [
-    [light, 1, 'Demo Move Me (change 53 kg to 62 kg)', { weightKg: 53, trunkNumber: 1 }],
-    [light, 2, 'Demo Light Athlete A', { weightKg: 50, trunkNumber: 2 }],
-    [light, 3, 'Demo Light Athlete B', { weightKg: 54, trunkNumber: 3 }],
-    [middle, 4, 'Demo Middle Athlete A', { weightKg: 62, trunkNumber: 31 }],
-    [middle, 5, 'Demo Middle Athlete B', { weightKg: 68, trunkNumber: 32 }],
-    [middle, 6, 'Demo Middle Athlete C', { weightKg: 73, trunkNumber: 33, isManual: true }],
-    [middle, 7, 'Demo Absent — no trunk number', { weightKg: 64 }],
-    [height, 8, 'Demo Height Athlete A', { weightKg: 78, heightCm: 170, trunkNumber: 61 }],
-    [height, 9, 'Demo Height Athlete B', { weightKg: 80, heightCm: 172, trunkNumber: 62 }],
-    [height, 10, 'Demo Height Athlete C', { weightKg: 76, heightCm: 174, trunkNumber: 63 }],
-    [light, 11, 'Demo Payment Pending', { weightKg: 52, paymentStatus: 'PENDING' }],
-    [middle, 12, 'Demo Payment Failed — verify on site', { weightKg: 66, paymentStatus: 'FAILED' }],
-    [open, 13, 'Demo Open Payment Pending', { gender: 'FEMALE', weightKg: 59, paymentStatus: 'PENDING' }],
-  ];
+  const entries = [];
+  let seq = 1;
+
+  // 0-55 kg: 10 PAID with trunks 1..10, 1 PAID without trunk (absent), 1 PENDING payment
+  entries.push([light, seq, 'Aarav Move-Test (53 kg → edit to 63 kg)', { weightKg: 53, heightCm: 166, trunkNumber: 1, district: 'Pune' }]);
+  seq++;
+  for (let i = 2; i <= 10; i++) {
+    entries.push([light, seq, NAMES_MALE[(seq - 1) % NAMES_MALE.length], { weightKg: 48 + (i % 7), heightCm: 162 + (i % 8), trunkNumber: i, district: DISTRICTS[i % DISTRICTS.length], isManual: i % 4 === 0 }]);
+    seq++;
+  }
+  entries.push([light, seq++, 'Rohan Absent (No Trunk No.)', { weightKg: 52, heightCm: 165, district: 'Nashik' }]);
+  entries.push([light, seq++, 'Karan Pending-Payment', { weightKg: 51, heightCm: 164, paymentStatus: 'PENDING', district: 'Pune' }]);
+
+  // 56-75 kg: 10 PAID with trunks 31..40, 1 FAILED payment, 1 PAID without trunk (absent)
+  for (let i = 1; i <= 10; i++) {
+    entries.push([middle, seq, NAMES_MALE[(seq - 1) % NAMES_MALE.length], { weightKg: 58 + (i % 15), heightCm: 170 + (i % 10), trunkNumber: 30 + i, district: DISTRICTS[i % DISTRICTS.length], isManual: i % 3 === 0 }]);
+    seq++;
+  }
+  entries.push([middle, seq++, 'Harshad Failed-Payment (Verify On-Site)', { weightKg: 66, heightCm: 173, paymentStatus: 'FAILED', district: 'Thane' }]);
+  entries.push([middle, seq++, 'Tejas Absent (No Trunk No.)', { weightKg: 64, heightCm: 171, district: 'Kolhapur' }]);
+
+  // Under 175 cm: 9 PAID with trunks 61..69, 1 PENDING payment
+  for (let i = 1; i <= 9; i++) {
+    entries.push([height, seq, NAMES_MALE[(seq - 1) % NAMES_MALE.length], { weightKg: 65 + (i % 12), heightCm: 164 + i, trunkNumber: 60 + i, district: DISTRICTS[i % DISTRICTS.length] }]);
+    seq++;
+  }
+  entries.push([height, seq++, 'Swapnil Pending-Payment', { weightKg: 70, heightCm: 171, paymentStatus: 'PENDING', district: 'Satara' }]);
+
+  // Open Showcase (no trunk range set initially): 8 PAID without trunks yet + 1 FAILED payment
+  for (let i = 1; i <= 8; i++) {
+    const isFemale = i % 2 === 0;
+    entries.push([open, seq, isFemale ? NAMES_FEMALE[i % NAMES_FEMALE.length] : NAMES_MALE[(seq - 1) % NAMES_MALE.length], { gender: isFemale ? 'FEMALE' : 'MALE', weightKg: isFemale ? 56 : 78, heightCm: isFemale ? 162 : 178, district: DISTRICTS[i % DISTRICTS.length] }]);
+    seq++;
+  }
+  entries.push([open, seq++, 'Pooja Failed-Payment (Open)', { gender: 'FEMALE', weightKg: 58, heightCm: 163, paymentStatus: 'FAILED', district: 'Nagpur' }]);
+
   for (const [category, number, name, options] of entries) {
     await tx.registration.create({ data: athlete(competition, category, number, name, options) });
   }
@@ -109,35 +181,65 @@ async function seedRehearsal(tx) {
 async function seedFullJudgingRun(tx) {
   const competition = await tx.competition.create({
     data: {
-      slug: 'demo-full-judging-run',
-      name: 'DEMO · Full Judging Run',
+      slug: 'demo-pro-championship',
+      name: 'DEMO · Pro Championship (Ready to Judge)',
       competitionType: 'Bodybuilding',
-      description: 'Start with paid participants and ready trunk ranges. Create judges, run every form, choose category places, rank finalists, and award titles yourself. All people are fictional.',
+      description: '36 paid & trunk-numbered athletes across 3 categories. Create judges, share links, and run Round 1 (Stages 1-3 + prizes), Round 2 ranking, and Round 3 titles immediately.',
       eventDate: eventDate(2),
-      venue: 'Demo Results Hall, Nashik',
-      registrationFee: 750,
-      isPublished: false,
+      venue: 'Balewadi Sports Complex, Pune',
+      registrationFee: 1000,
+      isPublished: true,
       isRegistrationClosed: true,
       trunkNumbersAssignedAt: new Date(),
       categories: {
         create: [
-          { name: '0–55 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 1, trunkStart: 101, trunkEnd: 120 },
-          { name: '56–75 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 2, trunkStart: 121, trunkEnd: 140 },
+          { name: '0–65 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 1, trunkStart: 101, trunkEnd: 130 },
+          { name: '66–85 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 2, trunkStart: 131, trunkEnd: 160 },
+          { name: "Women's Physique Open", categoryType: 'OPEN', gender: 'FEMALE', sortOrder: 3, trunkStart: 161, trunkEnd: 190 },
         ],
       },
     },
     include: { categories: { orderBy: { sortOrder: 'asc' } } },
   });
-  const [light, middle] = competition.categories;
-  const specs = [
-    [light, 101, 'Demo Athlete A', 51], [light, 102, 'Demo Athlete B', 53], [light, 103, 'Demo Athlete C', 54],
-    [middle, 121, 'Demo Athlete D', 61], [middle, 122, 'Demo Athlete E', 66], [middle, 123, 'Demo Athlete F', 72],
-  ];
-  const regs = [];
-  for (const [category, number, name, weightKg] of specs) {
-    regs.push(await tx.registration.create({ data: athlete(competition, category, number, name, { weightKg, trunkNumber: number }) }));
+  const [cat1, cat2, cat3] = competition.categories;
+  let count = 0;
+  let num = 200;
+
+  for (let i = 1; i <= 12; i++) {
+    await tx.registration.create({
+      data: athlete(competition, cat1, num++, NAMES_MALE[i % NAMES_MALE.length], {
+        weightKg: 54 + (i % 11),
+        heightCm: 165 + (i % 10),
+        trunkNumber: 100 + i,
+        district: DISTRICTS[i % DISTRICTS.length],
+      }),
+    });
+    count++;
   }
-  return { competition, count: regs.length };
+  for (let i = 1; i <= 12; i++) {
+    await tx.registration.create({
+      data: athlete(competition, cat2, num++, NAMES_MALE[(12 + i) % NAMES_MALE.length], {
+        weightKg: 67 + (i % 16),
+        heightCm: 170 + (i % 12),
+        trunkNumber: 130 + i,
+        district: DISTRICTS[(i + 2) % DISTRICTS.length],
+      }),
+    });
+    count++;
+  }
+  for (let i = 1; i <= 12; i++) {
+    await tx.registration.create({
+      data: athlete(competition, cat3, num++, NAMES_FEMALE[(i - 1) % NAMES_FEMALE.length], {
+        gender: 'FEMALE',
+        weightKg: 52 + (i % 10),
+        heightCm: 158 + (i % 10),
+        trunkNumber: 160 + i,
+        district: DISTRICTS[(i + 4) % DISTRICTS.length],
+      }),
+    });
+    count++;
+  }
+  return { competition, count };
 }
 
 /** Replace only demo competitions. Non-demo competitions, admin accounts and sessions remain intact. */

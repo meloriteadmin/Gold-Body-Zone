@@ -480,6 +480,18 @@ describe('Judge Management & Initial Judging Workflow — GOLD BODY ZONE', () =>
     assert.deepEqual(stored.assignments.create.map((item) => item.competitionId), ['comp-101', 'comp-draft']);
   });
 
+  it('assigns a judge to all active competitions when assignAll or __ALL__ is selected', async () => {
+    mockCompetitions.push({ id: 'comp-draft-2', name: 'Draft 2', isPublished: false, isCompleted: false });
+    mockCompetitions.push({ id: 'comp-done', name: 'Completed event', isPublished: true, isCompleted: true });
+    const judge = await createJudge({ name: 'Judge All Active', competitionId: '__ALL__' });
+    const stored = mockJudges.find((item) => item.id === judge.id);
+    const assigned = stored.assignments.create.map((item) => item.competitionId);
+    assert.ok(assigned.includes('comp-101'));
+    assert.ok(assigned.includes('comp-draft-2'));
+    assert.ok(!assigned.includes('comp-done'));
+    assert.ok(stored.assignments.create.every((item) => typeof item.accessToken === 'string' && item.accessToken.length >= 10));
+  });
+
   // -------------------------------------------------------------
   // 2. START COMPETITION & TEMPORARY SESSION LINK
   // -------------------------------------------------------------

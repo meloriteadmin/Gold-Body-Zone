@@ -27,7 +27,6 @@ import { AdminJudgeManagementPage } from './AdminJudgeManagementPage.jsx';
 const TABS = [
   { key: 'board', label: '1. Check in participants', hint: 'Payment, category and trunk number', icon: Layers },
   { key: 'live', label: '2. Run judging', hint: 'Judges, rounds and winners', icon: Vote },
-  { key: 'classic', label: 'Other judge tools', hint: 'Previous workflow', icon: Users },
 ];
 
 function CompetitionPicker({ competitions, loading, onPick, tab }) {
@@ -81,10 +80,11 @@ function CompetitionPicker({ competitions, loading, onPick, tab }) {
                   <span className="inline-flex items-center gap-1"><Calendar className="h-3.5 w-3.5 text-[#F15A24]" />{formatDate(c.eventDate)}</span>
                   <span className="inline-flex items-center gap-1"><MapPin className="h-3.5 w-3.5 text-[#F15A24]" />{c.venue || 'Venue not set'}</span>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="grid grid-cols-4 gap-2 text-center">
                   <div className="rounded-lg bg-white/[0.04] py-1.5"><p className="font-display text-lg font-bold text-white">{c.categoriesCount}</p><p className="text-[9px] text-zinc-500 uppercase">Categories</p></div>
                   <div className="rounded-lg bg-white/[0.04] py-1.5"><p className="font-display text-lg font-bold text-emerald-400">{c.eligibleCount}</p><p className="text-[9px] text-zinc-500 uppercase">Paid</p></div>
                   <div className="rounded-lg bg-white/[0.04] py-1.5"><p className={`font-display text-lg font-bold ${c.withTrunkCount < c.eligibleCount ? 'text-amber-400' : 'text-[#F15A24]'}`}>{c.withTrunkCount}</p><p className="text-[9px] text-zinc-500 uppercase">Trunk No.</p></div>
+                  <div className="rounded-lg bg-white/[0.04] py-1.5"><p className={`font-display text-lg font-bold ${(c.judgesCount || 0) === 0 ? 'text-amber-400' : 'text-blue-400'}`}>{c.judgesCount ?? 0}</p><p className="text-[9px] text-zinc-500 uppercase">Judges</p></div>
                 </div>
                 <p className="text-right text-[11px] font-bold text-[#F15A24]">
                   Open category board →
@@ -173,21 +173,28 @@ export function AdminJudgeHubPage() {
         </div>
       {tab !== 'classic' && (
           <div className="flex gap-2">
-            <button type="button" onClick={() => loadCompetitions()} className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#1a1a1a] px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:text-white">
+            <button type="button" onClick={() => loadCompetitions()} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-white/10 bg-[#1a1a1a] px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:text-white">
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
             </button>
-            <button type="button" onClick={() => setCreateOpen(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-3.5 py-2 text-xs font-bold text-white">
-              <UserPlus className="h-3.5 w-3.5" /> Create Judge
-            </button>
+            {!competition && (
+              <button type="button" onClick={() => setCreateOpen(true)} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-4 py-2 text-xs font-bold text-white shadow-lg shadow-[#F15A24]/20 hover:brightness-110">
+                <UserPlus className="h-4 w-4" /> Create Judge
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {competition && tab !== 'classic' && <div className="rounded-xl border border-[#F15A24]/30 bg-[#F15A24]/5 p-4 text-sm text-zinc-200" role="note">
-        <strong className="text-white">Your event-day steps:</strong> 1. Set a trunk range for every category. 2. Confirm payments and assign trunk numbers. 3. Add judges. 4. Run all three stages in one category, award its places and choose its top performer. Repeat for every category, then run Round 2 ranking and Round 3 titles.
-      </div>}
+      {!competition && (
+        <div className="grid grid-cols-1 gap-2 rounded-2xl border border-white/[0.08] bg-[#171717] p-4 text-xs text-zinc-300 sm:grid-cols-4">
+          <div className="rounded-xl bg-white/[0.03] p-3"><strong className="block text-[#F15A24]">Step 1 · Judges</strong>Press <strong>Create Judge</strong> above and pick a competition or &ldquo;All&rdquo;.</div>
+          <div className="rounded-xl bg-white/[0.03] p-3"><strong className="block text-[#F15A24]">Step 2 · Trunk Ranges</strong>Click a competition and set each category&rsquo;s trunk number range.</div>
+          <div className="rounded-xl bg-white/[0.03] p-3"><strong className="block text-[#F15A24]">Step 3 · Check-in</strong>Verify pending/failed payments, edit weights/heights, and give trunk numbers.</div>
+          <div className="rounded-xl bg-white/[0.03] p-3"><strong className="block text-[#F15A24]">Step 4 · Run Judging</strong>Open <strong>2. Run judging</strong>, share judge links, and run Rounds 1, 2 &amp; 3.</div>
+        </div>
+      )}
 
-      {competition && <div className="grid grid-cols-2 gap-2 lg:grid-cols-3" role="tablist">
+      {competition && <div className="grid grid-cols-2 gap-2" role="tablist">
         {TABS.map((t) => {
           const Icon = t.icon;
           const active = tab === t.key;
@@ -226,12 +233,13 @@ export function AdminJudgeHubPage() {
           competitions={competitions}
           defaultCompetitionId={competitionId}
           onClose={() => setCreateOpen(false)}
-          onCreated={(judge, compId, assignedCount) => {
+          onCreated={async (judge, compId, assignedCount) => {
             const comp = competitions.find((c) => c.id === compId);
             setFlash(assignedCount > 1
-              ? `Judge "${judge.name}" assigned to all ${assignedCount} active competitions. Open a competition’s Judges Panel to copy its private link.`
-              : `Judge "${judge.name}" created for ${comp?.name || 'the competition'}. Open Live Scoring → Judges Panel to copy their private link.`);
-            if (tab === 'live' && compId && compId !== competitionId) pick(compId);
+              ? `Judge "${judge.name}" created and assigned to all ${assignedCount} active competitions. Open any competition → "2. Run judging" to copy their private link.`
+              : `Judge "${judge.name}" created for ${comp?.name || 'the competition'}. Open that competition → "2. Run judging" to copy their private link.`);
+            await loadCompetitions({ silent: true });
+            window.dispatchEvent(new Event('admin-data-changed'));
           }}
         />
       )}

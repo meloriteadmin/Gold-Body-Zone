@@ -74,8 +74,9 @@ export function VerificationDesk({ competition, onBack, embedded = false, onManu
     return () => window.removeEventListener('admin-data-changed', refresh);
   }, [query, runSearch]);
 
-  const handleSaved = (updated) => {
-    setEditing(null);
+  const handleSaved = (updated, opts) => {
+    if (!opts?.keepOpen) setEditing(null);
+    else setEditing(updated);
     setResults((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     setFlash(updated.categoryId !== editing?.categoryId && editing?.trunkNumber != null && updated.trunkNumber == null
       ? `${updated.participantName} moved category. Assign a new trunk number from the new range.`

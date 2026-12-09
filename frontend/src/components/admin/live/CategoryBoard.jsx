@@ -125,8 +125,9 @@ export function CategoryBoard({ competition, onBack }) {
             setEditing(null);
             refreshAfterEdit?.();
           }}
-          onSaved={(updated) => {
-            setEditing(null);
+          onSaved={(updated, opts) => {
+            if (!opts?.keepOpen) setEditing(null);
+            else setEditing(updated);
             setFlash(updated.categoryId !== editing.categoryId && editing.trunkNumber != null && updated.trunkNumber == null
               ? `${updated.participantName} moved to ${updated.category?.name || 'the matching category'}. Assign a new trunk number from that category’s range.`
               : `${updated.participantName} updated.`);

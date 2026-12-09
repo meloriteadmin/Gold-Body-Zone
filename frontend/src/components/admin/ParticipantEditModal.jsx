@@ -33,16 +33,22 @@ function toForm(p) {
  * trunk numbers and live judging.
  */
 export function ParticipantEditModal({ participant, categories = [], competitionId, onClose, onSaved }) {
+  const [currentParticipant, setCurrentParticipant] = useState(participant);
   const [form, setForm] = useState(() => toForm(participant));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const [autoMovedNote, setAutoMovedNote] = useState('');
+  const [paymentConfirmedMsg, setPaymentConfirmedMsg] = useState('');
   const [loadingNext, setLoadingNext] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
   const [paymentNote, setPaymentNote] = useState('');
 
   useEffect(() => {
+    setCurrentParticipant(participant);
     setForm(toForm(participant));
+    setAutoMovedNote('');
+    setPaymentConfirmedMsg('');
   }, [participant]);
 
   useEffect(() => {
@@ -50,16 +56,16 @@ export function ParticipantEditModal({ participant, categories = [], competition
     setSaved(false);
   }, [participant?.id]);
 
-  const original = useMemo(() => toForm(participant), [participant]);
+  const original = useMemo(() => toForm(currentParticipant), [currentParticipant]);
   const selectedCategory = categories.find((c) => c.id === form.categoryId) || null;
   const groups = selectedCategory?.groups || [];
 
   const suggestion = useMemo(
-    () => suggestCategoryForMeasurements(categories, form.weightKg, form.heightCm),
-    [categories, form.weightKg, form.heightCm]
+    () => suggestCategoryForMeasurements(categories, form.weightKg, form.heightCm, form.gender, form.categoryId),
+    [categories, form.weightKg, form.heightCm, form.gender, form.categoryId]
   );
 
-  if (!participant) return null;
+  if (!currentParticipant) return null;
 
   const set = (key) => (e) => {
     const value = e?.target?.type === 'checkbox' ? e.target.checked : e?.target ? e.target.value : e;
@@ -68,6 +74,25 @@ export function ParticipantEditModal({ participant, categories = [], competition
       if (key === 'categoryId') {
         const cat = categories.find((c) => c.id === value);
         if (!cat?.groups?.some((g) => g.id === prev.groupId)) next.groupId = '';
+        if (prev.trunkNumber !== '' && cat?.trunkStart != null && (Number(prev.trunkNumber) < cat.trunkStart || Number(prev.trunkNumber) > cat.trunkEnd)) {
+          next.trunkNumber = '';
+        }
+        setAutoMovedNote('');
+      }
+      if (key === 'weightKg' || key === 'heightCm' || key === 'gender') {
+        const nextMatch = suggestCategoryForMeasurements(categories, next.weightKg, next.heightCm, next.gender, next.categoryId);
+        if (nextMatch && nextMatch.id !== next.categoryId) {
+          next.categoryId = nextMatch.id;
+          if (!nextMatch.groups?.some((g) => g.id === next.groupId)) next.groupId = '';
+          const trunkNum = Number(next.trunkNumber);
+          const clearedTrunk = next.trunkNumber !== '' && (nextMatch.trunkStart == null || trunkNum < nextMatch.trunkStart || trunkNum > nextMatch.trunkEnd);
+          if (clearedTrunk) next.trunkNumber = '';
+          setAutoMovedNote(
+            `Automatically matched to ${nextMatch.name}${clearedTrunk ? '. Previous trunk number cleared—assign a new one from this category’s range.' : '.'}`
+          );
+        } else {
+          setAutoMovedNote('');
+        }
       }
       return next;
     });
@@ -100,7 +125,10 @@ export function ParticipantEditModal({ participant, categories = [], competition
     setSaving(true);
     setError('');
     try {
-      const res = await apiClient.updateParticipant(participant.id, payload);
+      const res = await apiClient.updateParticipant(currentParticipant.id, payload);
+      setCurrentParticipant(res.registration);
+      setForm(toForm(res.registration));
+      setAutoMovedNote('');
       setSaved(true);
       onSaved?.(res.registration);
     } catch (err) {
@@ -130,20 +158,28 @@ export function ParticipantEditModal({ participant, categories = [], competition
     setCheckingPayment(true);
     setError('');
     try {
-      const result = await apiClient.verifyRegistrationPayment(null, participant.id);
-      if (result.isPaid) onSaved?.(result.registration);
+      const result = await apiClient.verifyRegistrationPayment(null, currentParticipant.id);
+      if (result.isPaid) {
+        setCurrentParticipant(result.registration);
+        setForm((prev) => ({ ...prev, registrationStatus: result.registration.registrationStatus }));
+        setPaymentConfirmedMsg('Payment verified! Now assign a trunk number below (if needed) and click Save Changes.');
+        onSaved?.(result.registration, { keepOpen: true });
+      }
       else setError('Payment has not been confirmed by the payment provider yet. Check the receipt, then use the on-site confirmation below if you have verified it personally.');
     } catch (err) { setError(err.message || 'Could not check payment.'); }
     finally { setCheckingPayment(false); }
   };
 
   const confirmPayment = async () => {
-    if (!window.confirm(`Confirm payment for ${participant.participantName} based on this proof? This makes them eligible to compete.`)) return;
+    if (!window.confirm(`Confirm payment for ${currentParticipant.participantName} based on this proof? This makes them eligible to compete.`)) return;
     setCheckingPayment(true);
     setError('');
     try {
-      const result = await apiClient.confirmOnSitePayment(participant.id, paymentNote);
-      onSaved?.(result.registration);
+      const result = await apiClient.confirmOnSitePayment(currentParticipant.id, paymentNote);
+      setCurrentParticipant(result.registration);
+      setForm((prev) => ({ ...prev, registrationStatus: result.registration.registrationStatus }));
+      setPaymentConfirmedMsg('Payment confirmed at venue! Now assign a trunk number below (if needed) and click Save Changes.');
+      onSaved?.(result.registration, { keepOpen: true });
     } catch (err) { setError(err.message || 'Could not confirm payment.'); }
     finally { setCheckingPayment(false); }
   };
@@ -154,11 +190,11 @@ export function ParticipantEditModal({ participant, categories = [], competition
         <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] p-5">
           <div className="min-w-0">
             <p className="text-[10px] font-bold tracking-[0.2em] text-[#F15A24] uppercase">Verify &amp; Edit Participant</p>
-            <h3 className="font-display truncate text-xl font-extrabold text-white uppercase">{participant.participantName}</h3>
+            <h3 className="font-display truncate text-xl font-extrabold text-white uppercase">{currentParticipant.participantName}</h3>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[11px] text-zinc-400">
-              <span className="font-mono text-[#F15A24]">{participant.registrationCode}</span>
-              <span>Payment: <strong className={participant.paymentStatus === 'PAID' ? 'text-emerald-400' : 'text-amber-400'}>{participant.paymentStatus}</strong>{participant.paymentMethod ? ` (${participant.paymentMethod})` : ''}</span>
-              {participant.aadhaarLast4 && <span>Aadhaar: XXXX-XXXX-{participant.aadhaarLast4}</span>}
+              <span className="font-mono text-[#F15A24]">{currentParticipant.registrationCode}</span>
+              <span>Payment: <strong className={currentParticipant.paymentStatus === 'PAID' ? 'text-emerald-400' : 'text-amber-400'}>{currentParticipant.paymentStatus}</strong>{currentParticipant.paymentMethod ? ` (${currentParticipant.paymentMethod})` : ''}</span>
+              {currentParticipant.aadhaarLast4 && <span>Aadhaar: XXXX-XXXX-{currentParticipant.aadhaarLast4}</span>}
             </p>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white" aria-label="Close">
@@ -167,7 +203,12 @@ export function ParticipantEditModal({ participant, categories = [], competition
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
-          {participant.paymentStatus !== 'PAID' && participant.paymentStatus !== 'REFUNDED' && (
+          {paymentConfirmedMsg && (
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-200">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" /> {paymentConfirmedMsg}
+            </div>
+          )}
+          {currentParticipant.paymentStatus !== 'PAID' && currentParticipant.paymentStatus !== 'REFUNDED' && (
             <section className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4">
               <h4 className="text-base font-bold text-white">Payment needs checking</h4>
               <p className="mt-1 text-sm text-amber-100">This participant cannot compete until payment is confirmed and a trunk number is given.</p>
@@ -176,7 +217,15 @@ export function ParticipantEditModal({ participant, categories = [], competition
                 <label className="block text-sm font-semibold text-white">Payment proof or reference
                   <input value={paymentNote} onChange={(event) => setPaymentNote(event.target.value)} placeholder="Receipt number, UPI reference or cash receipt" className={`${inputCls} mt-1 w-full`} />
                 </label>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {['Cash paid at venue desk', 'UPI payment verified on phone'].map((preset) => (
+                    <button key={preset} type="button" onClick={() => setPaymentNote(preset)} className="rounded-lg border border-white/15 bg-black/30 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:border-emerald-400">
+                      {preset}
+                    </button>
+                  ))}
+                </div>
                 <button type="button" disabled={checkingPayment || paymentNote.trim().length < 6} onClick={confirmPayment} className="mt-3 min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white disabled:opacity-50">Confirm payment at venue</button>
+                {paymentNote.trim().length < 6 && <p className="mt-1 text-[11px] text-amber-200/80">Enter a short note (or tap a quick option above) to enable Confirm.</p>}
               </div>
             </section>
           )}
@@ -216,7 +265,7 @@ export function ParticipantEditModal({ participant, categories = [], competition
                     <ShieldCheck className="h-4 w-4 text-blue-400" /> Details verified at venue
                   </span>
                   <span className="text-[10px] text-zinc-500">
-                    {participant.verifiedAt ? `Verified on ${new Date(participant.verifiedAt).toLocaleString('en-IN')}` : 'Tick after checking ID, weight & category'}
+                    {currentParticipant.verifiedAt ? `Verified on ${new Date(currentParticipant.verifiedAt).toLocaleString('en-IN')}` : 'Tick after checking ID, weight & category'}
                   </span>
                 </span>
               </label>
@@ -243,6 +292,12 @@ export function ParticipantEditModal({ participant, categories = [], competition
                 ))}
               </select>
             </div>
+            {autoMovedNote && (
+              <div className="flex items-center gap-2 rounded-xl border border-blue-500/40 bg-blue-500/10 px-3 py-2 text-xs text-blue-100 sm:col-span-2">
+                <Sparkles className="h-4 w-4 shrink-0 text-blue-300" />
+                <span>{autoMovedNote}</span>
+              </div>
+            )}
             {suggestion && suggestion.id !== form.categoryId && (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-[11px] text-blue-200 sm:col-span-2">
                 <Sparkles className="h-3.5 w-3.5 text-blue-300" />

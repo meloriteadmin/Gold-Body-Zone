@@ -29,7 +29,6 @@ const inputCls =
  */
 export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '', onClose, onCreated }) {
   const [competitionId, setCompetitionId] = useState(defaultCompetitionId || '');
-  const [allCompetitions, setAllCompetitions] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -37,11 +36,12 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const assignableCompetitions = competitions.filter((competition) => !competition.isCompleted);
+  const isAllSelected = competitionId === '__ALL__';
 
   const submit = async (e) => {
     e.preventDefault();
-    if (!competitionId && !allCompetitions) return setError('Select the competition for this judge.');
-    if (allCompetitions && !assignableCompetitions.length) return setError('There are no active competitions to assign.');
+    if (!competitionId) return setError('Select a competition (or "All") for this judge.');
+    if (isAllSelected && !assignableCompetitions.length) return setError('There are no active competitions to assign.');
     if (name.trim().length < 2) return setError('Enter the judge’s full name.');
     setSaving(true);
     setError('');
@@ -52,10 +52,15 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
         email: email.trim() || null,
         city: city.trim() || null,
         isActive: true,
-        competitionId: allCompetitions ? null : competitionId,
-        ...(allCompetitions ? { competitionIds: assignableCompetitions.map((competition) => competition.id) } : {}),
+        ...(isAllSelected
+          ? { assignAll: true, competitionIds: assignableCompetitions.map((competition) => competition.id) }
+          : { competitionId }),
       });
-      onCreated?.(res.judge, allCompetitions ? null : competitionId, allCompetitions ? assignableCompetitions.length : 1);
+      onCreated?.(
+        res.judge,
+        isAllSelected ? null : competitionId,
+        isAllSelected ? (res.judge?.assignedCompetitionCount || assignableCompetitions.length) : 1
+      );
       onClose();
     } catch (err) {
       setError(err.message || 'Failed to create judge.');
@@ -91,15 +96,14 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
             <label className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
               Competition <span className="text-[#F15A24]">*</span>
             </label>
-            <select value={competitionId} onChange={(e) => setCompetitionId(e.target.value)} disabled={allCompetitions} className={`${inputCls} disabled:opacity-50`}>
+            <select value={competitionId} onChange={(e) => setCompetitionId(e.target.value)} className={inputCls}>
               <option value="">— Select competition —</option>
-              {competitions.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
+              <option value="__ALL__">All ({assignableCompetitions.length} active competitions)</option>
+              {assignableCompetitions.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}{!c.isPublished ? ' (Draft)' : ''}</option>
               ))}
             </select>
-            <label className="mt-2 flex items-center gap-2 text-xs text-zinc-300">
-              <input type="checkbox" checked={allCompetitions} onChange={(event) => setAllCompetitions(event.target.checked)} /> Assign this judge to all {assignableCompetitions.length} active competitions (including drafts)
-            </label>
+            <p className="mt-1 text-[11px] text-zinc-400">Choose &ldquo;All&rdquo; to assign this judge to every active competition and all of its categories.</p>
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
@@ -215,8 +219,7 @@ function EditJudgeModal({ judge, onClose, onSaved }) {
 /**
  * Judges of one competition with their private scoring links.
  */
-export function LiveJudgesPanel({ competition, judges = [], competitions = [], onChanged, onMessage }) {
-  const [createOpen, setCreateOpen] = useState(false);
+export function LiveJudgesPanel({ competition, judges = [], onChanged, onMessage }) {
   const [assignOpen, setAssignOpen] = useState(false);
   const [directory, setDirectory] = useState([]);
   const [assignId, setAssignId] = useState('');
@@ -332,11 +335,8 @@ export function LiveJudgesPanel({ competition, judges = [], competitions = [], o
           </div>
         </div>
         <div className="flex gap-2">
-          <button type="button" onClick={() => setAssignOpen((v) => !v)} className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#222222] px-3 py-2 text-xs font-semibold text-zinc-200 hover:text-white">
-            <Users className="h-3.5 w-3.5 text-[#F15A24]" /> Add existing
-          </button>
-          <button type="button" onClick={() => setCreateOpen(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-3 py-2 text-xs font-bold text-white">
-            <UserPlus className="h-3.5 w-3.5" /> Create Judge
+          <button type="button" onClick={() => setAssignOpen((v) => !v)} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-white/10 bg-[#222222] px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:border-[#F15A24]/50 hover:text-white">
+            <Users className="h-3.5 w-3.5 text-[#F15A24]" /> Add existing judge
           </button>
         </div>
       </div>
@@ -357,7 +357,7 @@ export function LiveJudgesPanel({ competition, judges = [], competitions = [], o
 
       {judges.length === 0 ? (
         <div className="mt-4 rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 p-5 text-center text-xs text-amber-200">
-          No judges yet. Create judges for this competition before starting Round 1.
+          No judges assigned yet. Click <strong>Add existing judge</strong> above, or go back to <strong>All competitions</strong> and press <strong>Create Judge</strong>.
         </div>
       ) : (
         <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -413,17 +413,6 @@ export function LiveJudgesPanel({ competition, judges = [], competitions = [], o
         </div>
       )}
 
-      {createOpen && (
-        <CreateJudgeModal
-          competitions={competitions.length ? competitions : competition ? [competition] : []}
-          defaultCompetitionId={competition?.id}
-          onClose={() => setCreateOpen(false)}
-          onCreated={async (judge) => {
-            onMessage?.(`Judge "${judge.name}" created. Copy or WhatsApp the private link below.`);
-            await onChanged?.();
-          }}
-        />
-      )}
       {editJudge && (
         <EditJudgeModal
           judge={editJudge}

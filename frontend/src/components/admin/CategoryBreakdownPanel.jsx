@@ -72,6 +72,7 @@ export function CategoryBreakdownPanel({
   const [error, setError] = useState('');
   const [collapsed, setCollapsed] = useState(false);
   const [expandedId, setExpandedId] = useState('');
+  const [paymentView, setPaymentView] = useState(false);
   const [groupFilter, setGroupFilter] = useState('');
   const [listSearch, setListSearch] = useState('');
   const [showCancelled, setShowCancelled] = useState(false);
@@ -105,6 +106,7 @@ export function CategoryBreakdownPanel({
   useEffect(() => {
     setBoard(null);
     setExpandedId('');
+    setPaymentView(false);
     load();
   }, [load]);
 
@@ -153,7 +155,21 @@ export function CategoryBreakdownPanel({
 
   if (!competitionId) return null;
 
+  const unpaidParticipants = useMemo(() => {
+    if (!board?.categories) return [];
+    const list = [];
+    board.categories.forEach((cat) => {
+      (cat.participants || []).forEach((p) => {
+        if (p.registrationStatus !== 'CANCELLED' && p.paymentStatus !== 'PAID') {
+          list.push({ ...p, categoryName: cat.name });
+        }
+      });
+    });
+    return list;
+  }, [board]);
+
   const handleCardClick = (cat) => {
+    setPaymentView(false);
     if (mode === 'filter') {
       onSelectCategory?.(selectedCategoryId === cat.id ? '' : cat.id);
     } else {
@@ -228,7 +244,25 @@ export function CategoryBreakdownPanel({
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
                 <StatPill label="Total" value={board.summary.total} />
                 <StatPill label="Confirmed & Paid" value={board.summary.confirmedPaid} tone="emerald" />
-                <StatPill label="Payment needed" value={board.summary.pendingPayment} tone="amber" />
+                {mode === 'expand' && board.summary.pendingPayment > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentView((v) => !v);
+                      setExpandedId('');
+                    }}
+                    className={`rounded-lg border px-2.5 py-1.5 text-center transition-all ${
+                      paymentView
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                    }`}
+                  >
+                    <p className="text-[9px] font-semibold tracking-wider text-amber-200 uppercase">Payment needed</p>
+                    <p className="font-display text-base leading-tight font-bold">{board.summary.pendingPayment} · View</p>
+                  </button>
+                ) : (
+                  <StatPill label="Payment needed" value={board.summary.pendingPayment} tone="amber" />
+                )}
                 <StatPill label="Cancelled" value={board.summary.cancelled} />
                 <StatPill label="Trunk No. Given" value={board.summary.withTrunk} tone="orange" />
                 <StatPill label="Verified" value={board.summary.verified} tone="blue" />
@@ -303,6 +337,46 @@ export function CategoryBreakdownPanel({
                 </p>
               )}
               {board.measurementWarnings?.length > 0 && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">{board.measurementWarnings.length} participant(s) have measurements outside their stored category. They remain visible in that category; open each record to correct measurements or move them automatically to a matching category.</p>}
+
+              {mode === 'expand' && paymentView && (
+                <div className="overflow-hidden rounded-xl border border-amber-500/30 bg-[#141414]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-3">
+                    <div>
+                      <p className="font-display text-base font-bold text-amber-200 uppercase">
+                        Pending &amp; Failed Payments ({unpaidParticipants.length})
+                      </p>
+                      <p className="text-[11px] text-amber-100/80">Verify payment on-site to make them eligible, then assign a trunk number.</p>
+                    </div>
+                    <button type="button" onClick={() => setPaymentView(false)} className="rounded-lg border border-white/15 px-2.5 py-1 text-xs font-semibold text-zinc-200 hover:text-white">Close</button>
+                  </div>
+                  {unpaidParticipants.length === 0 ? (
+                    <p className="p-6 text-center text-xs text-zinc-400">All active participants have paid.</p>
+                  ) : (
+                    <div className="max-h-[420px] overflow-auto divide-y divide-white/[0.05]">
+                      {unpaidParticipants.map((p) => (
+                        <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.02]">
+                          <div className="min-w-0">
+                            <p className="font-bold text-white">{p.participantName} <span className="ml-1 font-mono text-[11px] text-[#F15A24]">{p.registrationCode}</span></p>
+                            <p className="text-[11px] text-zinc-400">{p.categoryName} · {p.mobileNumber} · {p.gymName}</p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {statusChip(p)}
+                            {onEditParticipant && (
+                              <button
+                                type="button"
+                                onClick={() => onEditParticipant(p, () => load({ silent: true }))}
+                                className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500"
+                              >
+                                <Pencil className="h-3.5 w-3.5" /> Verify Payment
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {mode === 'expand' && expandedCategory && (
                 <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#141414]">
@@ -414,9 +488,9 @@ export function CategoryBreakdownPanel({
                   )}
                 </div>
               )}
-              {mode === 'expand' && !expandedCategory && (
+              {mode === 'expand' && !expandedCategory && !paymentView && (
                 <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Select a category card above to open its participant list.
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Select a category card above to open its participant list{board.summary.pendingPayment > 0 ? ', or click "Payment needed" to verify pending/failed payments.' : '.'}
                 </p>
               )}
             </>
@@ -431,7 +505,7 @@ export function CategoryBreakdownPanel({
  * Suggests a category from weight / height using the category names
  * (e.g. "55–60 kg", "0-55 kg", "Under 175 cm", "Above 175 cm", "Upto 60 kg", "80+ kg").
  */
-export function suggestCategoryForMeasurements(categories = [], weightKg, heightCm) {
+export function suggestCategoryForMeasurements(categories = [], weightKg, heightCm, gender = null, currentCategoryId = '') {
   const parse = (name, unit) => {
     const n = (name || '').toLowerCase().replace(/–|—/g, '-');
     if (!n.includes(unit)) return null;
@@ -441,20 +515,31 @@ export function suggestCategoryForMeasurements(categories = [], weightKg, height
     if (m) return { min: -Infinity, max: Number(m[1]) };
     m = n.match(/(?:above|over|more than|>)\s*(\d+(?:\.\d+)?)/);
     if (m) return { min: Number(m[1]), max: Infinity, exclusiveMin: true };
-    m = n.match(/(\d+(?:\.\d+)?)\s*\+/);
-    if (m) return { min: Number(m[1]), max: Infinity, exclusiveMin: true };
+    matchFallback: {
+      m = n.match(/(\d+(?:\.\d+)?)\s*\+/);
+      if (m) return { min: Number(m[1]), max: Infinity, exclusiveMin: true };
+      break matchFallback;
+    }
     return null;
   };
+  const matchesGender = (cat) => !gender || cat.gender === 'OPEN' || !cat.gender || cat.gender === gender;
+  const current = categories.find((c) => c.id === currentCategoryId) || null;
   const pick = (value, unit, type) => {
     if (value == null || value === '' || Number.isNaN(Number(value))) return null;
+    if (current && current.categoryType !== type && (current.categoryType === 'WEIGHT' || current.categoryType === 'HEIGHT')) {
+      return null;
+    }
     const v = Number(value);
     const ranges = categories
-      .filter((c) => c.categoryType === type)
+      .filter((c) => c.categoryType === type && matchesGender(c))
       .map((c) => ({ c, r: parse(c.name, unit) }))
       .filter((x) => x.r);
-    // lower bound exclusive (e.g. 55-60 means >55 and <=60), first category inclusive
-    const hit = ranges.find(({ r }) => (r.min === -Infinity || v > r.min || (v === r.min && r.min === 0)) && v <= r.max);
-    return hit?.c || ranges.find(({ r }) => v >= r.min && v <= r.max)?.c || null;
+    const hits = ranges.filter(({ r }) => (r.min === -Infinity || v > r.min || (v === r.min && r.min === 0)) && v <= r.max);
+    if (hits.length === 1) return hits[0].c;
+    const inclusiveHits = ranges.filter(({ r }) => v >= r.min && v <= r.max);
+    return inclusiveHits.length === 1 ? inclusiveHits[0].c : hits[0]?.c || null;
   };
+  if (current?.categoryType === 'HEIGHT') return pick(heightCm, 'cm', 'HEIGHT');
+  if (current?.categoryType === 'WEIGHT') return pick(weightKg, 'kg', 'WEIGHT');
   return pick(weightKg, 'kg', 'WEIGHT') || pick(heightCm, 'cm', 'HEIGHT') || null;
 }

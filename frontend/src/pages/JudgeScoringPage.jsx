@@ -466,9 +466,28 @@ export function JudgeScoringPage() {
 
   if (state.screen === 'LOCKED') {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-end bg-black p-6 pb-10 text-center">
-        <Lock className="h-5 w-5 text-zinc-800" />
-        <p className="mt-2 text-[11px] text-zinc-800">Sheet closed · results are with the admin · please wait</p>
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0b0b0b] px-4 py-8 text-center text-white">
+        <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#141414] p-7 shadow-2xl">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-[#F15A24]/30 bg-[#F15A24]/10 text-[#F15A24]">
+            <Lock className="h-7 w-7" />
+          </div>
+          <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-bold tracking-wider text-emerald-300 uppercase">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            Waiting for next round
+          </div>
+          <h1 className="mt-4 font-display text-3xl font-extrabold tracking-wide text-white uppercase">
+            Sheet Closed
+          </h1>
+          <p className="mt-2 text-sm text-zinc-300">
+            Your submitted scores are safely with the admin.
+          </p>
+          <p className="mt-1 text-xs text-zinc-400">
+            Keep this screen open — the next form will appear automatically when the admin starts it.
+          </p>
+          <div className="mt-6 border-t border-white/10 pt-4 text-xs text-zinc-500">
+            {state.competition.name} · Judge {state.judge.name}
+          </div>
+        </div>
       </div>
     );
   }
