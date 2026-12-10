@@ -154,6 +154,92 @@ function AdminRankingControls({ heatId, rows, busy, onSave }) {
   );
 }
 
+function JudgeSubmissionTable({ results, submissions, judges, label }) {
+  const participantById = new Map(results.flatMap((result) => result.votes.map((vote) => [vote.registrationId, vote.participant])));
+  const submittedByJudge = new Map(submissions.map((submission) => [submission.judgeId, submission]));
+  const judgeRows = [
+    ...judges,
+    ...submissions.filter((submission) => !judges.some((judge) => judge.id === submission.judgeId))
+      .map((submission) => ({ id: submission.judgeId, name: submission.judgeName || 'Judge' })),
+  ];
+
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#141416] p-3.5">
+      <p className="mb-2 text-xs font-bold text-white">{label}</p>
+      <div className="overflow-x-auto rounded-xl border border-white/10">
+        <table className="w-full min-w-[36rem] text-left text-xs">
+          <thead className="bg-white/[0.04] text-[10px] font-bold text-zinc-400 uppercase">
+            <tr>
+              <th scope="col" className="w-44 px-3 py-2">Judge</th>
+              <th scope="col" className="w-48 px-3 py-2">Title</th>
+              <th scope="col" className="px-3 py-2">Selected participant</th>
+            </tr>
+          </thead>
+          {judgeRows.map((judge, index) => {
+            const submission = submittedByJudge.get(judge.id);
+            return (
+              <tbody key={judge.id} className="border-t border-white/10">
+                {results.map((result, titleIndex) => {
+                  const selectedId = submission?.payload?.titles?.[result.title];
+                  const participant = participantById.get(selectedId);
+                  return (
+                    <tr key={result.title} className="border-b border-white/[0.04] last:border-b-0">
+                      {titleIndex === 0 && (
+                        <th scope="rowgroup" rowSpan={results.length} className="bg-white/[0.02] px-3 py-2 align-top font-bold text-white">
+                          J{index + 1} · {judge.name}
+                          <span className={`mt-1 block text-[10px] ${submission ? 'text-emerald-300' : 'text-zinc-500'}`}>
+                            {submission ? 'Submitted' : 'No submission'}
+                          </span>
+                        </th>
+                      )}
+                      <th scope="row" className="px-3 py-2 font-semibold text-zinc-300">{result.title}</th>
+                      <td className="px-3 py-2 text-zinc-200">
+                        {participant ? <><span className="font-bold text-[#F15A24]">#{participant.trunkNumber}</span> {participant.participantName}</> : '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            );
+          })}
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function TitleVoteTable({ rows, label }) {
+  const hasAdjustedVotes = rows.some((row) => row.votes !== (row.judgeVotes ?? row.votes));
+
+  return (
+    <div className="mt-3">
+      <p className="mb-2 text-[11px] font-bold text-zinc-300">{label}</p>
+      <div className="overflow-x-auto rounded-xl border border-white/10">
+        <table className="w-full min-w-max text-left text-xs">
+          <thead className="bg-white/[0.04] text-[10px] font-bold text-zinc-400">
+            <tr>
+              <th scope="col" className="px-3 py-2">Trunk</th>
+              <th scope="col" className="px-3 py-2">Participant</th>
+              <th scope="col" className="px-3 py-2 text-center">Judge votes</th>
+              {hasAdjustedVotes && <th scope="col" className="px-3 py-2 text-center">Final votes</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/[0.06]">
+            {rows.map((row) => (
+              <tr key={row.registrationId} className="text-zinc-200">
+                <td className="px-3 py-2"><TrunkBadge value={row.participant?.trunkNumber} size="sm" /></td>
+                <td className="px-3 py-2 font-bold text-white">{row.participant?.participantName}</td>
+                <td className="px-3 py-2 text-center font-display text-base font-extrabold text-[#F15A24]">{row.judgeVotes ?? row.votes}</td>
+                {hasAdjustedVotes && <td className="px-3 py-2 text-center font-bold text-white">{row.votes}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Start Round Modal (3 options: Elimination, Ranking, Title)
 // ---------------------------------------------------------------------------
@@ -1005,6 +1091,7 @@ function RoundResultCard({
   roundEntry,
   defaultExpanded,
   judges,
+  heats,
   openHeat,
   busy,
   isCategoryScope = false,
@@ -1038,7 +1125,7 @@ function RoundResultCard({
   const savedByTitle = useMemo(() => {
     const map = new Map();
     scopedAwards.forEach((a) => {
-      if (a?.title && a?.registrationId) map.set(a.title.toLowerCase(), a.registrationId);
+      if (a?.title && a?.registrationId) map.set(a.title.toLowerCase(), a);
     });
     return map;
   }, [scopedAwards]);
@@ -1069,7 +1156,6 @@ function RoundResultCard({
   const [picked, setPicked] = useState(() => new Set(defaultAdvance));
   const [compareIds, setCompareIds] = useState([]);
   const [titleWinners, setTitleWinners] = useState({});
-  const [allowRepeat, setAllowRepeat] = useState({});
 
   useEffect(() => {
     setPicked(new Set(defaultAdvance));
@@ -1297,25 +1383,32 @@ function RoundResultCard({
           {/* TITLE VOTE RESULT */}
           {!isElim && !isRank && Array.isArray(results) && (() => {
             const isTopVote = results.length === 1 && isCategoryScope && results[0].title.toLowerCase() === 'top performer';
-            const getChosenId = (t) => titleWinners[t.title] ?? savedByTitle.get(t.title.toLowerCase()) ?? t.winnerId ?? '';
+            const getChosenId = (t) => titleWinners[t.title] ?? (
+              isTopVote
+                ? currentQualifierIds.find((id) => t.votes.some((vote) => vote.registrationId === id))
+                : savedByTitle.get(t.title.toLowerCase())?.registrationId
+            ) ?? '';
             const batchItems = results
               .map((t) => ({
                 title: t.title,
                 registrationId: getChosenId(t),
-                excludeFromFutureTitles: !allowRepeat[t.title],
+                excludeFromFutureTitles: savedByTitle.get(t.title.toLowerCase())?.excludeFromFutureTitles ?? true,
               }))
               .filter((item) => Boolean(item.registrationId));
 
             return (
               <div className="space-y-3">
+                <JudgeSubmissionTable
+                  results={results}
+                  submissions={heats.find((heat) => heat.id === heatId)?.submissions || []}
+                  judges={judges}
+                  label="Judges’ submitted results"
+                />
                 {results.map((t, tIdx) => {
                   const chosenId = getChosenId(t);
                   const alreadySaved = isTopVote
                     ? currentQualifierIds.length > 0
                     : savedByTitle.has(t.title.toLowerCase());
-                  const nonZeroVotes = t.votes.filter((v) => v.votes > 0);
-                  const voteList = nonZeroVotes.length > 0 ? nonZeroVotes : t.votes;
-
                   return (
                     <div key={t.title} className="rounded-2xl border border-white/10 bg-[#141416] p-3.5 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1343,42 +1436,37 @@ function RoundResultCard({
                         </div>
                       </div>
 
-                      {/* Compact Judge Vote Pills */}
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
-                        {voteList.map((v) => (
-                          <span
-                            key={v.registrationId}
-                            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 ${
-                              v.registrationId === chosenId
-                                ? 'border-emerald-500/50 bg-emerald-500/15 text-white'
-                                : 'border-white/10 bg-[#1c1c1e] text-zinc-300'
-                            }`}
-                          >
-                            <TrunkBadge value={v.participant?.trunkNumber} size="sm" />
-                            <span className="font-bold">{v.participant?.participantName}</span>
-                            <span className="rounded bg-black/40 px-1.5 py-0.5 text-[10px] font-extrabold text-[#F15A24]">{v.votes}</span>
-                          </span>
-                        ))}
-                      </div>
+                      <TitleVoteTable rows={t.votes} label="Vote totals" />
+                      {t.tiebreaks?.map((tie, index) => (
+                        <div key={tie.heatId}>
+                          <JudgeSubmissionTable
+                            results={[{ title: t.title, votes: tie.votes }]}
+                            submissions={heats.find((heat) => heat.id === tie.heatId)?.submissions || []}
+                            judges={judges}
+                            label={`Re-vote ${index + 1} · Judges’ submitted results`}
+                          />
+                          <TitleVoteTable rows={tie.votes} label={`Re-vote ${index + 1} totals`} />
+                        </div>
+                      ))}
 
-                      {/* Clean Single Winner Dropdown */}
                       <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <label className="text-[11px] font-bold text-zinc-400">Winner:</label>
+                        <label htmlFor={`declare-${heatId}-${tIdx}`} className="text-[11px] font-bold text-zinc-300">
+                          {isTopVote ? 'Admin: Confirm Top Performer' : 'Admin: Declare title winner'}
+                        </label>
                         <select
+                          id={`declare-${heatId}-${tIdx}`}
                           value={chosenId}
                           onChange={(e) => setTitleWinners((prev) => ({ ...prev, [t.title]: e.target.value }))}
                           className="h-10 min-w-48 flex-1 rounded-xl border border-white/15 bg-[#1c1c1e] px-3 text-xs font-bold text-white focus:border-[#F15A24] focus:outline-none"
                         >
-                          <option value="">Choose winner…</option>
+                          <option value="">Select participant…</option>
                           {t.votes.map((v) => (
                             <option key={v.registrationId} value={v.registrationId}>
-                              #{v.participant?.trunkNumber} {v.participant?.participantName} ({v.votes} {v.votes === 1 ? 'vote' : 'votes'})
+                              #{v.participant?.trunkNumber} {v.participant?.participantName}
                             </option>
                           ))}
                         </select>
                       </div>
-
-                      <AdminVoteControls heatId={heatId} rows={t.votes} busy={busy || Boolean(openHeat)} onSave={onSaveVoteTotals} overrideTitle={isTopVote ? null : t.title} />
                     </div>
                   );
                 })}
@@ -1390,9 +1478,9 @@ function RoundResultCard({
                       <strong>Confirm Top Performer for Finals</strong>
                     ) : (
                       <>
-                        <strong>Save Winners ({batchItems.length}/{results.length} selected)</strong>
+                        <strong>Admin declarations ({batchItems.length}/{results.length} selected)</strong>
                         <span className="block text-[11px] text-zinc-300">
-                          Saves directly into Championship Scoreboard below.
+                          Save the selected titles to the Championship Scoreboard below.
                         </span>
                       </>
                     )}
@@ -1413,7 +1501,7 @@ function RoundResultCard({
                         if (ok) setTitleWinners({});
                       }}
                     >
-                      <CheckCircle2 className="h-4 w-4" /> Save Winners ({batchItems.length})
+                      <CheckCircle2 className="h-4 w-4" /> Declare Titles ({batchItems.length})
                     </PrimaryButton>
                   )}
                 </div>
@@ -1871,6 +1959,7 @@ export function RoundRunnerView({
               roundEntry={r}
               defaultExpanded={idx === 0 && !(scope === 'CATEGORY' && hasTopPerformer && r.round !== 3)}
               judges={judges}
+              heats={dash.heats || []}
               openHeat={openHeat}
               busy={busy}
               isCategoryScope={scope === 'CATEGORY'}
