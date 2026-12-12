@@ -1,3 +1,4 @@
+import { startPaymentReconciliation } from './services/paymentReconciliation.service.js';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { prisma } from './config/prisma.js';
@@ -5,6 +6,7 @@ import { seedDefaultCompetitions } from './services/seed.service.js';
 import { cleanupDisposableData } from './services/storageUsage.service.js';
 
 const app = createApp();
+let stopPaymentReconciliation = () => {};
 
 if (env.nodeEnv === 'production') {
   const missing = [
@@ -72,6 +74,7 @@ const server = app.listen(env.port, env.host, (err) => {
     `[backend] Server listening on http://${env.host}:${env.port} (${env.nodeEnv})`
   );
   ensureInitialCompetitions();
+  stopPaymentReconciliation = startPaymentReconciliation();
   cleanupDisposableData().catch((err) => console.warn('[cleanup] Disposable data cleanup failed:', err.message));
 });
 
@@ -82,6 +85,7 @@ cleanupTimer.unref?.();
 
 async function shutdown(signal) {
   console.log(`[backend] Received ${signal}, shutting down gracefully...`);
+  stopPaymentReconciliation();
   server.close(async () => {
     if (prisma) {
       await prisma.$disconnect().catch(() => {});

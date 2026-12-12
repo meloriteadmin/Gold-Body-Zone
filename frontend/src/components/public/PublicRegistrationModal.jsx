@@ -1,3 +1,4 @@
+import { verifyReturnedOrder } from '../../utils/paymentReturn.js';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -33,7 +34,6 @@ import {
 } from '../../utils/participantSession.js';
 import { StatusBadge } from '../common/StatusBadge.jsx';
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function cleanText(value) {
   return typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
@@ -76,7 +76,6 @@ export function PublicRegistrationModal({
 }) {
   const [selectedCompetitionId, setSelectedCompetitionId] = useState('');
   const [participantName, setParticipantName] = useState('');
-  const [email, setEmail] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
   const [gender, setGender] = useState('MALE');
   const [age, setAge] = useState('');
@@ -102,7 +101,6 @@ export function PublicRegistrationModal({
     const saved = getParticipantIdentity();
     if (saved) {
       if (saved.participantName && !participantName) setParticipantName(saved.participantName);
-      if (saved.email && !email) setEmail(saved.email);
       if (saved.mobileNumber && !mobileNumber) setMobileNumber(saved.mobileNumber);
     }
   }, []);
@@ -197,7 +195,6 @@ export function PublicRegistrationModal({
     if (!competition) return;
     setSelectedCompetitionId(competition.id);
     setParticipantName('');
-    setEmail('');
     setMobileNumber('');
     const initialGender =
       competition.genderEligibility === 'FEMALE_ONLY' ? 'FEMALE' : 'MALE';
@@ -272,58 +269,12 @@ export function PublicRegistrationModal({
     });
   };
 
-  const handleEmailCheck = async (emailToCheck) => {
-    const cleanEmail = cleanText(emailToCheck).toLowerCase();
-    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail) || !activeCompetition?.id) {
-      return;
-    }
-
-    try {
-      const savedRegistration = getParticipantRegistration(activeCompetition.id);
-      const res = await apiClient.checkCompetitionRegistration(activeCompetition.id, {
-        email: cleanEmail,
-        statusToken: savedRegistration?.email === cleanEmail
-          ? savedRegistration.statusToken
-          : undefined,
-      });
-
-      if (res?.registered && res?.isPaid) {
-        setFieldErrors((prev) => ({
-          ...prev,
-          email: 'This candidate is already registered for this competition.',
-        }));
-        setFormError('This candidate is already registered for this competition.');
-      } else {
-        setFieldErrors((prev) => {
-          if (prev.email === 'This candidate is already registered for this competition.') {
-            const next = { ...prev };
-            delete next.email;
-            return next;
-          }
-          return prev;
-        });
-        if (formError === 'This candidate is already registered for this competition.') {
-          setFormError('');
-        }
-      }
-    } catch {
-      // Ignore background check failure
-    }
-  };
-
   const validateFields = () => {
     const errors = {};
 
     const cleanName = cleanText(participantName);
     if (cleanName.length < 2 || cleanName.length > 120) {
       errors.participantName = 'Full Name must be between 2 and 120 characters.';
-    }
-
-    const cleanEmail = cleanText(email).toLowerCase();
-    if (fieldErrors.email === 'This candidate is already registered for this competition.') {
-      errors.email = 'This candidate is already registered for this competition.';
-    } else if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail) || cleanEmail.length > 160) {
-      errors.email = 'Please enter a valid email address.';
     }
 
     const mobileDigits = cleanText(mobileNumber).replace(/[^\d+]/g, '');
@@ -428,10 +379,9 @@ export function PublicRegistrationModal({
 
     // Cashfree is configured: open checkout without showing early failure
     setFormError('');
-    let checkoutOutcome = null;
 
     try {
-      checkoutOutcome = await launchCashfreeCheckout({
+      await launchCashfreeCheckout({
         mode: res.cashfree.mode,
         paymentSessionId: res.cashfree.paymentSessionId,
         orderId: res.cashfree.orderId,
@@ -440,50 +390,20 @@ export function PublicRegistrationModal({
       });
     } catch (launchErr) {
       console.warn('[checkout] Cashfree launch failed:', launchErr);
-      checkoutOutcome = { error: { message: launchErr?.message } };
     }
 
-    // Verify actual payment status with backend
-    let currentReg = res.registration;
-    let currentStatusToken = res.statusToken;
-
-    if (res.cashfree?.orderId) {
-      try {
-        const verifyRes = await apiClient.verifyOrderPayment({
-          orderId: res.cashfree.orderId,
-          statusToken: res.statusToken,
-        });
-        if (verifyRes?.registration) {
-          currentReg = verifyRes.registration;
-          currentStatusToken = verifyRes.statusToken || currentStatusToken;
-          if (onRegistrationUpdated) {
-            onRegistrationUpdated(verifyRes.registration);
-          }
-        }
-      } catch (verifyErr) {
-        console.warn('[checkout] Server payment verification error:', verifyErr);
-      }
-    }
-
-    setPaymentResult({
-      registration: currentReg,
-      cashfree: res.cashfree,
-      statusToken: currentStatusToken,
+    // A checkout close/error is not evidence that the bank rejected payment.
+    const outcome = await verifyReturnedOrder({
+      orderId: res.cashfree.orderId, statusToken: res.statusToken,
+      verifyOrderPayment: apiClient.verifyOrderPayment, saveCheckoutSession, maxAttempts: 6,
     });
-
-    const isPaid = currentReg?.paymentStatus === 'PAID';
-
-    if (isPaid) {
-      setFormError('');
-    } else {
-      const rawMsg = checkoutOutcome?.error?.message || '';
-      let friendlyMsg = 'Payment was not completed. Please retry to confirm your registration.';
-      if (/aborted/i.test(rawMsg) || /cancel/i.test(rawMsg) || /closed/i.test(rawMsg)) {
-        friendlyMsg = 'Payment checkout was closed or cancelled. Please click Retry Payment to complete your registration.';
-      } else if (rawMsg) {
-        friendlyMsg = rawMsg;
-      }
-      setFormError(friendlyMsg);
+    const currentReg = outcome.registration || res.registration;
+    setPaymentResult({ registration: currentReg, cashfree: res.cashfree,
+      statusToken: outcome.statusToken || res.statusToken });
+    setFormError(outcome.status === 'confirmed' ? '' : outcome.error);
+    if (outcome.registration) {
+      saveParticipantRegistration(activeCompetition.id, currentReg, outcome.statusToken || res.statusToken);
+      onRegistrationUpdated?.(currentReg);
     }
   };
 
@@ -494,11 +414,7 @@ export function PublicRegistrationModal({
     const errors = validateFields();
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
-      setFormError(
-        errors.email === 'This candidate is already registered for this competition.'
-          ? 'This candidate is already registered for this competition.'
-          : 'Please review the highlighted fields below.'
-      );
+      setFormError('Please review the highlighted fields below.');
       return;
     }
 
@@ -512,7 +428,6 @@ export function PublicRegistrationModal({
         categoryId,
         groupId: groupId || null,
         participantName: cleanText(participantName),
-        email: cleanText(email).toLowerCase(),
         mobileNumber: cleanText(mobileNumber),
         gender,
         age: Number.parseInt(age, 10),
@@ -535,25 +450,13 @@ export function PublicRegistrationModal({
       };
 
       const savedRegistration = getParticipantRegistration(activeCompetition.id);
-      if (savedRegistration?.email === payload.email && savedRegistration.statusToken) {
+      if (savedRegistration?.statusToken) {
         payload.statusToken = savedRegistration.statusToken;
       }
 
       res = await apiClient.submitPublicRegistration(payload);
     } catch (err) {
-      const msg = err.message || 'Failed to submit registration.';
-      if (
-        err.status === 409 &&
-        (/already registered/i.test(msg) || /duplicate/i.test(msg) || /candidate/i.test(msg))
-      ) {
-        setFieldErrors((prev) => ({
-          ...prev,
-          email: 'This candidate is already registered for this competition.',
-        }));
-        setFormError('This candidate is already registered for this competition.');
-      } else {
-        setFormError(msg);
-      }
+      setFormError(err.message || 'Failed to submit registration.');
     } finally {
       setSubmitting(false);
     }
@@ -585,6 +488,23 @@ export function PublicRegistrationModal({
     } finally {
       setCheckoutLoading(false);
     }
+  };
+
+  const handleCheckStatus = async () => {
+    if (!paymentResult?.cashfree?.orderId || checkoutLoading) return;
+    setCheckoutLoading(true);
+    try {
+      const outcome = await verifyReturnedOrder({ orderId: paymentResult.cashfree.orderId,
+        statusToken: paymentResult.statusToken, verifyOrderPayment: apiClient.verifyOrderPayment,
+        saveCheckoutSession, maxAttempts: 6 });
+      setFormError(outcome.status === 'confirmed' ? '' : outcome.error);
+      if (outcome.registration) {
+        setPaymentResult((previous) => ({ ...previous, registration: outcome.registration,
+          statusToken: outcome.statusToken || previous.statusToken }));
+        saveParticipantRegistration(activeCompetition.id, outcome.registration, outcome.statusToken);
+        onRegistrationUpdated?.(outcome.registration);
+      }
+    } finally { setCheckoutLoading(false); }
   };
 
   const verifiedPaid =
@@ -649,7 +569,7 @@ export function PublicRegistrationModal({
                     Registration Successful
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-zinc-200">
-                    Your payment has been verified by the backend and your
+                    Your payment was successful and your
                     competition slot is officially confirmed.
                   </p>
                 </div>
@@ -659,10 +579,10 @@ export function PublicRegistrationModal({
                 <Clock className="mt-0.5 h-6 w-6 shrink-0 text-[#F15A24]" />
                 <div>
                   <h3 className="font-display text-2xl font-bold tracking-wide text-white uppercase">
-                    Payment Not Completed
+                    {paymentResult.registration.paymentStatus === 'FAILED' ? 'Payment Failed' : 'Payment Verification Pending'}
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-zinc-200">
-                    Payment not completed. Please retry to confirm your registration.
+                    {paymentResult.registration.paymentStatus === 'FAILED' ? 'You are not enrolled. Retry registration or ask the event administrator for help.' : 'Your entry is not confirmed yet. If money was deducted, check payment status before trying again.'}
                   </p>
                 </div>
               </div>
@@ -730,6 +650,12 @@ export function PublicRegistrationModal({
               </p>
 
               <div className="flex items-center gap-3">
+                {!verifiedPaid && paymentResult.cashfree?.orderId && (
+                  <button type="button" onClick={handleCheckStatus} disabled={checkoutLoading}
+                    className="rounded-full border border-white/25 px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50">
+                    {checkoutLoading ? 'Checking...' : 'Check Payment Status'}
+                  </button>
+                )}
                 {!verifiedPaid && paymentResult.cashfree?.configured && (
                   <button
                     type="button"
@@ -742,7 +668,7 @@ export function PublicRegistrationModal({
                     ) : (
                       <RefreshCw className="h-3.5 w-3.5" />
                     )}
-                    <span>{checkoutLoading ? 'Opening Cashfree...' : 'Retry Payment'}</span>
+                    <span>{checkoutLoading ? 'Checking Payment...' : 'Continue / Retry Payment'}</span>
                   </button>
                 )}
 
@@ -874,41 +800,6 @@ export function PublicRegistrationModal({
                         (!ageCheck.eligible ? ageCheck.message : '')
                       }
                     />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="reg-email"
-                      className="mb-1.5 block text-xs font-semibold text-zinc-200"
-                    >
-                      Email Address <RequiredMark />
-                    </label>
-                    <input
-                      id="reg-email"
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => {
-                        setEmail(e.target.value);
-                        clearFieldError('email');
-                        if (
-                          formError ===
-                          'This candidate is already registered for this competition.'
-                        ) {
-                          setFormError('');
-                        }
-                      }}
-                      onBlur={(e) => handleEmailCheck(e.target.value)}
-                      placeholder="athlete@example.com"
-                      aria-invalid={Boolean(fieldErrors.email)}
-                      aria-describedby={
-                        fieldErrors.email ? 'err-email' : undefined
-                      }
-                      className={getInputClassName(
-                        Boolean(fieldErrors.email)
-                      )}
-                    />
-                    <FieldError id="err-email" message={fieldErrors.email} />
                   </div>
 
                   <div>

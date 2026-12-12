@@ -44,8 +44,13 @@ globalThis.__prisma = {
     },
     async findMany({ where }) {
       capturedFindManyWhere = where;
+      if (where?.competitionId === 'comp-1' && where.OR?.some((clause) => clause.email === 'athlete.a@example.com')) {
+        return [{ id: 'reg-a', participantName: 'Athlete A', email: 'athlete.a@example.com',
+          paymentStatus: 'PAID', registrationStatus: 'CONFIRMED' }];
+      }
       return [];
     },
+    async findFirst() { return null; },
     async findUnique({ where }) {
       capturedFindUniqueWhere = where;
       if (where?.id && newlyCreatedRegistration?.id === where.id) {
@@ -164,18 +169,10 @@ describe('Public Registration Uniqueness and Duplicate Protection', () => {
       }
     );
 
-    assert.deepEqual(capturedFindUniqueWhere, {
-      competitionId_email: {
-        competitionId: 'comp-1',
-        email: 'athlete.a@example.com',
-      },
-    });
+    assert.equal(capturedFindManyWhere.competitionId, 'comp-1');
     assert.ok(forwardedError);
     assert.equal(forwardedError.statusCode, 409);
-    assert.equal(
-      forwardedError.message,
-      'This candidate is already registered for this competition.'
-    );
+    assert.match(forwardedError.message, /entry already exists/);
   });
 
   it('allows candidate with different email (e.g. rahul@example.com) to proceed without error', async () => {

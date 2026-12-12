@@ -42,7 +42,7 @@ export function validatePublicRegistration(body, competition = null) {
   }
 
   const email = cleanString(body?.email).toLowerCase();
-  if (!email || !EMAIL_REGEX.test(email) || email.length > 160) {
+  if (email && (!EMAIL_REGEX.test(email) || email.length > 160)) {
     throw new HttpError(400, 'Please enter a valid email address.');
   }
 
@@ -151,7 +151,7 @@ export function validatePublicRegistration(body, competition = null) {
     categoryId,
     groupId,
     participantName,
-    email,
+    email: email || null,
     mobileNumber: mobileDigits,
     gender,
     age,

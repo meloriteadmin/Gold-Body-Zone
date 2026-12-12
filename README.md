@@ -37,3 +37,13 @@ Store database dumps and image archives **outside** the active database and `dat
 ## Verification commands
 
 Run `npm test`, `npm run prisma:generate`, and `npx prisma validate` in `backend`; run `npm run build` in `frontend`; run `npm audit --omit=dev` in both. Automated tests and a local migration smoke test cannot establish live VPS, TLS, SMTP, historical image migration, or Cashfree sandbox readiness by themselves.
+
+## Registration payment recovery (December 2026)
+
+Public and manual registration forms do not ask for email. A participant can resume an abandoned checkout by submitting the original name, mobile, age, district and gym. A saved signed checkout token also authorizes recovery. An email/phone lookup alone does not disclose the entry. Existing participant details are not overwritten during public recovery. Reusing a phone within the same event is treated as an existing entry; shared-phone cases require organizer assistance.
+
+Only verified PAID payments confirm competition entry. Pending bank attempts block another checkout; failures remain unenrolled. Expired/terminated orders can be retried after a server check, with previous order references preserved. For event-day offline enrollment, the admin flow first closes an abandoned online order and verifies termination; an in-progress bank payment must be resolved before collecting cash. An automatic bounded sweep checks pending and failed orders every minute, including historical records, so successful payment does not depend on a browser return or webhook delivery. A large backlog or gateway outage can take longer to reconcile. Cashfree/bank pending states must not be represented as definitive failure or as a guarantee that no debit occurred.
+
+Deploy the forward-only `20261212000000_registration_payment_recovery` migration **before** the new backend/frontend. Back up the live database and restore-test first as described above. This migration makes registration email nullable and adds a payment-order history table/index; it does not delete registrations or payments. Keep the Cashfree signed webhook configured. Verify the reported registration `REG-202612-7AF77D` against Cashfree using the existing admin Verify Payment action after deployment; do not mark it paid based only on a screenshot. Check backend reconciliation logs for gateway or amount errors.
+
+Regression verification: `TEST_DATABASE_URL=<isolated-test-db> npm test` runs the real PostgreSQL recovery/concurrency/refund cases as well as the unit suite. Never point TEST_DATABASE_URL at the live database. The homepage uses the supplied original JPEG unchanged.

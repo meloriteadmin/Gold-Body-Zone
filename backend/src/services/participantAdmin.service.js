@@ -184,8 +184,8 @@ export async function updateParticipantDetails(registrationId, body = {}) {
   }
   if (body.email !== undefined) {
     const v = clean(body.email).toLowerCase();
-    if (!EMAIL_REGEX.test(v) || v.length > 160) throw new HttpError(400, 'Please enter a valid email address.');
-    data.email = v;
+    if (v && (!EMAIL_REGEX.test(v) || v.length > 160)) throw new HttpError(400, 'Please enter a valid email address.');
+    data.email = v || null;
   }
   if (body.mobileNumber !== undefined) {
     const v = clean(String(body.mobileNumber ?? '')).replace(/[^\d+]/g, '');

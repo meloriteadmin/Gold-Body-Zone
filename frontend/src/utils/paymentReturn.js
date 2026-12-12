@@ -11,6 +11,9 @@ export async function verifyReturnedOrder({
   verifyOrderPayment,
   accessToken = null,
   refreshRegistrations = null,
+  maxAttempts = 1,
+  delayMs = 3000,
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   if (!orderId) {
     return {
@@ -25,13 +28,12 @@ export async function verifyReturnedOrder({
   const effectiveStatusToken = paramStatusToken || saved?.statusToken || undefined;
 
   try {
-    const res = await verifyOrderPayment(
-      {
-        orderId,
-        statusToken: effectiveStatusToken,
-      },
-      accessToken
-    );
+    let res;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      res = await verifyOrderPayment({ orderId, statusToken: effectiveStatusToken }, accessToken);
+      if (res?.registration?.paymentStatus !== 'PENDING' || attempt === maxAttempts - 1) break;
+      await wait(delayMs);
+    }
 
     const registration = res?.registration || null;
     const statusToken = res?.statusToken || saved?.statusToken || null;
@@ -66,7 +68,7 @@ export async function verifyReturnedOrder({
         status: 'failed',
         registration,
         statusToken,
-        error: 'Payment not completed. Please retry to confirm your registration.',
+        error: 'Payment failed. You are not enrolled. You can retry registration or contact the event administrator.',
       };
     }
 
@@ -74,7 +76,7 @@ export async function verifyReturnedOrder({
       status: 'pending',
       registration,
       statusToken,
-      error: 'Payment not completed. Please retry to confirm your registration.',
+      error: 'Payment verification is pending. You are not enrolled yet. If money was deducted, do not pay again; check status shortly.',
     };
   } catch (err) {
     return {
@@ -83,7 +85,7 @@ export async function verifyReturnedOrder({
       statusToken: saved?.statusToken || null,
       error:
         err?.message ||
-        'Payment not completed. Please retry to confirm your registration.',
+        'Unable to verify payment right now. Do not pay again if money was deducted; check status shortly.',
     };
   }
 }

@@ -124,8 +124,8 @@ export async function sendRegistrationConfirmationEmail(
       },
     });
 
-    if (!registration) {
-      return { sent: false, reason: 'NOT_FOUND' };
+    if (!registration?.email) {
+      return { sent: false, reason: registration ? 'NO_EMAIL' : 'NOT_FOUND' };
     }
 
     const feeDisplay = formatInr(
@@ -285,8 +285,8 @@ export async function sendRegistrationAcknowledgementEmail(
       },
     });
 
-    if (!registration) {
-      return { sent: false, reason: 'NOT_FOUND' };
+    if (!registration?.email) {
+      return { sent: false, reason: registration ? 'NO_EMAIL' : 'NOT_FOUND' };
     }
 
     const competitionName = registration.competition?.name || 'Competition';

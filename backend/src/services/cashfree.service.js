@@ -201,7 +201,7 @@ export async function createCashfreeOrder({
     customer_details: {
       customer_id: String(customerId).replace(/[^a-zA-Z0-9_-]/g, ''),
       customer_name: customerName,
-      customer_email: customerEmail,
+      ...(customerEmail ? { customer_email: customerEmail } : {}),
       customer_phone: sanitizedPhone.length === 10 ? sanitizedPhone : '9999999999',
     },
     order_meta: {
@@ -225,20 +225,35 @@ export async function createCashfreeOrder({
 }
 
 export async function fetchCashfreeOrderState(orderId) {
-  const [orderData, paymentsList] = await Promise.all([
-    cashfreeRequest(`/orders/${encodeURIComponent(orderId)}`),
-    cashfreeRequest(`/orders/${encodeURIComponent(orderId)}/payments`).catch(
-      () => []
+  const orderPath = `/orders/${encodeURIComponent(orderId)}`;
+  const [orderData, history] = await Promise.all([
+    cashfreeRequest(orderPath),
+    cashfreeRequest(`${orderPath}/payments`).then(
+      (attempts) => ({ attempts }),
+      (error) => ({ error })
     ),
   ]);
 
-  const attempts = Array.isArray(paymentsList) ? paymentsList : [];
+  if (!orderData?.order_status || (orderData.order_id && orderData.order_id !== orderId) ||
+      (orderData.order_currency && orderData.order_currency !== 'INR')) {
+    throw new HttpError(502, 'Payment status could not be verified. Please check again before paying.');
+  }
+  const orderPaid = orderData.order_status === 'PAID';
+  if (!Array.isArray(history.attempts) && !orderPaid) {
+    throw history.error || new HttpError(502, 'Cashfree payment history is unavailable.');
+  }
+  // Get Order independently confirms a successful payment when its status is PAID.
+  // A failed attempt must never supply the payment ID or amount for that order.
+  const attempts = Array.isArray(history.attempts) ? history.attempts : [];
   const successAttempt = attempts.find(
     (p) => String(p.payment_status || '').toUpperCase() === 'SUCCESS'
   );
-  const latestAttempt = successAttempt || attempts[0] || null;
+  const pendingAttempt = attempts.find((p) =>
+    ['PENDING', 'NOT_ATTEMPTED'].includes(String(p.payment_status || '').toUpperCase()));
+  const latestAttempt = orderPaid ? successAttempt : successAttempt || pendingAttempt ||
+    [...attempts].sort((a, b) => new Date(b.payment_time || 0) - new Date(a.payment_time || 0))[0] || null;
 
-  const nextStatus = mapCashfreeStatus(
+  const nextStatus = pendingAttempt && !successAttempt && !orderPaid ? 'PENDING' : mapCashfreeStatus(
     null,
     orderData?.order_status,
     latestAttempt?.payment_status
@@ -250,6 +265,8 @@ export async function fetchCashfreeOrderState(orderId) {
     orderAmount: orderData?.order_amount !== undefined ? Number(orderData.order_amount) : null,
     paymentSessionId: orderData?.payment_session_id || null,
     nextStatus,
+    hasPendingAttempt: Boolean(!orderPaid && pendingAttempt && !successAttempt),
+    orderCurrency: orderData.order_currency || null,
     cfPaymentId: latestAttempt?.cf_payment_id
       ? String(latestAttempt.cf_payment_id)
       : null,
@@ -323,4 +340,10 @@ export async function createCashfreeUpiQr({ paymentSessionId }) {
     qrDataUrl,
     rawPayload: data.data?.payload || null,
   };
+}
+
+export async function terminateCashfreeOrder(orderId) {
+  return cashfreeRequest(`/orders/${encodeURIComponent(orderId)}`, {
+    method: 'PATCH', body: { order_status: 'TERMINATED' },
+  });
 }

@@ -75,13 +75,13 @@ export function PublicHomePage() {
 
   return (
     <main className="overflow-x-hidden bg-[#101010]">
-      <section className="home-poster-hero" aria-label="Dewali Shree 2026 poster">
-        <h1 className="sr-only">Dewali Shree 2026 Bodybuilding Championship</h1>
+      <section className="home-poster-hero" aria-label="Body Building and Fitness Association Nashik">
+        <h1 className="sr-only">Body Building and Fitness Association Nashik</h1>
         <img
-          src="/images/dewali-shree-2026-poster.webp?v=20261122"
-          alt="Dewali Shree 2026 bodybuilding championship poster"
-          width="1536"
-          height="1024"
+          src="/images/nashik-association-2026.jpg"
+          alt="Body Building and Fitness Association Nashik official poster"
+          width="1599"
+          height="1066"
           className="home-poster-hero-image"
           loading="eager"
           fetchPriority="high"

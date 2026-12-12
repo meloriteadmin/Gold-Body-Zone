@@ -5,6 +5,7 @@ import {
   createCashfreeOrder,
   createCashfreeUpiQr,
   fetchCashfreeOrderState,
+  terminateCashfreeOrder,
 } from '../services/cashfree.service.js';
 import { sendRegistrationConfirmationEmail } from '../services/email.service.js';
 import {
@@ -400,21 +401,38 @@ export async function createManualRegistration(req, res, next) {
       }
     }
 
-    const existing = await prisma.registration.findUnique({
-      where: {
-        competitionId_email: {
-          competitionId: competition.id,
-          email: validated.email,
-        },
-      },
-      include: { payment: true },
+    const existing = await prisma.registration.findFirst({
+      where: { competitionId: competition.id, OR: [
+        ...(validated.email ? [{ email: validated.email }] : []),
+        { mobileNumber: { endsWith: validated.mobileNumber.replace(/\D/g, '').slice(-10) } },
+      ] }, include: { payment: true },
     });
 
     if (existing && existing.paymentStatus === 'PAID') {
       throw new HttpError(
         409,
-        `Participant with email "${validated.email}" is already registered and confirmed for this competition.`
+        `This participant is already registered and confirmed for this competition.`
       );
+    }
+
+    if (existing?.payment?.cashfreeOrderId) {
+      let state = await fetchCashfreeOrderState(existing.payment.cashfreeOrderId);
+      // When the admin switches to offline payment, close the abandoned online order first.
+      // Never terminate/replace a bank attempt whose outcome is still pending.
+      if (['CASH', 'OFFLINE'].includes(rawMethod) && !state.hasPendingAttempt &&
+          state.nextStatus !== 'PAID' && state.orderStatus === 'ACTIVE') {
+        await terminateCashfreeOrder(existing.payment.cashfreeOrderId);
+        state = await fetchCashfreeOrderState(existing.payment.cashfreeOrderId);
+      }
+      if (state.nextStatus === 'PAID') {
+        await settleVerifiedPayment({ orderId: existing.payment.cashfreeOrderId,
+          nextStatus: 'PAID', cfPaymentId: state.cfPaymentId, paymentAmount: state.paymentAmount,
+          paymentTime: state.paymentTime, verificationSource: 'ADMIN_VERIFY' });
+        throw new HttpError(409, 'The online payment succeeded. Registration has been confirmed; do not collect payment again.');
+      }
+      if (state.hasPendingAttempt || !['EXPIRED', 'TERMINATED'].includes(state.orderStatus)) {
+        throw new HttpError(409, 'An online checkout is still active. Verify or finish that payment before collecting an offline payment.');
+      }
     }
 
     const registrationCode = existing?.registrationCode || generateRegistrationCode();
@@ -472,6 +490,21 @@ export async function createManualRegistration(req, res, next) {
       : null;
 
     const registration = await prisma.$transaction(async (tx) => {
+      if (existing?.payment) {
+        await tx.$queryRaw`SELECT id FROM payments WHERE id = ${existing.payment.id} FOR UPDATE`;
+        const latest = await tx.registration.findUnique({ where: { id: existing.id }, include: { payment: true } });
+        if (['PAID', 'REFUNDED'].includes(latest?.paymentStatus) ||
+            latest?.payment?.cashfreeOrderId !== existing.payment.cashfreeOrderId) {
+          throw new HttpError(409, 'Payment changed while this form was open. Refresh and verify it before collecting money.');
+        }
+      }
+      await tx.$queryRaw`SELECT id FROM competitions WHERE id = ${competition.id} FOR UPDATE`;
+      if (!existing) {
+        const duplicate = await tx.registration.findFirst({ where: { competitionId: competition.id,
+          OR: [...(validated.email ? [{ email: validated.email }] : []),
+            { mobileNumber: { endsWith: validated.mobileNumber.replace(/\D/g, '').slice(-10) } }] } });
+        if (duplicate) throw new HttpError(409, 'An entry was just saved for this participant. Refresh before continuing.');
+      }
       const requestedTrunk = req.body.trunkNumber === '' || req.body.trunkNumber == null ? null : Number(req.body.trunkNumber);
       if (requestedTrunk !== null && (!Number.isInteger(requestedTrunk) || requestedTrunk < 1 || requestedTrunk > 99999)) {
         throw new HttpError(400, 'Trunk number must be a positive whole number.');
@@ -485,7 +518,10 @@ export async function createManualRegistration(req, res, next) {
       }
 
       if (existing) {
-        await tx.payment.deleteMany({ where: { registrationId: existing.id } });
+        if (existing.payment?.cashfreeOrderId) {
+          await tx.paymentOrder.upsert({ where: { orderId: existing.payment.cashfreeOrderId },
+            create: { orderId: existing.payment.cashfreeOrderId, paymentId: existing.payment.id }, update: {} });
+        }
         return tx.registration.update({
           where: { id: existing.id },
           data: {
@@ -493,7 +529,7 @@ export async function createManualRegistration(req, res, next) {
             groupId: targetGroup?.id || null,
             groupName: targetGroup?.name || null,
             participantName: validated.participantName,
-            email: validated.email,
+            email: validated.email ?? existing.email,
             mobileNumber: validated.mobileNumber,
             gender: validated.gender,
             age: validated.age,
@@ -510,14 +546,11 @@ export async function createManualRegistration(req, res, next) {
             isManual: true,
             paymentMethod: paymentMethodStored,
             payment: {
-              create: {
-                amount: competition.registrationFee,
-                currency: 'INR',
-                status: payStatus,
-                cashfreeOrderId,
-                paidAt: isPaid ? new Date() : null,
-                verifiedAt: isPaid ? new Date() : null,
-                verificationSource,
+              upsert: {
+                create: { amount: competition.registrationFee, currency: 'INR', status: payStatus,
+                  cashfreeOrderId, paidAt: isPaid ? new Date() : null, verifiedAt: isPaid ? new Date() : null, verificationSource },
+                update: { status: payStatus, cashfreeOrderId,
+                  paidAt: isPaid ? new Date() : null, verifiedAt: isPaid ? new Date() : null, verificationSource },
               },
             },
           },

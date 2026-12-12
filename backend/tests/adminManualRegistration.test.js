@@ -51,6 +51,7 @@ let mockPayments = [];
 let mockCompetition = null;
 
 globalThis.__prisma = {
+  async $queryRaw() { return []; },
   competition: {
     async findUnique({ where }) {
       if (where.id === mockCompetition?.id) {
@@ -68,6 +69,11 @@ globalThis.__prisma = {
     },
   },
   registration: {
+    async findFirst({ where }) {
+      return mockRegistrations.find((r) => r.competitionId === where.competitionId &&
+        where.OR?.some((clause) => clause.email ? clause.email === r.email :
+          r.mobileNumber.endsWith(clause.mobileNumber.endsWith))) || null;
+    },
     async findUnique({ where }) {
       if (where.competitionId_email) {
         const { competitionId, email } = where.competitionId_email;
@@ -149,7 +155,8 @@ globalThis.__prisma = {
                 createdAt: new Date(),
                 updatedAt: new Date(),
               }
-            : existing.payment,
+            : data.payment?.upsert ? { ...(existing.payment || {}),
+                ...(existing.payment ? data.payment.upsert.update : data.payment.upsert.create) } : existing.payment,
         };
         mockRegistrations[idx] = updated;
         if (updated.payment) mockPayments.push(updated.payment);
@@ -410,7 +417,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
   });
 
   it('reuses existing pending registration on retry without creating duplicate', async () => {
-    // First: create pending online UPI registration
+    // First: create an unpaid manual entry with no active online checkout
     const res1 = createMockRes();
     await createManualRegistration(
       {
@@ -426,7 +433,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
           weightKg: 71,
           district: 'Pune',
           representingType: 'INDIVIDUAL',
-          paymentMethod: 'UPI',
+          paymentMethod: 'PENDING',
         },
       },
       res1,

@@ -1,8 +1,9 @@
+import crypto from 'node:crypto';
+import { findPaymentByOrder } from '../services/paymentLookup.service.js';
 import { env } from '../config/env.js';
 import { getPrismaClient } from '../config/prisma.js';
 import { categoryMatchesMeasurements } from '../services/categoryRules.js';
 import {
-  buildCashfreeOrderId,
   createCashfreeOrder,
   createCheckoutStatusToken,
   fetchCashfreeOrderState,
@@ -36,6 +37,8 @@ const PUBLIC_REG_INCLUDE = {
       eventDate: true,
       venue: true,
       isPublished: true,
+      isCompleted: true,
+      isRegistrationClosed: true,
       registrationDeadline: true,
     },
   },
@@ -93,11 +96,7 @@ async function initiatePaymentAttemptForRegistration(
     };
   }
 
-  const feeNumber =
-    competition?.registrationFee !== null &&
-    competition?.registrationFee !== undefined
-      ? Number(competition.registrationFee)
-      : NaN;
+  const feeNumber = Number(registration.payment?.amount ?? competition?.registrationFee ?? NaN);
   if (!Number.isFinite(feeNumber) || feeNumber <= 0) {
     throw new HttpError(
       400,
@@ -124,6 +123,15 @@ async function initiatePaymentAttemptForRegistration(
       };
     }
 
+    if (priorState.hasPendingAttempt) {
+      return {
+        registration,
+        cashfree: { configured: true, mode: env.cashfreeEnv, orderId: priorOrderId,
+          paymentSessionId: null, message: 'Payment is still being verified. Do not pay again yet.' },
+        statusToken: createCheckoutStatusToken(registration.id, priorOrderId),
+      };
+    }
+
     // An order can have several payment attempts. Keep its database mapping so
     // a delayed webhook cannot be orphaned by a replacement order.
     if (String(priorState.orderStatus).toUpperCase() === 'ACTIVE' && priorState.paymentSessionId) {
@@ -140,7 +148,10 @@ async function initiatePaymentAttemptForRegistration(
       };
     }
 
-    throw new HttpError(409, 'The previous payment order has expired. Contact the organizer to reopen payment.');
+    if (!['EXPIRED', 'TERMINATED'].includes(String(priorState.orderStatus).toUpperCase())) {
+      throw new HttpError(409, 'Payment is still being verified. Please check again before paying.');
+    }
+    return renewExpiredOrder(prisma, registration, priorOrderId, { returnUrl: customReturnUrl, requestOrigin });
   }
 
   const compRouteKey = encodeURIComponent(
@@ -150,7 +161,7 @@ async function initiatePaymentAttemptForRegistration(
 
   // One stable order and one Cashfree idempotency key per registration. A
   // timed-out API call can be retried without creating a second remote order.
-  const orderId = `CF-${registration.id}`;
+  const orderId = registration.nextOrderId || `CF-${registration.id}`;
 
   let returnUrl = `${cleanAppBase}/competitions/${compRouteKey}?order_id={order_id}`;
 
@@ -190,7 +201,7 @@ async function initiatePaymentAttemptForRegistration(
     try {
       cfOrder = await createCashfreeOrder({
         orderId,
-        idempotencyKey: registration.id,
+        idempotencyKey: registration.nextIdempotencyKey || registration.id,
         amount: feeNumber,
         customerId: registration.registrationCode,
         customerName: current.participantName,
@@ -260,6 +271,28 @@ async function initiatePaymentAttemptForRegistration(
     statusToken: createCheckoutStatusToken(registration.id, cfOrder.orderId),
     registration: refreshed || registration,
   };
+}
+
+async function renewExpiredOrder(prisma, registration, previousOrderId, options) {
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM payments WHERE id = ${registration.payment.id} FOR UPDATE`;
+    const current = await tx.registration.findUnique({ where: { id: registration.id }, include: PUBLIC_REG_INCLUDE });
+    if (current.payment.cashfreeOrderId !== previousOrderId || current.paymentStatus === 'PAID') return { current };
+    const state = await fetchCashfreeOrderState(previousOrderId);
+    if (state.nextStatus === 'PAID' || state.hasPendingAttempt ||
+        !['EXPIRED', 'TERMINATED'].includes(state.orderStatus)) return { current };
+    await tx.paymentOrder.upsert({ where: { orderId: previousOrderId },
+      create: { orderId: previousOrderId, paymentId: current.payment.id }, update: {} });
+    await tx.payment.update({ where: { id: current.payment.id }, data: { cashfreeOrderId: null } });
+    current.payment.cashfreeOrderId = null;
+    const hex = crypto.createHash('sha256').update(previousOrderId).digest('hex');
+    current.nextIdempotencyKey = `${hex.slice(0,8)}-${hex.slice(8,12)}-4${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`;
+    current.nextOrderId = `CF-${current.nextIdempotencyKey}`;
+    // Reuse the existing transaction; do not commit a cleared order reference.
+    const adapter = { ...tx, $transaction: (fn) => fn(tx) };
+    return { response: await initiatePaymentAttemptForRegistration(adapter, current, options) };
+  }, { timeout: 60_000, maxWait: 20_000 });
+  return result.response || initiatePaymentAttemptForRegistration(prisma, result.current, options);
 }
 
 export async function listPublishedCompetitions(_req, res, next) {
@@ -464,91 +497,53 @@ export async function createPublicRegistration(req, res, next) {
     const ageCheck = checkAgeEligibility(competition.ageEligibility, input.age, competition.competitionType);
     if (!ageCheck.eligible) throw new HttpError(400, ageCheck.message);
 
-    // Check existing record before creating a new row so retries never duplicate registrations.
-    const existing = await prisma.registration.findUnique({
-      where: {
-        competitionId_email: {
-          competitionId: competition.id,
-          email: input.email,
-        },
-      },
-      include: PUBLIC_REG_INCLUDE,
+    // Match phone as well as optional email so omitting/changing email cannot duplicate an entry.
+    const phone = input.mobileNumber.replace(/\D/g, '').slice(-10);
+    const matches = await prisma.registration.findMany({
+      where: { competitionId: competition.id, OR: [
+        ...(input.email ? [{ email: input.email }] : []),
+        { mobileNumber: { endsWith: phone } },
+      ] }, include: PUBLIC_REG_INCLUDE,
     });
-
+    const existing = matches[0] || null;
+    if (matches.length > 1) throw new HttpError(409, 'Multiple existing entries match these details. Please contact the organizer before paying.');
     if (existing) {
-      if (existing.paymentStatus === 'REFUNDED') {
-        throw new HttpError(409, 'This registration was refunded. Contact the organizer for a new payment.');
+      if (existing.registrationStatus === 'CANCELLED' || existing.paymentStatus === 'REFUNDED') {
+        throw new HttpError(409, 'This registration was cancelled or refunded. Please contact the organizer.');
       }
-      const existingToken = req.body?.statusToken;
-      const ownsExistingCheckout =
-        verifyCheckoutStatusToken(existingToken, existing.id, existing.id) ||
-        (existing.payment?.cashfreeOrderId &&
-          verifyCheckoutStatusToken(
-            existingToken,
-            existing.id,
-            existing.payment.cashfreeOrderId
-          ));
-
-      if (
-        existing.paymentStatus === 'PAID' &&
-        existing.registrationStatus === 'CONFIRMED'
-      ) {
-        throw new HttpError(
-          409,
-          'This candidate is already registered for this competition.'
-        );
+      const token = req.body?.statusToken;
+      const ownsCheckout = verifyCheckoutStatusToken(token, existing.id, existing.id) ||
+        (existing.payment?.cashfreeOrderId && verifyCheckoutStatusToken(token, existing.id, existing.payment.cashfreeOrderId));
+      // Recovery requires the original form details, never an email/phone lookup alone.
+      const sameText = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
+      const matchesOriginal = sameText(existing.participantName, input.participantName) &&
+        String(existing.mobileNumber || '').replace(/\D/g, '').slice(-10) === phone &&
+        sameText(existing.district, input.district) && existing.age === input.age &&
+        existing.gender === input.gender && sameText(existing.gymName, input.gymName);
+      if (!ownsCheckout && !matchesOriginal) {
+        throw new HttpError(409, 'An entry already exists. To resume it, enter the same name, mobile, age, district and gym, or contact the organizer.');
       }
-
-      if (!ownsExistingCheckout) {
-        throw new HttpError(
-          409,
-          'A registration already exists for this email. Continue from your original checkout session.'
-        );
-      }
-
-      // If an earlier Cashfree order exists, check server-side in case delayed notification succeeded.
-      if (existing.payment?.cashfreeOrderId && env.isCashfreeConfigured) {
-        const orderState = await fetchCashfreeOrderState(
-          existing.payment.cashfreeOrderId
-        );
-        if (orderState.nextStatus === 'PAID') {
-          await settleVerifiedPayment({
-            orderId: existing.payment.cashfreeOrderId,
-            nextStatus: 'PAID',
-            cfPaymentId: orderState.cfPaymentId,
-            paymentAmount: orderState.paymentAmount,
-            paymentTime: orderState.paymentTime,
-            verificationSource: 'CASHFREE_ORDER_VERIFY',
-          });
-          throw new HttpError(
-            409,
-            'This candidate is already registered for this competition.'
-          );
-        }
-      }
+      // Never overwrite an existing entry: a successful payment can arrive at any moment.
+      const paymentInit = existing.paymentStatus === 'PAID'
+        ? { registration: existing, cashfree: { configured: env.isCashfreeConfigured, paymentSessionId: null,
+            orderId: existing.payment?.cashfreeOrderId },
+            statusToken: createCheckoutStatusToken(existing.id, existing.payment?.cashfreeOrderId || existing.id) }
+        : await initiatePaymentAttemptForRegistration(prisma, existing, { returnUrl: req.body?.returnUrl });
+      return res.status(200).json({ reusedPendingRegistration: true,
+        alreadyPaid: paymentInit.registration.paymentStatus === 'PAID',
+        registration: serializePublicRegistration(paymentInit.registration),
+        cashfree: paymentInit.cashfree, statusToken: paymentInit.statusToken });
     }
 
     const registrationRecord = await prisma.$transaction(async (tx) => {
-      if (existing) {
-        return tx.registration.update({
-          where: { id: existing.id },
-          data: {
-            categoryId: category.id,
-            groupId: resolvedGroup ? resolvedGroup.id : null,
-            groupName: resolvedGroup ? resolvedGroup.name : null,
-            participantName: input.participantName,
-            mobileNumber: input.mobileNumber,
-            gender: input.gender,
-            age: input.age,
-            heightCm: input.heightCm,
-            weightKg: input.weightKg,
-            district: input.district,
-            representingType: input.representingType,
-            gymName: input.gymName,
-          },
-          include: PUBLIC_REG_INCLUDE,
-        });
-      }
+      // Serialize registration creation for this event, including requests without email.
+      await tx.$queryRaw`SELECT id FROM competitions WHERE id = ${competition.id} FOR UPDATE`;
+      const duplicate = await tx.registration.findFirst({ where: {
+        competitionId: competition.id, OR: [
+          ...(input.email ? [{ email: input.email }] : []), { mobileNumber: { endsWith: phone } },
+        ],
+      } });
+      if (duplicate) throw new HttpError(409, 'Your registration was just saved. Submit the same details again to resume payment.');
 
       if (competition.maxParticipants !== null) {
         const activeCount = await tx.registration.count({
@@ -598,7 +593,7 @@ export async function createPublicRegistration(req, res, next) {
       }
     );
 
-    sendRegistrationAcknowledgementEmail(registrationRecord.id).catch(
+    if (registrationRecord.email) sendRegistrationAcknowledgementEmail(registrationRecord.id).catch(
       (emailErr) => {
         console.error(
           `[email] Async acknowledgement email failed for registration ${registrationRecord.id}:`,
@@ -612,7 +607,7 @@ export async function createPublicRegistration(req, res, next) {
       registration: serializePublicRegistration(paymentInit.registration),
       cashfree: paymentInit.cashfree,
       statusToken: paymentInit.statusToken,
-      acknowledgementEmail: { queued: true },
+      acknowledgementEmail: { queued: Boolean(registrationRecord.email) },
     });
   } catch (err) {
     if (err?.code === 'P2002') {
@@ -791,8 +786,7 @@ export async function verifyPublicOrderPayment(req, res, next) {
     }
 
     const prisma = getPrismaClient();
-    const paymentRecord = await prisma.payment.findUnique({
-      where: { cashfreeOrderId: orderId },
+    const paymentRecord = await findPaymentByOrder(prisma, orderId, {
       include: {
         registration: {
           include: PUBLIC_REG_INCLUDE,

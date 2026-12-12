@@ -60,7 +60,7 @@ describe('Cashfree Return URL Verification Flow', () => {
     assert.equal(result.status, 'pending');
     assert.equal(
       result.error,
-      'Payment not completed. Please retry to confirm your registration.'
+      'Payment verification is pending. You are not enrolled yet. If money was deducted, do not pay again; check status shortly.'
     );
     assert.equal(result.registration.paymentStatus, 'PENDING');
   });
@@ -85,7 +85,7 @@ describe('Cashfree Return URL Verification Flow', () => {
     assert.equal(result.status, 'pending');
     assert.equal(
       result.error,
-      'Payment not completed. Please retry to confirm your registration.'
+      'Payment verification is pending. You are not enrolled yet. If money was deducted, do not pay again; check status shortly.'
     );
   });
 
@@ -108,7 +108,7 @@ describe('Cashfree Return URL Verification Flow', () => {
     assert.equal(result.status, 'failed');
     assert.equal(
       result.error,
-      'Payment not completed. Please retry to confirm your registration.'
+      'Payment failed. You are not enrolled. You can retry registration or contact the event administrator.'
     );
   });
 

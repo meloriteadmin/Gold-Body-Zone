@@ -1,3 +1,4 @@
+import { findPaymentByOrder } from './paymentLookup.service.js';
 import { getPrismaClient } from '../config/prisma.js';
 import { HttpError } from '../utils/httpError.js';
 import { sendRegistrationConfirmationEmail } from './email.service.js';
@@ -53,8 +54,7 @@ export async function settleVerifiedPayment({
   verificationSource,
 }) {
   const prisma = getPrismaClient();
-  const initialRecord = await prisma.payment.findUnique({
-    where: { cashfreeOrderId: String(orderId) },
+  const initialRecord = await findPaymentByOrder(prisma, orderId, {
     select: { id: true },
   });
 
@@ -70,6 +70,12 @@ export async function settleVerifiedPayment({
       where: { id: initialRecord.id }, include: { registration: true },
     });
     if (!paymentRecord) throw new HttpError(404, 'Matching payment order not found.');
+    // Old failed/abandoned attempts cannot overwrite a newer checkout's state.
+    if (paymentRecord.cashfreeOrderId && paymentRecord.cashfreeOrderId !== String(orderId) && nextStatus !== 'PAID') {
+      return { updatedRegistration: await tx.registration.findUnique({
+        where: { id: paymentRecord.registrationId }, include: REGISTRATION_INCLUDE,
+      }), shouldSendConfirmation: false };
+    }
 
   // Never downgrade an already-verified PAID payment unless explicitly refunded.
   const effectiveStatus =
@@ -79,6 +85,12 @@ export async function settleVerifiedPayment({
           (nextStatus === 'PENDING' || nextStatus === 'FAILED')
         ? 'PAID'
         : nextStatus;
+
+  if (paymentRecord.status === 'PAID' && nextStatus === 'PAID' &&
+      ((!paymentRecord.cashfreeOrderId) ||
+       (cfPaymentId && paymentRecord.cashfreePaymentId && String(cfPaymentId) !== paymentRecord.cashfreePaymentId))) {
+    throw new HttpError(409, 'A different successful payment is already recorded. Organizer reconciliation is required.');
+  }
 
   if (nextStatus === 'REFUNDED' && paymentRecord.status !== 'REFUNDED') {
     if (paymentRecord.status !== 'PAID' || toPaisa(refundAmount) !== toPaisa(paymentRecord.amount)) {
@@ -126,16 +138,21 @@ export async function settleVerifiedPayment({
         : paymentRecord.paidAt || now
       : paymentRecord.paidAt;
 
+  if (nextStatus === 'PAID' && paymentRecord.cashfreeOrderId && paymentRecord.cashfreeOrderId !== String(orderId)) {
+    await tx.paymentOrder.upsert({ where: { orderId: paymentRecord.cashfreeOrderId },
+      create: { orderId: paymentRecord.cashfreeOrderId, paymentId: paymentRecord.id }, update: {} });
+  }
   await tx.payment.update({
       where: { id: paymentRecord.id },
       data: {
         status: effectiveStatus,
+        ...(nextStatus === 'PAID' && !isDowngradeAttemptOnPaid ? { cashfreeOrderId: String(orderId) } : {}),
         ...(cfPaymentId && !isDowngradeAttemptOnPaid
           ? { cashfreePaymentId: String(cfPaymentId) }
           : {}),
         paidAt: parsedPaidAt,
         verifiedAt: paymentRecord.status === 'REFUNDED' ? paymentRecord.verifiedAt : now,
-        verificationSource: paymentRecord.status === 'REFUNDED'
+        verificationSource: isDowngradeAttemptOnPaid
           ? paymentRecord.verificationSource
           : verificationSource,
       },
@@ -156,7 +173,10 @@ export async function settleVerifiedPayment({
   });
 
   if (shouldSendConfirmation) {
-    await sendRegistrationConfirmationEmail(updatedRegistration.id);
+    // SMTP failure must never make a successfully committed payment look failed.
+    sendRegistrationConfirmationEmail(updatedRegistration.id).catch((err) => {
+      console.warn('[payment] Confirmation email deferred:', err.message);
+    });
   }
 
   return updatedRegistration;
