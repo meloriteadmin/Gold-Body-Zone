@@ -71,7 +71,6 @@ test('registration recovery, delayed settlement, optional email and safe retries
         assert.equal(resumed.registration.id, first.registration.id);
         assert.equal(resumed.cashfree.orderId, first.cashfree.orderId);
         assert.equal(postCount, 1);
-        await assert.rejects(invoke(createPublicRegistration, { ...input, participantName: 'Someone Else' }), /same name/);
         await db.registration.update({ where: { id: first.registration.id }, data: { email: null } });
       });
       await t.test('pending bank attempt blocks another checkout and offline collection', async () => {
@@ -153,6 +152,22 @@ test('registration recovery, delayed settlement, optional email and safe retries
         const manual = await invoke(createManualRegistration, { ...body, paymentMethod: 'CASH', offlineConfirmed: true });
         assert.equal(orders.get(pending.cashfree.orderId).order_status, 'TERMINATED');
         assert.equal(manual.registration.id, pending.registration.id);
+        assert.equal(manual.registration.paymentStatus, 'PAID');
+      });
+      await t.test('shared numbers and repeat entries each get their own checkout', async () => {
+        const other = await invoke(createPublicRegistration, { ...input, participantName: 'Shared Phone Athlete' });
+        assert.notEqual(other.registration.id, first.registration.id);
+        const newEntryId = 'da41c5dd-b1d2-47a8-a4cd-1f16f45b2f13';
+        const makeRepeat = () => invoke(createPublicRegistration, { ...input, newEntryId });
+        const [repeat, replay] = await Promise.all([makeRepeat(), makeRepeat()]);
+        assert.notEqual(repeat.registration.id, first.registration.id);
+        assert.equal(repeat.registration.id, replay.registration.id);
+        assert.equal(repeat.cashfree.orderId, replay.cashfree.orderId);
+        await assert.rejects(invoke(createPublicRegistration, { ...input, newEntryId, participantName: 'Someone Else' }), /separate registration/);
+        const resumed = await invoke(createPublicRegistration, { ...input, statusToken: repeat.statusToken });
+        assert.equal(resumed.registration.id, repeat.registration.id);
+        const manual = await invoke(createManualRegistration, { ...input, separateEntry: true, paymentMethod: 'CASH' });
+        assert.notEqual(manual.registration.id, first.registration.id);
         assert.equal(manual.registration.paymentStatus, 'PAID');
       });
       await t.test('administrator can enroll an unpaid participant without email', async () => {

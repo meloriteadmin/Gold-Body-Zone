@@ -44,9 +44,11 @@ globalThis.__prisma = {
     },
     async findMany({ where }) {
       capturedFindManyWhere = where;
-      if (where?.competitionId === 'comp-1' && where.OR?.some((clause) => clause.email === 'athlete.a@example.com')) {
+      if (where?.competitionId === 'comp-1' && where.mobileNumber?.endsWith === '9876543210') {
         return [{ id: 'reg-a', participantName: 'Athlete A', email: 'athlete.a@example.com',
-          paymentStatus: 'PAID', registrationStatus: 'CONFIRMED' }];
+          paymentStatus: 'PAID', registrationStatus: 'CONFIRMED', createdAt: new Date(),
+          categoryId: 'cat-1', mobileNumber: '9876543210', age: 25, district: 'Pune',
+          gender: 'MALE', gymName: 'Other / Individual' }];
       }
       return [];
     },
@@ -143,7 +145,7 @@ describe('Public Registration Uniqueness and Duplicate Protection', () => {
     newlyCreatedRegistration = null;
   });
 
-  it('createPublicRegistration rejects duplicate paid registration with 409', async () => {
+  it('returns an already-paid entry when the participant resumes it', async () => {
     const res = createMockRes();
     let forwardedError = null;
 
@@ -170,9 +172,10 @@ describe('Public Registration Uniqueness and Duplicate Protection', () => {
     );
 
     assert.equal(capturedFindManyWhere.competitionId, 'comp-1');
-    assert.ok(forwardedError);
-    assert.equal(forwardedError.statusCode, 409);
-    assert.match(forwardedError.message, /entry already exists/);
+    assert.equal(forwardedError, null);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.payload.alreadyPaid, true);
+    assert.equal(res.payload.cashfree.paymentSessionId, null);
   });
 
   it('allows candidate with different email (e.g. rahul@example.com) to proceed without error', async () => {

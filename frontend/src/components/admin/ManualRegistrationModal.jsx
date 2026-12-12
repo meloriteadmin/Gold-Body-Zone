@@ -95,6 +95,7 @@ export function ManualRegistrationModal({
   const [cashConfirmed, setCashConfirmed] = useState(false);
 
   // Submission & Validation State
+  const [separateEntry, setSeparateEntry] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
@@ -130,6 +131,7 @@ export function ManualRegistrationModal({
       setCategoryId(initialCategory?.id || '');
       setGender(initialCategory?.gender === 'FEMALE' ? 'FEMALE' : 'MALE');
       setParticipantName('');
+      setSeparateEntry(false);
       setMobileNumber('');
       setAge('');
       setHeightCm('');
@@ -343,6 +345,7 @@ export function ManualRegistrationModal({
           ? gymName.trim()
           : 'Other / Individual',
       paymentMethod: overrideMethod,
+      separateEntry,
       ...extra,
     };
   };
@@ -631,6 +634,12 @@ export function ManualRegistrationModal({
                     </p>
                   )}
                 </div>
+
+                <label className="flex items-center gap-2 text-xs text-zinc-200">
+                  <input type="checkbox" checked={separateEntry}
+                    onChange={(e) => setSeparateEntry(e.target.checked)} />
+                  Start a separate registration
+                </label>
 
                 <div>
                   <label className="mb-1 block text-xs font-medium text-zinc-300">

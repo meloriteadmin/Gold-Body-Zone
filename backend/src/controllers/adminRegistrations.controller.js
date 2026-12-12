@@ -401,17 +401,27 @@ export async function createManualRegistration(req, res, next) {
       }
     }
 
-    const existing = await prisma.registration.findFirst({
-      where: { competitionId: competition.id, OR: [
-        ...(validated.email ? [{ email: validated.email }] : []),
-        { mobileNumber: { endsWith: validated.mobileNumber.replace(/\D/g, '').slice(-10) } },
-      ] }, include: { payment: true },
+    const matches = req.body?.separateEntry === true ? [] : await prisma.registration.findMany({
+      where: {
+        competitionId: competition.id,
+        categoryId: targetCategory.id,
+        groupId: targetGroup?.id || null,
+        participantName: { equals: validated.participantName, mode: 'insensitive' },
+        mobileNumber: { endsWith: validated.mobileNumber.replace(/\D/g, '').slice(-10) },
+        registrationStatus: { not: 'CANCELLED' },
+        paymentStatus: { not: 'REFUNDED' },
+      },
+      include: { payment: true },
     });
+    if (matches.length > 1) {
+      throw new HttpError(409, 'Several entries match. Review them in Registrations or select “Start a separate registration”.');
+    }
+    const existing = matches[0];
 
     if (existing && existing.paymentStatus === 'PAID') {
       throw new HttpError(
         409,
-        `This participant is already registered and confirmed for this competition.`
+        `This entry is already paid. Select “Start a separate registration” to add another entry.`
       );
     }
 
@@ -499,12 +509,6 @@ export async function createManualRegistration(req, res, next) {
         }
       }
       await tx.$queryRaw`SELECT id FROM competitions WHERE id = ${competition.id} FOR UPDATE`;
-      if (!existing) {
-        const duplicate = await tx.registration.findFirst({ where: { competitionId: competition.id,
-          OR: [...(validated.email ? [{ email: validated.email }] : []),
-            { mobileNumber: { endsWith: validated.mobileNumber.replace(/\D/g, '').slice(-10) } }] } });
-        if (duplicate) throw new HttpError(409, 'An entry was just saved for this participant. Refresh before continuing.');
-      }
       const requestedTrunk = req.body.trunkNumber === '' || req.body.trunkNumber == null ? null : Number(req.body.trunkNumber);
       if (requestedTrunk !== null && (!Number.isInteger(requestedTrunk) || requestedTrunk < 1 || requestedTrunk > 99999)) {
         throw new HttpError(400, 'Trunk number must be a positive whole number.');

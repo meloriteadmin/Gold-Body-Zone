@@ -97,6 +97,11 @@ globalThis.__prisma = {
     },
     async findMany({ where } = {}) {
       let filtered = mockRegistrations;
+      if (where?.participantName?.equals) {
+        filtered = filtered.filter((r) => r.competitionId === where.competitionId && r.categoryId === where.categoryId &&
+          (r.groupId || null) === where.groupId && r.participantName.toLowerCase() === where.participantName.equals.toLowerCase() &&
+          r.mobileNumber.endsWith(where.mobileNumber.endsWith));
+      }
       if (where?.isManual !== undefined) {
         filtered = filtered.filter((r) => Boolean(r.isManual) === where.isManual);
       }

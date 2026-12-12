@@ -90,6 +90,7 @@ export function PublicRegistrationModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [newEntryId, setNewEntryId] = useState(null);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
@@ -194,6 +195,7 @@ export function PublicRegistrationModal({
   useEffect(() => {
     if (!competition) return;
     setSelectedCompetitionId(competition.id);
+    setNewEntryId(null);
     setParticipantName('');
     setMobileNumber('');
     const initialGender =
@@ -450,7 +452,8 @@ export function PublicRegistrationModal({
       };
 
       const savedRegistration = getParticipantRegistration(activeCompetition.id);
-      if (savedRegistration?.statusToken) {
+      if (newEntryId) payload.newEntryId = newEntryId;
+      else if (savedRegistration?.statusToken) {
         payload.statusToken = savedRegistration.statusToken;
       }
 
@@ -1276,6 +1279,11 @@ export function PublicRegistrationModal({
                   </div>
                 </label>
                 <FieldError id="err-terms" message={fieldErrors.terms} />
+                <label className="mt-4 flex items-start gap-2 text-xs text-zinc-200">
+                  <input type="checkbox" checked={Boolean(newEntryId)}
+                    onChange={(e) => setNewEntryId(e.target.checked ? crypto.randomUUID() : null)} />
+                  <span>Start a separate registration. This creates a new entry with its own payment.</span>
+                </label>
               </section>
             </div>
 
