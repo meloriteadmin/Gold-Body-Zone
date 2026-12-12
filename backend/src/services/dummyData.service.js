@@ -1,23 +1,15 @@
 import { getPrismaClient } from '../config/prisma.js';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const eventDate = (days) => new Date(Date.now() + days * DAY_MS);
-
 function athlete(competition, category, number, name, {
   weightKg = 60,
   heightCm = 170,
   gender = 'MALE',
   age = 26,
   trunkNumber = null,
-  paymentStatus = 'PAID',
-  registrationStatus = paymentStatus === 'PAID' ? 'CONFIRMED' : 'PENDING',
   district = 'Pune',
   representingType = 'GYM',
   gymName = 'Iron Core Fitness',
-  isManual = false,
-  paymentMethod = isManual ? 'CASH' : 'ONLINE',
 } = {}) {
-  const paid = paymentStatus === 'PAID';
   const code = `GBZ-2026-${String(number).padStart(3, '0')}`;
   return {
     registrationCode: code,
@@ -33,20 +25,19 @@ function athlete(competition, category, number, name, {
     district,
     representingType,
     gymName: representingType === 'INDIVIDUAL' ? 'Other / Individual' : gymName,
-    registrationStatus,
-    paymentStatus,
+    registrationStatus: 'CONFIRMED',
+    paymentStatus: 'PAID',
     trunkNumber,
-    isManual,
-    paymentMethod,
+    isManual: true,
+    paymentMethod: 'CASH',
     payment: {
       create: {
-        cashfreeOrderId: isManual ? null : `CF-ORDER-2026-${number}`,
-        amount: 750,
+        amount: 0,
         currency: 'INR',
-        status: paymentStatus,
-        paidAt: paid ? new Date() : null,
-        verifiedAt: paid ? new Date() : null,
-        verificationSource: paid ? 'SEED_VERIFIED' : paymentStatus === 'FAILED' ? 'GATEWAY_FAILED' : 'AWAITING_PAYMENT',
+        status: 'PAID',
+        paidAt: new Date(),
+        verifiedAt: new Date(),
+        verificationSource: 'SEED_VERIFIED',
       },
     },
   };
@@ -101,36 +92,16 @@ const LAST_NAMES = [
   'Jagtap', 'Thorat', 'Nikam', 'Gokhale', 'Phadke', 'Waghmare', 'Kamble', 'Babar', 'Naik',
 ];
 
-// Deterministic 25-slot status profile per category:
-// 17 PAID+CONFIRMED with trunk (mix of ONLINE, MANUAL CASH, MANUAL UPI),
-// 3 PAID+CONFIRMED without trunk (absent), 2 PENDING/PENDING, 2 PENDING/FAILED, 1 CANCELLED/PAID.
 function buildStatusOptions(slotIndex, trunkBase) {
-  if (slotIndex < 17) {
-    const isManual = slotIndex % 5 === 1 || slotIndex % 7 === 3;
-    const paymentMethod = !isManual ? 'ONLINE' : (slotIndex % 2 === 0 ? 'UPI' : 'CASH');
-    return { trunkNumber: trunkBase + slotIndex, paymentStatus: 'PAID', registrationStatus: 'CONFIRMED', isManual, paymentMethod };
-  }
-  if (slotIndex < 20) {
-    return { trunkNumber: null, paymentStatus: 'PAID', registrationStatus: 'CONFIRMED', isManual: false, paymentMethod: 'ONLINE' };
-  }
-  if (slotIndex === 20) {
-    return { trunkNumber: null, paymentStatus: 'PENDING', registrationStatus: 'PENDING', isManual: false, paymentMethod: 'ONLINE' };
-  }
-  if (slotIndex === 21) {
-    return { trunkNumber: null, paymentStatus: 'PENDING', registrationStatus: 'PENDING', isManual: true, paymentMethod: 'PENDING' };
-  }
-  if (slotIndex === 22 || slotIndex === 23) {
-    return { trunkNumber: null, paymentStatus: 'FAILED', registrationStatus: 'PENDING', isManual: false, paymentMethod: 'ONLINE' };
-  }
-  return { trunkNumber: null, paymentStatus: 'PAID', registrationStatus: 'CANCELLED', isManual: false, paymentMethod: 'ONLINE' };
+  return { trunkNumber: trunkBase + slotIndex };
 }
 
-function buildCategoryEntries(category, startNumber, { trunkBase, minWeight, maxWeight, minHeight, maxHeight, mixedGender = false }) {
+function buildCategoryEntries(category, startNumber, { trunkBase, minWeight, maxWeight, minHeight, maxHeight }) {
   const rows = [];
   for (let i = 0; i < 25; i++) {
     const num = startNumber + i;
-    const gender = mixedGender && i % 3 === 0 ? 'FEMALE' : 'MALE';
-    const firstNames = gender === 'FEMALE' ? FEMALE_FIRST_NAMES : MALE_FIRST_NAMES;
+    const gender = 'MALE';
+    const firstNames = MALE_FIRST_NAMES;
     const first = firstNames[(num * 3 + i) % firstNames.length];
     const last = LAST_NAMES[(num * 5 + i * 2) % LAST_NAMES.length];
     const name = `${first} ${last}`;
@@ -167,37 +138,33 @@ function buildCategoryEntries(category, startNumber, { trunkBase, minWeight, max
 async function seedSingleCompetition(tx) {
   const competition = await tx.competition.create({
     data: {
-      slug: 'gbz-championship-2026',
-      name: 'Gold Body Zone Championship 2026',
-      competitionType: 'Mixed Categories',
-      description: 'Official championship event featuring Weight, Height, and Open categories.',
-      eventDate: eventDate(7),
-      registrationDeadline: eventDate(6),
-      venue: 'Shivaji Stadium, Pune',
-      posterUrl: '/images/competition-poster-english.png',
-      registrationFee: 750,
+      slug: 'bodybuilding',
+      name: 'Bodybuilding',
+      competitionType: 'Bodybuilding',
+      genderEligibility: 'MALE_ONLY',
+      registrationFee: 0,
       isPublished: true,
       isRegistrationClosed: true,
       categories: {
         create: [
-          { name: '0–55 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 1, trunkStart: 1, trunkEnd: 30 },
-          { name: '56–75 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 2, trunkStart: 31, trunkEnd: 60 },
-          { name: 'Under 175 cm', categoryType: 'HEIGHT', gender: 'MALE', sortOrder: 3, trunkStart: 61, trunkEnd: 90 },
-          { name: 'Open Showcase', categoryType: 'OPEN', gender: 'OPEN', sortOrder: 4, trunkStart: 91, trunkEnd: 120 },
+          { name: '55–65 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 1, trunkStart: 1, trunkEnd: 25 },
+          { name: '65–75 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 2, trunkStart: 26, trunkEnd: 50 },
+          { name: '75–85 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 3, trunkStart: 51, trunkEnd: 75 },
+          { name: '85–100 kg', categoryType: 'WEIGHT', gender: 'MALE', sortOrder: 4, trunkStart: 76, trunkEnd: 100 },
         ],
       },
     },
     include: { categories: { orderBy: { sortOrder: 'asc' } } },
   });
 
-  const [catLight, catMiddle, catHeight, catOpen] = competition.categories;
+  const [catLight, catMiddle, catHeavy, catOpen] = competition.categories;
 
-  // 25 participants per category (100 total) with varied statuses (PAID+Trunk, PAID+Absent, PENDING, FAILED, CANCELLED)
+  // 25 confirmed participants per bodybuilding weight category (100 total).
   const entries = [
-    ...buildCategoryEntries(catLight, 1, { trunkBase: 1, minWeight: 46.5, maxWeight: 54.8, minHeight: 158, maxHeight: 170 }),
-    ...buildCategoryEntries(catMiddle, 26, { trunkBase: 31, minWeight: 56.5, maxWeight: 74.8, minHeight: 165, maxHeight: 180 }),
-    ...buildCategoryEntries(catHeight, 51, { trunkBase: 61, minWeight: 62.0, maxWeight: 82.0, minHeight: 160, maxHeight: 174 }),
-    ...buildCategoryEntries(catOpen, 76, { trunkBase: 91, minWeight: 53.0, maxWeight: 92.0, minHeight: 158, maxHeight: 186, mixedGender: true }),
+    ...buildCategoryEntries(catLight, 1, { trunkBase: 1, minWeight: 55.1, maxWeight: 64.9, minHeight: 158, maxHeight: 175 }),
+    ...buildCategoryEntries(catMiddle, 26, { trunkBase: 26, minWeight: 65.1, maxWeight: 74.9, minHeight: 160, maxHeight: 180 }),
+    ...buildCategoryEntries(catHeavy, 51, { trunkBase: 51, minWeight: 75.1, maxWeight: 84.9, minHeight: 165, maxHeight: 185 }),
+    ...buildCategoryEntries(catOpen, 76, { trunkBase: 76, minWeight: 85.1, maxWeight: 99.9, minHeight: 168, maxHeight: 190 }),
   ];
 
   for (const [category, number, name, options] of entries) {
@@ -207,7 +174,7 @@ async function seedSingleCompetition(tx) {
   return { competition, count: entries.length };
 }
 
-/** Wipes all competitions/registrations/judges and seeds 1 competition with 25 participants per category (100 total). Admin accounts remain intact. */
+/** Wipes competition data and seeds Bodybuilding with 25 registrations per category. Admin accounts remain intact. */
 export async function replaceWithDummyData(prismaClient) {
   const prisma = prismaClient || getPrismaClient();
   return prisma.$transaction(async (tx) => {
