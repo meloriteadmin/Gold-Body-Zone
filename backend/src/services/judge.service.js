@@ -1,6 +1,11 @@
+import crypto from 'node:crypto';
 import { getPrismaClient } from '../config/prisma.js';
 import { HttpError } from '../utils/httpError.js';
 import { serializeJudge } from '../utils/serializers.js';
+
+function generateAccessToken() {
+  return crypto.randomBytes(18).toString('base64url');
+}
 
 /**
  * Validates judge fields.
@@ -83,14 +88,21 @@ export async function createJudge(payload) {
   const validated = validateJudgePayload(payload, false);
   const prisma = getPrismaClient();
 
-  const competitionId = payload?.competitionId || null;
-  const competitionIds = Array.isArray(payload?.competitionIds)
-    ? [...new Set(payload.competitionIds.filter((id) => typeof id === 'string' && id))]
-    : competitionId ? [competitionId] : [];
-  if (Array.isArray(payload?.competitionIds)) {
+  const rawCompetitionId = payload?.competitionId || null;
+  const assignAll = payload?.assignAll === true || rawCompetitionId === '__ALL__' || rawCompetitionId === 'ALL';
+  let competitionIds = [];
+
+  if (assignAll) {
+    const active = await prisma.competition.findMany({ where: { isCompleted: false }, select: { id: true } });
+    competitionIds = active.map((c) => c.id);
+    if (!competitionIds.length) throw new HttpError(400, 'There are no active competitions to assign this judge to.');
+  } else if (Array.isArray(payload?.competitionIds)) {
+    competitionIds = [...new Set(payload.competitionIds.filter((id) => typeof id === 'string' && id))];
     if (!competitionIds.length) throw new HttpError(400, 'Select at least one live competition.');
     const active = await prisma.competition.findMany({ where: { id: { in: competitionIds }, isCompleted: false }, select: { id: true } });
     if (active.length !== competitionIds.length) throw new HttpError(400, 'One or more selected competitions do not exist or have ended.');
+  } else if (rawCompetitionId) {
+    competitionIds = [rawCompetitionId];
   }
 
   const judge = await prisma.judge.create({
@@ -104,13 +116,16 @@ export async function createJudge(payload) {
       competitionId: competitionIds[0] || null,
       assignments: competitionIds.length
         ? {
-            create: competitionIds.map((id) => ({ competitionId: id })),
+            create: competitionIds.map((id) => ({ competitionId: id, accessToken: generateAccessToken() })),
           }
         : undefined,
     },
   });
 
-  return serializeJudge(judge);
+  return {
+    ...serializeJudge(judge),
+    assignedCompetitionCount: competitionIds.length,
+  };
 }
 
 export async function assignJudgeToCompetition({ competitionId, judgeId }) {
@@ -140,6 +155,7 @@ export async function assignJudgeToCompetition({ competitionId, judgeId }) {
       create: {
         competitionId,
         judgeId,
+        accessToken: generateAccessToken(),
       },
       update: {},
     });

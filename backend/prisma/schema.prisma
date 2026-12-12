@@ -176,7 +176,7 @@ model Registration {
   groupId            String?             @map("group_id")
   groupName          String?             @map("group_name")
   participantName    String              @map("participant_name")
-  email              String
+  email              String?
   mobileNumber       String              @map("mobile_number")
   gender             ParticipantGender
   age                Int
@@ -209,6 +209,7 @@ model Registration {
   @@unique([competitionId, email])
   @@unique([competitionId, trunkNumber])
   @@index([competitionId, createdAt])
+  @@index([competitionId, mobileNumber])
   @@index([competitionId, trunkNumber])
   @@index([categoryId])
   @@index([groupId])
@@ -232,6 +233,7 @@ model Payment {
   updatedAt          DateTime      @updatedAt @map("updated_at")
   registration       Registration  @relation(fields: [registrationId], references: [id], onDelete: Cascade)
   refunds            Refund[]
+  previousOrders     PaymentOrder[]
 
   @@index([status])
   @@map("payments")
@@ -450,4 +452,15 @@ model LiveCompetitionState {
   competition      Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
 
   @@map("live_competition_states")
+}
+
+// Retain expired order references so delayed notifications remain traceable.
+model PaymentOrder {
+  orderId   String   @id @map("order_id")
+  paymentId String   @map("payment_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  payment   Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@map("payment_orders")
 }

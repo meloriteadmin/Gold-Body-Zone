@@ -110,6 +110,7 @@ export function CompetitionDetailsPage() {
         const outcome = await verifyReturnedOrder({
           orderId,
           statusToken,
+          maxAttempts: 6,
           readCheckoutSession,
           saveCheckoutSession,
           verifyOrderPayment: apiClient.verifyOrderPayment,
@@ -120,7 +121,7 @@ export function CompetitionDetailsPage() {
         if (outcome.registration && outcome.registration.paymentStatus === 'PAID') {
           setPaymentSuccessNotice(outcome.registration);
         }
-        if (outcome.status === 'error') {
+        if (outcome.status !== 'confirmed') {
           setPaymentActionError(outcome.error);
         }
       } finally {
@@ -571,9 +572,7 @@ export function CompetitionDetailsPage() {
         onClose={() => setModalOpen(false)}
         onRegistrationUpdated={(reg) => {
           if (reg?.paymentStatus === 'PAID') {
-            setPaymentSuccessNotice(
-              `Payment verified successfully! Registration #${reg.registrationCode || ''} is confirmed.`
-            );
+            setPaymentSuccessNotice(reg);
           }
         }}
       />

@@ -78,7 +78,6 @@ export function ManualRegistrationModal({
   // Step 1: Participant Form State
   const [competitionId, setCompetitionId] = useState('');
   const [participantName, setParticipantName] = useState('');
-  const [email, setEmail] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
   const [gender, setGender] = useState('MALE');
   const [age, setAge] = useState('');
@@ -96,6 +95,7 @@ export function ManualRegistrationModal({
   const [cashConfirmed, setCashConfirmed] = useState(false);
 
   // Submission & Validation State
+  const [separateEntry, setSeparateEntry] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
@@ -131,7 +131,7 @@ export function ManualRegistrationModal({
       setCategoryId(initialCategory?.id || '');
       setGender(initialCategory?.gender === 'FEMALE' ? 'FEMALE' : 'MALE');
       setParticipantName('');
-      setEmail('');
+      setSeparateEntry(false);
       setMobileNumber('');
       setAge('');
       setHeightCm('');
@@ -268,10 +268,6 @@ export function ManualRegistrationModal({
     if (!participantName.trim() || participantName.trim().length < 2) {
       errs.participantName = 'Full Name must be at least 2 characters.';
     }
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!email.trim() || !emailRegex.test(email.trim())) {
-      errs.email = 'Please enter a valid email address.';
-    }
     const rawDigits = mobileNumber.replace(/\D/g, '');
     if (rawDigits.length !== 10) {
       errs.mobileNumber = 'Mobile number must be exactly 10 digits.';
@@ -329,7 +325,6 @@ export function ManualRegistrationModal({
       ...(trunkNumber.trim() ? { trunkNumber: Number(trunkNumber) } : {}),
       groupId: groupId || undefined,
       participantName: participantName.trim(),
-      email: email.trim().toLowerCase(),
       mobileNumber: mobileNumber.replace(/\D/g, ''),
       gender,
       age: Number.parseInt(age, 10),
@@ -350,6 +345,7 @@ export function ManualRegistrationModal({
           ? gymName.trim()
           : 'Other / Individual',
       paymentMethod: overrideMethod,
+      separateEntry,
       ...extra,
     };
   };
@@ -639,26 +635,11 @@ export function ManualRegistrationModal({
                   )}
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-zinc-300">
-                    Email Address *
-                  </label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      clearFieldError('email');
-                    }}
-                    placeholder="athlete@example.com"
-                    className="h-10 w-full rounded-xl border border-white/10 bg-[#222222] px-3 text-xs text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none"
-                  />
-                  {fieldErrors.email && (
-                    <p className="mt-1 text-[11px] text-red-400">
-                      {fieldErrors.email}
-                    </p>
-                  )}
-                </div>
+                <label className="flex items-center gap-2 text-xs text-zinc-200">
+                  <input type="checkbox" checked={separateEntry}
+                    onChange={(e) => setSeparateEntry(e.target.checked)} />
+                  Start a separate registration
+                </label>
 
                 <div>
                   <label className="mb-1 block text-xs font-medium text-zinc-300">
@@ -947,7 +928,7 @@ export function ManualRegistrationModal({
               <div className="flex items-center justify-between border-b border-white/[0.06] pb-2">
                 <span className="text-zinc-400">Participant:</span>
                 <span className="font-bold text-white">
-                  {participantName} ({email})
+                  {participantName} ({mobileNumber})
                 </span>
               </div>
               <div className="flex items-center justify-between border-b border-white/[0.06] pb-2">

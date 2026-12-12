@@ -5,7 +5,7 @@ import { replaceWithDummyData } from '../src/services/dummyData.service.js';
 async function main() {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
     console.log('Usage: npm run prisma:seed:dummy');
-    console.log('Replaces demo-* competitions in the local development database. Other competitions and admin accounts are kept.');
+    console.log('Replaces all competition data in the local development database with Bodybuilding and 25 registrations per category. Admin accounts are kept.');
     return;
   }
   if (process.argv.length > 2) throw new Error('Unknown argument. Use --help to see the dummy seed command.');
@@ -20,10 +20,10 @@ async function main() {
   try {
     const result = await replaceWithDummyData(prisma);
     console.log(
-      `[dummy-seed] Removed ${result.removed} demo competitions and created ${result.competitions} new demo competitions, ` +
+      `[dummy-seed] Removed ${result.removed} competitions and created ${result.competitions} Bodybuilding competition, ` +
       `${result.registrations} registrations, and ${result.judges} judges.`
     );
-    console.log('[dummy-seed] Non-demo competitions and admin accounts were preserved.');
+    console.log('[dummy-seed] Admin accounts were preserved.');
   } finally {
     await prisma.$disconnect();
   }

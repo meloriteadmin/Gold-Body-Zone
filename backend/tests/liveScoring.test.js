@@ -6,6 +6,10 @@ import {
   computeRound1Results,
   computeRound2Results,
   computeRound3Results,
+  hasVerifiedAttendance,
+  shouldAutoCloseHeat,
+  STANDARD_TITLES,
+  validateSubmissionPayload,
 } from '../src/services/liveScoring.service.js';
 
 const people = new Map(
@@ -175,5 +179,64 @@ describe('Admin result decisions', () => {
     const [result] = computeRound3Results(heat, people, [heat], { a: 1, b: 2 });
     assert.equal(result.winnerId, 'b');
     assert.equal(result.votes.find((vote) => vote.registrationId === 'b').judgeVotes, 1);
+  });
+});
+
+describe('Verified attendance & auto-close rules', () => {
+  it('requires CONFIRMED, PAID, and verifiedAt for judging attendance eligibility', () => {
+    assert.equal(hasVerifiedAttendance({ registrationStatus: 'CONFIRMED', paymentStatus: 'PAID', verifiedAt: new Date() }), true);
+    assert.equal(hasVerifiedAttendance({ registrationStatus: 'CONFIRMED', paymentStatus: 'PAID', verifiedAt: null }), false);
+    assert.equal(hasVerifiedAttendance({ registrationStatus: 'PENDING', paymentStatus: 'PENDING', verifiedAt: new Date() }), false);
+    assert.equal(hasVerifiedAttendance({ registrationStatus: 'CONFIRMED', paymentStatus: 'FAILED', verifiedAt: new Date() }), false);
+  });
+
+  it('auto-closes a heat only when every active judge has submitted', () => {
+    assert.equal(shouldAutoCloseHeat([], ['j1', 'j2']), false);
+    assert.equal(shouldAutoCloseHeat(['j1'], ['j1', 'j2']), false);
+    assert.equal(shouldAutoCloseHeat(['j1', 'j1'], ['j1', 'j2']), false);
+    assert.equal(shouldAutoCloseHeat(['j1', 'j2'], ['j1', 'j2']), true);
+    assert.equal(shouldAutoCloseHeat(['j1', 'j2', 'old-judge'], ['j1', 'j2']), true);
+    assert.equal(shouldAutoCloseHeat(['j1'], []), false);
+  });
+});
+
+describe('Multi-title Form 3 validation & per-title overrides', () => {
+  it('exposes exactly three standard titles', () => {
+    assert.equal(STANDARD_TITLES.length, 3);
+  });
+
+  it('requires assigning each title to a distinct participant', () => {
+    const heat = {
+      round: 3,
+      participantIds: ['a', 'b', 'c'],
+      titles: ['Overall Champion', 'First Runner-Up', 'Second Runner-Up'],
+    };
+    const valid = validateSubmissionPayload(heat, {
+      titles: { 'Overall Champion': 'a', 'First Runner-Up': 'b', 'Second Runner-Up': 'c' },
+    });
+    assert.deepEqual(valid.titles, { 'Overall Champion': 'a', 'First Runner-Up': 'b', 'Second Runner-Up': 'c' });
+
+    assert.throws(
+      () => validateSubmissionPayload(heat, {
+        titles: { 'Overall Champion': 'a', 'First Runner-Up': 'a', 'Second Runner-Up': 'c' },
+      }),
+      /one title/i
+    );
+  });
+
+  it('applies per-title vote overrides independently on multi-title heats', () => {
+    const heat = {
+      id: 'multi-r3',
+      participantIds: ['a', 'b', 'c'],
+      titles: ['Overall Champion', 'First Runner-Up'],
+      submissions: [
+        sub('j1', { titles: { 'Overall Champion': 'a', 'First Runner-Up': 'b' } }),
+      ],
+    };
+    const res = computeRound3Results(heat, people, [heat], {
+      'Overall Champion': { a: 0, b: 2 },
+    });
+    assert.equal(res[0].winnerId, 'b');
+    assert.equal(res[1].winnerId, 'b');
   });
 });

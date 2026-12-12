@@ -119,6 +119,7 @@ export async function getCompetitionCategoryBoard(competitionId) {
     cancelled: list.filter((r) => r.registrationStatus === 'CANCELLED').length,
     withTrunk: list.filter((r) => r.trunkNumber != null).length,
     verified: list.filter((r) => r.verifiedAt).length,
+    verifiedWithTrunk: list.filter((r) => r.registrationStatus === 'CONFIRMED' && r.paymentStatus === 'PAID' && r.verifiedAt && r.trunkNumber != null).length,
   });
 
   const categories = competition.categories.map((cat) => {
@@ -183,8 +184,8 @@ export async function updateParticipantDetails(registrationId, body = {}) {
   }
   if (body.email !== undefined) {
     const v = clean(body.email).toLowerCase();
-    if (!EMAIL_REGEX.test(v) || v.length > 160) throw new HttpError(400, 'Please enter a valid email address.');
-    data.email = v;
+    if (v && (!EMAIL_REGEX.test(v) || v.length > 160)) throw new HttpError(400, 'Please enter a valid email address.');
+    data.email = v || null;
   }
   if (body.mobileNumber !== undefined) {
     const v = clean(String(body.mobileNumber ?? '')).replace(/[^\d+]/g, '');
@@ -309,14 +310,19 @@ export async function updateParticipantDetails(registrationId, body = {}) {
     return serializeWithVerification(current);
   }
 
-  const judgingFields = ['categoryId', 'groupId', 'trunkNumber', 'registrationStatus', 'weightKg', 'heightCm', 'gender'];
+  const judgingFields = ['categoryId', 'groupId', 'trunkNumber', 'registrationStatus', 'weightKg', 'heightCm', 'gender', 'verifiedAt'];
   if (judgingFields.some((field) => Object.hasOwn(data, field) && data[field] !== existing[field])) {
-    const openHeat = await prisma.liveHeat.findFirst({
-      where: { competitionId: existing.competitionId, status: 'OPEN' },
-      select: { participantIds: true },
-    });
-    if (Array.isArray(openHeat?.participantIds) && openHeat.participantIds.includes(registrationId)) {
-      throw new HttpError(409, 'This participant is on the current judging form. Close or cancel the form before changing their category, measurements, trunk number or eligibility.');
+    const removingAttendance = Object.hasOwn(data, 'verifiedAt') && !data.verifiedAt && existing.verifiedAt;
+    const nonVerifyChanged = ['categoryId', 'groupId', 'trunkNumber', 'registrationStatus', 'weightKg', 'heightCm', 'gender']
+      .some((field) => Object.hasOwn(data, field) && data[field] !== existing[field]);
+    if (nonVerifyChanged || removingAttendance) {
+      const openHeat = await prisma.liveHeat.findFirst({
+        where: { competitionId: existing.competitionId, status: 'OPEN' },
+        select: { participantIds: true },
+      });
+      if (Array.isArray(openHeat?.participantIds) && openHeat.participantIds.includes(registrationId)) {
+        throw new HttpError(409, 'This participant is on the current judging form. Close or cancel the form before changing their attendance, category, measurements, trunk number or eligibility.');
+      }
     }
   }
 

@@ -129,3 +129,8 @@ export const publicLookupLimiter = new InMemoryRateLimiter({
   max: 60,
   keyGenerator: (req) => `lookup:${req.ip}`,
 }).middleware();
+
+export const publicPaymentStatusLimiter = new InMemoryRateLimiter({
+  windowMs: 60 * 1000, max: 60,
+  keyGenerator: (req) => `payment-status:${req.ip}`,
+}).middleware();

@@ -7,7 +7,7 @@ import {
   retryRegistrationPayment,
   verifyPublicOrderPayment,
 } from '../controllers/public.controller.js';
-import { publicMutationLimiter, publicLookupLimiter } from '../middleware/rateLimiter.js';
+import { publicMutationLimiter, publicLookupLimiter, publicPaymentStatusLimiter } from '../middleware/rateLimiter.js';
 import { env } from '../config/env.js';
 import { HttpError } from '../utils/httpError.js';
 
@@ -30,6 +30,6 @@ router.post(
   requireStagingRegistrationWindow,
   retryRegistrationPayment
 );
-router.post('/payments/verify-order', publicMutationLimiter, verifyPublicOrderPayment);
+router.post('/payments/verify-order', publicPaymentStatusLimiter, verifyPublicOrderPayment);
 
 export default router;

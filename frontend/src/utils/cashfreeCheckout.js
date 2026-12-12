@@ -5,7 +5,7 @@ const STORAGE_PREFIX = 'cf_checkout_';
 export function saveCheckoutSession({ orderId, statusToken, registrationId }) {
   if (!orderId || !statusToken) return;
   try {
-    sessionStorage.setItem(
+    localStorage.setItem(
       `${STORAGE_PREFIX}${orderId}`,
       JSON.stringify({ orderId, statusToken, registrationId })
     );
@@ -17,7 +17,7 @@ export function saveCheckoutSession({ orderId, statusToken, registrationId }) {
 export function readCheckoutSession(orderId) {
   if (!orderId) return null;
   try {
-    const raw = sessionStorage.getItem(`${STORAGE_PREFIX}${orderId}`);
+    const raw = localStorage.getItem(`${STORAGE_PREFIX}${orderId}`) || sessionStorage.getItem(`${STORAGE_PREFIX}${orderId}`);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
