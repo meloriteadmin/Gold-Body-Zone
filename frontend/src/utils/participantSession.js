@@ -11,10 +11,10 @@ export function saveParticipantRegistration(competitionId, registration, statusT
       competitionId,
       registrationCode: registration.registrationCode,
       participantName: registration.participantName,
+      categoryId: registration.categoryId,
+      groupId: registration.groupId || null,
       email: registration.email,
       mobileNumber: registration.mobileNumber,
-      registrationStatus: registration.registrationStatus,
-      paymentStatus: registration.paymentStatus,
       statusToken: statusToken || registration.statusToken || null,
       updatedAt: new Date().toISOString(),
     };
@@ -37,7 +37,8 @@ export function getParticipantRegistration(competitionId) {
     const raw =
       localStorage.getItem(`${STORAGE_REG_PREFIX}${competitionId}`) ||
       localStorage.getItem(`${LEGACY_STORAGE_REG_PREFIX}${competitionId}`);
-    return raw ? JSON.parse(raw) : null;
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.competitionId === competitionId ? saved : null;
   } catch {
     return null;
   }

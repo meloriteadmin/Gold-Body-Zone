@@ -60,6 +60,9 @@ export function CompetitionDetailsPage() {
 
   const mountedRef = useRef(true);
   const handledOrdersRef = useRef(new Set());
+  const paymentScope = useRef(id);
+  paymentScope.current = id;
+  const paymentRun = useRef(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -95,6 +98,9 @@ export function CompetitionDetailsPage() {
   );
 
   useEffect(() => {
+    setPaymentActionError('');
+    setPaymentSuccessNotice('');
+    setVerifyingPayment(false);
     loadDetails(false);
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   }, [loadDetails, id]);
@@ -102,6 +108,9 @@ export function CompetitionDetailsPage() {
   const runReturnVerification = useCallback(
     async (orderId, statusToken = null) => {
       if (!orderId) return;
+      const run = { competitionRoute: id };
+      paymentRun.current = run;
+      const isCurrent = () => mountedRef.current && paymentRun.current === run && paymentScope.current === run.competitionRoute;
       setLastReturnOrderId(orderId);
       setVerifyingPayment(true);
       setPaymentActionError('');
@@ -110,43 +119,45 @@ export function CompetitionDetailsPage() {
         const outcome = await verifyReturnedOrder({
           orderId,
           statusToken,
+          competitionRoute: id,
           maxAttempts: 6,
           readCheckoutSession,
           saveCheckoutSession,
           verifyOrderPayment: apiClient.verifyOrderPayment,
         });
 
-        if (!mountedRef.current) return;
+        if (!isCurrent()) return;
 
-        if (outcome.registration && outcome.registration.paymentStatus === 'PAID') {
+        if (outcome.status === 'confirmed') {
           setPaymentSuccessNotice(outcome.registration);
         }
         if (outcome.status !== 'confirmed') {
           setPaymentActionError(outcome.error);
         }
       } finally {
-        if (mountedRef.current) {
+        if (isCurrent()) {
           setVerifyingPayment(false);
         }
       }
     },
-    []
+    [id]
   );
 
   // Handle return URL from Cashfree Checkout (?order_id=...&status_token=...) safely without cancelling verification on URL cleanup.
   useEffect(() => {
     const orderId = searchParams.get('order_id');
     const statusToken = searchParams.get('status_token');
-    if (!orderId || handledOrdersRef.current.has(orderId)) return;
-    handledOrdersRef.current.add(orderId);
+    if (modalOpen || !orderId) return;
+    const returnKey = `${id}:${orderId}`;
+    if (handledOrdersRef.current.has(returnKey)) return;
+    handledOrdersRef.current.add(returnKey);
 
     const cleanParams = new URLSearchParams(searchParams);
-    cleanParams.delete('order_id');
     cleanParams.delete('status_token');
-    setSearchParams(cleanParams, { replace: true });
+    if (statusToken) setSearchParams(cleanParams, { replace: true });
 
     runReturnVerification(orderId, statusToken);
-  }, [searchParams, setSearchParams, runReturnVerification]);
+  }, [searchParams, setSearchParams, runReturnVerification, modalOpen, id]);
 
   const groupedCategories = useMemo(
     () =>
@@ -248,6 +259,15 @@ export function CompetitionDetailsPage() {
 
   const handleCtaClick = () => {
     if (registrationPermitted) {
+      paymentRun.current = null;
+      setVerifyingPayment(false);
+      setPaymentActionError('');
+      setPaymentSuccessNotice('');
+      setLastReturnOrderId('');
+      const next = new URLSearchParams(searchParams);
+      next.delete('order_id');
+      next.delete('status_token');
+      setSearchParams(next, { replace: true });
       setModalOpen(true);
     }
   };
@@ -269,10 +289,14 @@ export function CompetitionDetailsPage() {
             <div className="flex items-center gap-3">
               <CheckCircle className="h-5 w-5 shrink-0 text-emerald-400" />
               <div>
-                <p className="font-semibold">Registration confirmed after server-side payment verification.</p>
+                <p className="font-semibold">
+                  {paymentSuccessNotice.payment?.confirmationType === 'MANUAL'
+                    ? 'Offline payment recorded. Registration confirmed.'
+                    : 'Registration confirmed after server-side payment verification.'}
+                </p>
                 <p>Registration ID: <span className="font-mono">{paymentSuccessNotice.registrationCode}</span></p>
                 <p>Payment status: {paymentSuccessNotice.paymentStatus}</p>
-                {paymentSuccessNotice.payment?.cashfreeOrderId && (
+                {paymentSuccessNotice.payment?.confirmationType === 'CASHFREE' && (
                   <p>Payment reference: <span className="break-all font-mono">{paymentSuccessNotice.payment.cashfreePaymentId || paymentSuccessNotice.payment.cashfreeOrderId}</span></p>
                 )}
               </div>
@@ -570,8 +594,15 @@ export function CompetitionDetailsPage() {
         competition={modalOpen ? competition : null}
         competitions={allCompetitions}
         onClose={() => setModalOpen(false)}
-        onRegistrationUpdated={(reg) => {
-          if (reg?.paymentStatus === 'PAID') {
+        onRegistrationUpdated={(reg, orderId) => {
+          if (orderId && reg?.competitionId === competition?.id) {
+            setSearchParams((previous) => {
+              const next = new URLSearchParams(previous);
+              next.set('order_id', orderId);
+              return next;
+            }, { replace: true });
+          }
+          if (reg?.competitionId === competition?.id && reg.paymentStatus === 'PAID' && reg.registrationStatus === 'CONFIRMED') {
             setPaymentSuccessNotice(reg);
           }
         }}

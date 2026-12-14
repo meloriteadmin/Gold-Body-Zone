@@ -740,6 +740,8 @@ export function AdminCompetitionDetailPage() {
           registration={{ ...selectedReg, competition }}
           canManageRefunds={!isCompleted && adminProfile?.role === 'SUPER_ADMIN'}
           onUpdateStatus={isCompleted ? undefined : handleRegistrationStatusUpdate}
+          onPaymentUpdated={(paymentUpdate) => setRegistrations((current) =>
+            current.map((entry) => entry.id === paymentUpdate.id ? { ...entry, ...paymentUpdate } : entry))}
           onClose={() => setSelectedRegId(null)}
         />
       )}
@@ -1687,10 +1689,7 @@ export function AdminCompetitionDetailPage() {
                     {filteredPayments.map((reg) => {
                       const pay = reg.payment;
                       const isPaid = reg.paymentStatus === 'PAID';
-                      const amount =
-                        pay?.amount !== null && pay?.amount !== undefined
-                          ? Number(pay.amount)
-                          : Number(competition.registrationFee || 0);
+                      const amount = pay?.amount == null ? null : Number(pay.amount);
 
                       return (
                         <tr
@@ -1706,7 +1705,7 @@ export function AdminCompetitionDetailPage() {
                             </p>
                           </td>
                           <td className="px-4 py-3.5 font-bold text-white tabular-nums">
-                            ₹{amount.toFixed(2)}
+                            {amount === null ? '—' : `₹${amount.toFixed(2)}`}
                           </td>
                           <td className="px-4 py-3.5">
                             <span
@@ -1726,12 +1725,17 @@ export function AdminCompetitionDetailPage() {
                             {pay?.cashfreePaymentId || 'N/A'}
                           </td>
                           <td className="px-4 py-3.5 text-zinc-400">
-                            {pay?.paidAt
-                              ? formatDateTime(pay.paidAt)
-                              : formatDateTime(reg.createdAt)}
+                            {pay?.paidAt ? formatDateTime(pay.paidAt) : '—'}
                           </td>
                           <td className="px-4 py-3.5 text-zinc-400">
-                            {pay?.verificationSource || 'Cashfree Standard'}
+                            <div>{pay?.confirmationType === 'MANUAL' ? 'Offline confirmation'
+                              : pay?.confirmationType === 'CASHFREE' ? 'Cashfree verified'
+                              : pay?.cashfreeOrderId ? 'Cashfree awaiting verification' : '—'}</div>
+                            <button type="button" onClick={() => setSelectedRegId(reg.id)}
+                              className={pay?.cashfreeVerification?.issues.length
+                                ? 'mt-1 font-semibold text-amber-300' : 'mt-1 text-zinc-300'}>
+                              {pay?.cashfreeVerification?.issues.length ? 'Review payment' : 'Payment details'}
+                            </button>
                           </td>
                         </tr>
                       );

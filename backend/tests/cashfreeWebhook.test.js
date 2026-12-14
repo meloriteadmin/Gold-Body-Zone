@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { PassThrough } from 'node:stream';
-import { beforeEach, describe, it } from 'node:test';
+import { after, beforeEach, describe, it } from 'node:test';
 
 const TEST_CASHFREE_SECRET = 'cfsk_test_dummy_secret_for_unit_tests_only';
 
@@ -51,6 +51,8 @@ function buildInMemoryDb() {
       cashfreeOrderId: orderId,
       cashfreePaymentId,
       amount,
+      currency: 'INR',
+      previousOrders: [],
       status: paymentStatus,
       paidAt,
       verifiedAt: null,
@@ -68,7 +70,8 @@ function buildInMemoryDb() {
       async findUnique({ where }) {
         const record = where.cashfreeOrderId
           ? payments.get(where.cashfreeOrderId)
-          : [...payments.values()].find((payment) => payment.id === where.id);
+          : [...payments.values()].find((payment) => where.id
+            ? payment.id === where.id : payment.cashfreePaymentId === where.cashfreePaymentId);
         if (!record) return null;
         return {
           ...record,
@@ -85,6 +88,7 @@ function buildInMemoryDb() {
       },
     },
     registration: {
+      async findUnique({ where }) { return registrations.get(where.id) || null; },
       async update({ where, data }) {
         const target = registrations.get(where.id);
         if (!target) {
@@ -110,6 +114,7 @@ function buildInMemoryDb() {
       },
     },
     async $queryRaw() { return [{ id: 'locked' }]; },
+    async $executeRaw() { return 1; },
     async $transaction(work) {
       return work(this);
     },
@@ -127,7 +132,26 @@ const db = buildInMemoryDb();
 globalThis.__prisma = db.prismaMock;
 
 const { env } = await import('../src/config/env.js');
+env.cashfreeAppId = 'test-only';
 env.cashfreeSecretKey = TEST_CASHFREE_SECRET;
+const originalFetch = globalThis.fetch;
+const providerOrders = new Map();
+globalThis.fetch = async (url) => {
+  const path = new URL(url).pathname;
+  const orderId = path.split('/orders/')[1]?.split('/')[0];
+  const hosted = providerOrders.get(orderId);
+  if (!hosted || hosted.unavailable) return Response.json({}, { status: 503 });
+  return Response.json(path.endsWith('/payments') ? hosted.attempts : hosted.order);
+};
+after(() => { globalThis.fetch = originalFetch; });
+
+function providerAttempt(orderId, amount, id, status = 'SUCCESS', orderAmount = amount) {
+  providerOrders.set(orderId, {
+    order: { order_id: orderId, order_amount: orderAmount, order_status: 'ACTIVE', order_currency: 'INR' },
+    attempts: [{ order_id: orderId, payment_status: status, cf_payment_id: id,
+      payment_currency: 'INR', payment_amount: amount }],
+  });
+}
 env.smtpHost = '';
 env.smtpUser = '';
 env.smtpPass = '';
@@ -206,6 +230,7 @@ describe('Cashfree Webhook Integration', () => {
   beforeEach(() => {
     db.registrations.clear();
     db.payments.clear();
+    providerOrders.clear();
     env.cashfreeSecretKey = TEST_CASHFREE_SECRET;
   });
 
@@ -286,6 +311,7 @@ describe('Cashfree Webhook Integration', () => {
 
   it('settles valid 2022-09-01 PAYMENT_SUCCESS_WEBHOOK as PAID and CONFIRMED when amount matches', async () => {
     db.seedOrder({ orderId: 'order_success_1', registrationId: 'reg-2', amount: 1200 });
+    providerAttempt('order_success_1', 1200, '123456789', 'SUCCESS');
     const timestamp = String(Date.now());
     const rawBody = JSON.stringify({
       type: 'PAYMENT_SUCCESS_WEBHOOK',
@@ -328,6 +354,7 @@ describe('Cashfree Webhook Integration', () => {
 
   it('handles PAYMENT_FAILED_WEBHOOK and PAYMENT_USER_DROPPED_WEBHOOK without confirming registration', async () => {
     db.seedOrder({ orderId: 'order_failed_1', registrationId: 'reg-3', amount: 900 });
+    providerAttempt('order_failed_1', 900, '555111', 'USER_DROPPED');
     const timestamp = String(Date.now());
     const rawBody = JSON.stringify({
       type: 'PAYMENT_USER_DROPPED_WEBHOOK',
@@ -358,6 +385,7 @@ describe('Cashfree Webhook Integration', () => {
 
   it('preserves PAID and CONFIRMED idempotently on duplicate success and stale failed webhooks', async () => {
     db.seedOrder({ orderId: 'order_dup_1', registrationId: 'reg-4', amount: 1500 });
+    providerAttempt('order_dup_1', 1500, 'cf-win-1', 'SUCCESS');
     const timestamp = String(Date.now());
 
     const successBody = JSON.stringify({
@@ -424,6 +452,7 @@ describe('Cashfree Webhook Integration', () => {
 
   it('rejects mismatched payment_amount without confirming registration or overwriting expected DB amount', async () => {
     db.seedOrder({ orderId: 'order_mismatch_1', registrationId: 'reg-5', amount: 1000 });
+    providerAttempt('order_mismatch_1', 100, 'cf-tampered-1', 'SUCCESS', 1000);
     const timestamp = String(Date.now());
     const rawBody = JSON.stringify({
       type: 'PAYMENT_SUCCESS_WEBHOOK',
@@ -447,11 +476,11 @@ describe('Cashfree Webhook Integration', () => {
       },
     });
 
-    assert.equal(res.status, 400);
-    assert.match(res.body.message, /amount/i);
+    assert.equal(res.status, 200);
     const payment = db.payments.get('order_mismatch_1');
     const registration = db.registrations.get('reg-5');
     assert.equal(payment.status, 'PENDING');
+    assert.ok(payment.cashfreeVerification.issues.includes('TRANSACTION_AMOUNT_OR_CURRENCY_MISMATCH'));
     assert.equal(payment.amount, 1000);
     assert.equal(payment.cashfreePaymentId, null);
     assert.equal(registration.paymentStatus, 'PENDING');
@@ -466,6 +495,7 @@ describe('Cashfree Webhook Integration', () => {
       paymentStatus: 'PENDING',
       registrationStatus: 'CANCELLED',
     });
+    providerAttempt('order_cancelled_1', 800, 'cf-late-paid-1', 'SUCCESS');
     const timestamp = String(Date.now());
     const rawBody = JSON.stringify({
       type: 'PAYMENT_SUCCESS_WEBHOOK',
@@ -498,6 +528,27 @@ describe('Cashfree Webhook Integration', () => {
     assert.equal(registration.paymentStatus, 'PAID');
     assert.equal(registration.registrationStatus, 'CANCELLED');
     assert.equal(registration.confirmationEmailSentAt, null);
+  });
+
+  it('does not use signed order amount or status as proof and retries unavailable verification', async () => {
+    const orderId = 'order-without-transaction';
+    db.seedOrder({ orderId, amount: 500, registrationId: 'awaiting-proof' });
+    providerOrders.set(orderId, {
+      order: { order_id: orderId, order_status: 'PAID', order_currency: 'INR', order_amount: 500 },
+      attempts: [],
+    });
+    const rawBody = JSON.stringify({
+      type: 'PAYMENT_SUCCESS_WEBHOOK',
+      data: { order: { order_id: orderId, order_status: 'PAID', order_amount: 500 },
+        payment: { payment_status: 'SUCCESS' } },
+    });
+    const timestamp = String(Date.now());
+    const headers = { 'x-webhook-timestamp': timestamp, 'x-webhook-signature': signPayload(rawBody, timestamp) };
+    assert.equal((await postWebhook({ rawBody, headers })).status, 200);
+    assert.equal(db.payments.get(orderId).status, 'PENDING');
+    providerOrders.get(orderId).unavailable = true;
+    assert.equal((await postWebhook({ rawBody, headers })).status, 503);
+    assert.equal(db.payments.get(orderId).status, 'PENDING');
   });
 
 });

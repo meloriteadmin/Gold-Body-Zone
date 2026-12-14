@@ -1,17 +1,23 @@
 import { env } from '../config/env.js';
 import { getPrismaClient } from '../config/prisma.js';
 import {
+  MANUAL_ORDER_RESERVED,
   buildCashfreeOrderId,
+  cashfreeIdempotencyKey,
   createCashfreeOrder,
   createCashfreeUpiQr,
+  createCheckoutStatusToken,
   fetchCashfreeOrderState,
+  toPaisa,
   terminateCashfreeOrder,
 } from '../services/cashfree.service.js';
 import {
   generateRegistrationsCsv,
   generateRegistrationsExcel,
 } from '../services/export.service.js';
-import { settleVerifiedPayment } from '../services/paymentSettlement.service.js';
+import {
+  isCollectionBlocked, isManualPayment, publicPaymentStatus, verifyCashfreePayment,
+} from '../services/paymentSettlement.service.js';
 import { categoryMatchesMeasurements, categoryMatchesGender } from '../services/categoryRules.js';
 import { assertTrunkInCategoryRange } from '../services/trunkRange.service.js';
 import { HttpError } from '../utils/httpError.js';
@@ -28,6 +34,7 @@ const REGISTRATION_INCLUDE = {
     select: {
       id: true,
       name: true,
+      slug: true,
       competitionType: true,
       registrationFee: true,
     },
@@ -255,6 +262,76 @@ export async function updateRegistrationStatus(req, res, next) {
   }
 }
 
+function offlineConfirmation(req, method, reference = '') {
+  if (req.body?.offlineConfirmed !== true || !req.admin?.id) {
+    throw new HttpError(400, 'Explicit confirmation of payment received is required.');
+  }
+  if (reference.length > 200) throw new HttpError(400, 'Payment reference must be 200 characters or fewer.');
+  return { adminId: req.admin.id, method, reference, confirmedAt: new Date().toISOString() };
+}
+
+async function manualCheckout(prisma, registration, sessionId = null, checkoutOnly = false) {
+  const orderId = registration.payment.cashfreeOrderId;
+  let cfPaymentId = null;
+  let qrDataUrl = null;
+  if (!sessionId) {
+    const created = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM payments WHERE id = ${registration.payment.id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM registrations WHERE id = ${registration.id} FOR UPDATE`;
+      const current = await tx.registration.findUnique({
+        where: { id: registration.id }, include: REGISTRATION_INCLUDE,
+      });
+      if (!current || current.payment?.cashfreeOrderId !== orderId || isCollectionBlocked(current)) {
+        throw new HttpError(409, 'Check this registration’s existing payment before opening checkout.');
+      }
+      if (current.payment.verificationSource !== MANUAL_ORDER_RESERVED) return false;
+
+      try {
+        const competitionRoute = encodeURIComponent(current.competition.slug || current.competition.id);
+        await createCashfreeOrder({
+          orderId,
+          idempotencyKey: cashfreeIdempotencyKey(orderId),
+          amount: current.payment.amount,
+          customerId: current.id,
+          customerName: current.participantName,
+          customerEmail: current.email,
+          customerPhone: current.mobileNumber,
+          returnUrl: `${env.publicAppUrl.replace(/\/+$/, '')}/competitions/${competitionRoute}?order_id={order_id}`,
+        });
+      } catch {
+        // Keep the reserved order linked. Cashfree may have processed the request.
+        return false;
+      }
+      await tx.payment.update({
+        where: { id: current.payment.id }, data: { verificationSource: 'ADMIN_MANUAL_UPI_QR' },
+      });
+      return true;
+    }, { timeout: 25_000, maxWait: 15_000 });
+
+    const result = await verifyCashfreePayment(prisma, registration.payment.id, {
+      source: 'CASHFREE_ADMIN_VERIFY', include: REGISTRATION_INCLUDE,
+    });
+    registration = result.registration;
+    if (!result.canPay || result.currentOrder?.orderStatus !== 'ACTIVE' ||
+        result.currentOrder.orderId !== orderId || !result.currentOrder.paymentSessionId) {
+      throw new HttpError(409, 'Check this registration’s existing payment before opening checkout.');
+    }
+    sessionId = result.currentOrder.paymentSessionId;
+    // Only the request that created this order starts a QR attempt. Resuming a
+    // registration reuses its hosted checkout and verifies outstanding attempts.
+    if (created && !checkoutOnly && !result.currentOrder.attempts.length) {
+      const qr = await createCashfreeUpiQr({ paymentSessionId: sessionId });
+      ({ cfPaymentId, qrDataUrl } = qr);
+    }
+  }
+  return {
+    registration: serializeRegistration(registration),
+    statusToken: createCheckoutStatusToken(registration.id, orderId),
+    upiQr: checkoutOnly ? null : { orderId, cfPaymentId, qrDataUrl, amount: Number(registration.payment.amount), paymentSessionId: sessionId },
+    cashfree: { configured: true, mode: env.cashfreeEnv, paymentSessionId: sessionId, orderId },
+  };
+}
+
 export async function createManualRegistration(req, res, next) {
   try {
     const prisma = getPrismaClient();
@@ -317,14 +394,8 @@ export async function createManualRegistration(req, res, next) {
 
     const validated = validatePublicRegistration(req.body, competition);
 
-    const ageCheck = checkAgeEligibility(
-      competition.ageEligibility,
-      validated.age,
-      competition.competitionType
-    );
-    if (!ageCheck.eligible) {
-      throw new HttpError(400, ageCheck.message);
-    }
+    const ageCheck = checkAgeEligibility(competition.ageEligibility, validated.age, competition.competitionType);
+    if (!ageCheck.eligible) throw new HttpError(400, ageCheck.message);
 
     const targetCategory = competition.categories.find(
       (c) => c.id === validated.categoryId
@@ -352,54 +423,75 @@ export async function createManualRegistration(req, res, next) {
       }
     }
 
-    const matches = req.body?.separateEntry === true ? [] : await prisma.registration.findMany({
-      where: {
-        competitionId: competition.id,
-        categoryId: targetCategory.id,
-        groupId: targetGroup?.id || null,
-        participantName: { equals: validated.participantName, mode: 'insensitive' },
-        mobileNumber: { endsWith: validated.mobileNumber.replace(/\D/g, '').slice(-10) },
-        registrationStatus: { not: 'CANCELLED' },
-        paymentStatus: { not: 'REFUNDED' },
-      },
-      include: { payment: true },
+    const isOnline = rawMethod === 'UPI' || rawMethod === 'ONLINE';
+    const isOffline = rawMethod === 'CASH' || rawMethod === 'OFFLINE';
+    const requestedId = isOnline ? req.body.paymentRequestId : undefined;
+    const resumeId = req.body.resumeRegistrationId;
+    const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+    if (requestedId !== undefined && (typeof requestedId !== 'string' || !uuid.test(requestedId))) {
+      throw new HttpError(400, 'Invalid payment request ID.');
+    }
+    if (resumeId !== undefined && (typeof resumeId !== 'string' || !/^[a-z0-9_-]{1,128}$/i.test(resumeId))) {
+      throw new HttpError(400, 'Invalid registration ID.');
+    }
+    const match = {
+      ...(resumeId ? { id: resumeId } : req.body.separateEntry === true && { id: requestedId }),
+      competitionId: competition.id,
+      categoryId: targetCategory.id,
+      groupId: targetGroup?.id || null,
+      participantName: { equals: validated.participantName, mode: 'insensitive' },
+      mobileNumber: { endsWith: validated.mobileNumber.replace(/\D/g, '').slice(-10) },
+      paymentStatus: { not: 'REFUNDED' },
+      OR: [{ registrationStatus: { not: 'CANCELLED' } }, { paymentStatus: 'PAID' }, { payment: { status: 'PAID' } }],
+    };
+    const matches = !resumeId && req.body.separateEntry === true && !requestedId ? [] : await prisma.registration.findMany({
+      where: match, include: { payment: { include: { previousOrders: true } } },
     });
+    if (resumeId && !matches.length) {
+      throw new HttpError(409, 'The payment entry has changed. Open the original registration to check it.');
+    }
     if (matches.length > 1) {
       throw new HttpError(409, 'Several entries match. Review them in Registrations or select “Start a separate registration”.');
     }
     const existing = matches[0];
 
-    if (existing && existing.paymentStatus === 'PAID') {
+    if (existing && isCollectionBlocked(existing)) {
       throw new HttpError(
         409,
         `This entry is already paid. Select “Start a separate registration” to add another entry.`
       );
     }
 
-    if (existing?.payment?.cashfreeOrderId) {
-      let state = await fetchCashfreeOrderState(existing.payment.cashfreeOrderId);
-      // When the admin switches to offline payment, close the abandoned online order first.
-      // Never terminate/replace a bank attempt whose outcome is still pending.
-      if (['CASH', 'OFFLINE'].includes(rawMethod) && !state.hasPendingAttempt &&
-          state.nextStatus !== 'PAID' && state.orderStatus === 'ACTIVE') {
-        await terminateCashfreeOrder(existing.payment.cashfreeOrderId);
-        state = await fetchCashfreeOrderState(existing.payment.cashfreeOrderId);
+    if (isOnline && !env.isCashfreeConfigured) {
+      throw new HttpError(503, 'Cashfree is unavailable. No online checkout was opened.');
+    }
+    const manualConfirmation = isOffline ? offlineConfirmation(req, rawMethod,
+      String(req.body.paymentReference || '').trim()) : undefined;
+
+    if (existing?.payment?.cashfreeOrderId || existing?.payment?.previousOrders?.length) {
+      const options = { source: 'CASHFREE_ADMIN_VERIFY', include: REGISTRATION_INCLUDE };
+      let result = await verifyCashfreePayment(prisma, existing.payment.id, options);
+      if (isOffline && result.canPay && result.currentOrder?.orderStatus === 'ACTIVE') {
+        await terminateCashfreeOrder(result.currentOrder.orderId);
+        result = await verifyCashfreePayment(prisma, existing.payment.id, options);
       }
-      if (state.nextStatus === 'PAID') {
-        await settleVerifiedPayment({ orderId: existing.payment.cashfreeOrderId,
-          nextStatus: 'PAID', cfPaymentId: state.cfPaymentId, paymentAmount: state.paymentAmount,
-          paymentTime: state.paymentTime, verificationSource: 'ADMIN_VERIFY' });
-        throw new HttpError(409, 'The online payment succeeded. Registration has been confirmed; do not collect payment again.');
+      if (result.registration.paymentStatus === 'PAID') {
+        throw new HttpError(409, 'This payment succeeded. Do not collect payment again.');
       }
-      if (state.hasPendingAttempt || !['EXPIRED', 'TERMINATED'].includes(state.orderStatus)) {
-        throw new HttpError(409, 'An online checkout is still active. Verify or finish that payment before collecting an offline payment.');
+      if (isOnline && result.canPay && result.currentOrder?.orderStatus === 'ACTIVE' &&
+          result.currentOrder.paymentSessionId) {
+        return res.status(200).json(await manualCheckout(prisma, result.registration,
+          result.currentOrder.paymentSessionId, req.body.checkoutOnly === true));
+      }
+      if (isOnline && result.canRecoverReservedOrder && existing.payment.verificationSource === MANUAL_ORDER_RESERVED) {
+        return res.status(200).json(await manualCheckout(prisma, result.registration, null, req.body.checkoutOnly === true));
+      }
+      if (!result.canPay || !result.allEnded) {
+        throw new HttpError(409, 'Online payment is awaiting verification. Check it again before collecting payment.');
       }
     }
 
     const registrationCode = existing?.registrationCode || generateRegistrationCode();
-
-    const isOnline = rawMethod === 'UPI' || rawMethod === 'ONLINE';
-    const isOffline = rawMethod === 'CASH' || rawMethod === 'OFFLINE';
 
     let isPaid = false;
     let regStatus = 'PENDING';
@@ -409,10 +501,7 @@ export async function createManualRegistration(req, res, next) {
 
     if (isOffline) {
       // Offline payment marked Paid only after admin confirmation
-      isPaid =
-        req.body.offlineConfirmed !== undefined
-          ? Boolean(req.body.offlineConfirmed)
-          : true;
+      isPaid = true;
       regStatus = isPaid ? 'CONFIRMED' : 'PENDING';
       payStatus = isPaid ? 'PAID' : 'PENDING';
 
@@ -436,7 +525,7 @@ export async function createManualRegistration(req, res, next) {
       isPaid = false;
       regStatus = 'PENDING';
       payStatus = 'PENDING';
-      verificationSource = 'ADMIN_MANUAL_UPI_QR';
+      verificationSource = MANUAL_ORDER_RESERVED;
       paymentMethodStored = 'UPI';
     } else {
       isPaid = false;
@@ -451,15 +540,35 @@ export async function createManualRegistration(req, res, next) {
       : null;
 
     const registration = await prisma.$transaction(async (tx) => {
-      if (existing?.payment) {
-        await tx.$queryRaw`SELECT id FROM payments WHERE id = ${existing.payment.id} FOR UPDATE`;
-        const latest = await tx.registration.findUnique({ where: { id: existing.id }, include: { payment: true } });
-        if (['PAID', 'REFUNDED'].includes(latest?.paymentStatus) ||
-            latest?.payment?.cashfreeOrderId !== existing.payment.cashfreeOrderId) {
+      if (existing) {
+        if (existing.payment) {
+          await tx.$queryRaw`SELECT id FROM payments WHERE id = ${existing.payment.id} FOR UPDATE`;
+        }
+        await tx.$queryRaw`SELECT id FROM registrations WHERE id = ${existing.id} FOR UPDATE`;
+        const latest = await tx.registration.findUnique({
+          where: { id: existing.id }, include: { payment: { include: { previousOrders: true } } },
+        });
+        if (!latest || isCollectionBlocked(latest) ||
+            latest.payment?.id !== existing.payment?.id ||
+            latest.payment?.cashfreeOrderId !== existing.payment?.cashfreeOrderId) {
           throw new HttpError(409, 'Payment changed while this form was open. Refresh and verify it before collecting money.');
         }
+        if (latest.payment) {
+          const orderIds = new Set([latest.payment.cashfreeOrderId,
+            ...latest.payment.previousOrders.map(({ orderId }) => orderId)].filter(Boolean));
+          const states = await Promise.all([...orderIds].map(fetchCashfreeOrderState)).catch(() => []);
+          if (states.length !== orderIds.size || states.some((state) => !state.ended || !state.canPay ||
+              state.orderAmount === null || state.orderAmount !== toPaisa(latest.payment.amount))) {
+            throw new HttpError(409, 'Online payment is awaiting verification. Check it again before collecting payment.');
+          }
+        }
       }
+      const amount = existing?.payment?.amount ?? competition.registrationFee;
       await tx.$queryRaw`SELECT id FROM competitions WHERE id = ${competition.id} FOR UPDATE`;
+      if (!existing && (req.body.separateEntry !== true || requestedId) &&
+          (await tx.registration.findMany({ where: match, select: { id: true }, take: 1 })).length) {
+        throw new HttpError(409, 'This entry already exists. Reopen it to check the existing payment.');
+      }
       const requestedTrunk = req.body.trunkNumber === '' || req.body.trunkNumber == null ? null : Number(req.body.trunkNumber);
       if (requestedTrunk !== null && (!Number.isInteger(requestedTrunk) || requestedTrunk < 1 || requestedTrunk > 99999)) {
         throw new HttpError(400, 'Trunk number must be a positive whole number.');
@@ -502,10 +611,10 @@ export async function createManualRegistration(req, res, next) {
             paymentMethod: paymentMethodStored,
             payment: {
               upsert: {
-                create: { amount: competition.registrationFee, currency: 'INR', status: payStatus,
-                  cashfreeOrderId, paidAt: isPaid ? new Date() : null, verifiedAt: isPaid ? new Date() : null, verificationSource },
-                update: { status: payStatus, cashfreeOrderId,
-                  paidAt: isPaid ? new Date() : null, verifiedAt: isPaid ? new Date() : null, verificationSource },
+                create: { amount, currency: 'INR', status: payStatus,
+                  cashfreeOrderId, paidAt: isPaid ? new Date() : null, verifiedAt: isPaid ? new Date() : null, verificationSource, manualConfirmation },
+                update: { amount, status: payStatus, cashfreeOrderId, cashfreePaymentId: null,
+                  paidAt: isPaid ? new Date() : null, verifiedAt: isPaid ? new Date() : null, verificationSource, manualConfirmation },
               },
             },
           },
@@ -515,6 +624,7 @@ export async function createManualRegistration(req, res, next) {
 
       return tx.registration.create({
         data: {
+          ...(requestedId && { id: requestedId }),
           registrationCode,
           competitionId: competition.id,
           categoryId: targetCategory.id,
@@ -546,87 +656,16 @@ export async function createManualRegistration(req, res, next) {
               paidAt: isPaid ? new Date() : null,
               verifiedAt: isPaid ? new Date() : null,
               verificationSource,
+              manualConfirmation,
             },
           },
         },
         include: REGISTRATION_INCLUDE,
       });
-    });
+    }, { timeout: 25_000, maxWait: 15_000 });
 
-    let upiQr = null;
-    if (isOnline) {
-      if (env.isCashfreeConfigured) {
-        try {
-          const compRouteKey = encodeURIComponent(
-            competition.slug || competition.id
-          );
-          const cleanAppBase = (
-            env.publicAppUrl || 'https://gold-body-zone.vercel.app'
-          ).replace(/\/+$/, '');
-          const cfOrder = await createCashfreeOrder({
-            orderId: cashfreeOrderId,
-            amount: competition.registrationFee,
-            customerId: registration.id,
-            customerName: registration.participantName,
-            customerEmail: registration.email,
-            customerPhone: registration.mobileNumber,
-            returnUrl: `${cleanAppBase}/competitions/${compRouteKey}?order_id=${encodeURIComponent(cashfreeOrderId)}`,
-          });
-
-          const qrRes = await createCashfreeUpiQr({
-            paymentSessionId: cfOrder.paymentSessionId,
-          });
-
-          upiQr = {
-            orderId: cashfreeOrderId,
-            cfPaymentId: qrRes.cfPaymentId,
-            qrDataUrl: qrRes.qrDataUrl,
-            amount: Number(competition.registrationFee),
-            paymentSessionId: cfOrder.paymentSessionId,
-          };
-        } catch (cfErr) {
-          if (!existing) {
-            await prisma.payment
-              .deleteMany({ where: { registrationId: registration.id } })
-              .catch(() => {});
-            await prisma.registration
-              .delete({ where: { id: registration.id } })
-              .catch(() => {});
-          }
-          throw new HttpError(
-            cfErr.status || 502,
-            `Failed to generate Cashfree UPI QR: ${cfErr.message || 'Payment gateway communication failure.'}`
-          );
-        }
-      } else {
-        const QRCode = (await import('qrcode')).default;
-        const dummyPayload = `upi://pay?pa=cashfree@icici&pn=GOLD+BODY+ZONE&tr=${cashfreeOrderId}&am=${competition.registrationFee}&cu=INR`;
-        const qrDataUrl = await QRCode.toDataURL(dummyPayload, {
-          margin: 2,
-          width: 320,
-        });
-        upiQr = {
-          orderId: cashfreeOrderId,
-          cfPaymentId: null,
-          qrDataUrl,
-          amount: Number(competition.registrationFee),
-          paymentSessionId: `session-${cashfreeOrderId}`,
-        };
-      }
-    }
-
-    res.status(201).json({
-      registration: serializeRegistration(registration),
-      upiQr,
-      cashfree: isOnline
-        ? {
-            configured: env.isCashfreeConfigured,
-            mode: env.cashfreeEnv,
-            paymentSessionId: upiQr?.paymentSessionId || null,
-            orderId: cashfreeOrderId,
-          }
-        : null,
-    });
+    if (isOnline) return res.status(201).json(await manualCheckout(prisma, registration, null, req.body.checkoutOnly === true));
+    res.status(201).json({ registration: serializeRegistration(registration), upiQr: null, cashfree: null });
   } catch (err) {
     next(err);
   }
@@ -634,7 +673,7 @@ export async function createManualRegistration(req, res, next) {
 
 /**
  * Verify payment status with Cashfree for a registration.
- * If Cashfree reports PAID, settles the payment in the database.
+ * Settles only successful transactions verified through the Cashfree API.
  */
 export async function verifyRegistrationPayment(req, res, next) {
   try {
@@ -648,47 +687,24 @@ export async function verifyRegistrationPayment(req, res, next) {
       throw new HttpError(404, 'Registration not found.');
     }
 
-    if (registration.paymentStatus === 'PAID') {
-      return res.status(200).json({
-        isPaid: true,
-        status: 'PAID',
-        registration: serializeRegistration(registration),
-      });
-    }
-
-    const cashfreeOrderId = registration.payment?.cashfreeOrderId;
-    if (!cashfreeOrderId) {
-      return res.status(200).json({
-        isPaid: false,
-        status: registration.paymentStatus,
-        registration: serializeRegistration(registration),
-      });
-    }
-
-    const cfState = await fetchCashfreeOrderState(cashfreeOrderId);
-
-    if (cfState.nextStatus === 'PAID') {
-      const settled = await settleVerifiedPayment({
-        orderId: cashfreeOrderId,
-        nextStatus: 'PAID',
-        cfPaymentId: cfState.cfPaymentId,
-        paymentAmount: cfState.paymentAmount,
-        paymentTime: cfState.paymentTime,
-        verificationSource: 'ADMIN_MANUAL_UPI_QR_VERIFY',
-      });
-
-      return res.status(200).json({
-        isPaid: true,
-        status: 'PAID',
-        registration: serializeRegistration(settled),
-      });
-    }
-
+    const result = registration.payment
+      ? await verifyCashfreePayment(prisma, registration.payment.id, {
+        source: 'CASHFREE_ADMIN_VERIFY', include: REGISTRATION_INCLUDE,
+      })
+      : { registration, verification: null };
+    const latest = result.verification?.status || 'NO_CASHFREE_ORDER';
     res.status(200).json({
-      isPaid: false,
-      status: cfState.nextStatus || registration.paymentStatus,
-      orderStatus: cfState.orderStatus,
-      registration: serializeRegistration(registration),
+      isPaid: result.matchesStoredTransaction === true && publicPaymentStatus(result.registration) === 'PAID' &&
+        !isManualPayment(result.registration.payment),
+      status: latest,
+      storedStatus: result.registration.paymentStatus,
+      verification: result.verification,
+      retryAllowed: Boolean(
+        (result.canRecoverReservedOrder && result.registration.payment.verificationSource === MANUAL_ORDER_RESERVED) ||
+        (result.canPay && (result.allEnded ||
+          (result.currentOrder?.orderStatus === 'ACTIVE' && result.currentOrder.paymentSessionId)))
+      ),
+      registration: serializeRegistration(result.registration),
     });
   } catch (err) {
     next(err);
@@ -697,32 +713,47 @@ export async function verifyRegistrationPayment(req, res, next) {
 
 export async function confirmOnSitePayment(req, res, next) {
   try {
-    const rawNote = String(req.body?.note || '').trim().replace(/\s+/g, ' ');
-    if (rawNote.length > 200) throw new HttpError(400, 'Payment note must be 200 characters or fewer.');
-    const note = rawNote || 'Verified by admin at venue';
+    const confirmation = offlineConfirmation(req, 'ON_SITE',
+      String(req.body.note || '').trim().replace(/\s+/g, ' '));
     const prisma = getPrismaClient();
     const registration = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${req.params.id}))`;
-      const current = await tx.registration.findUnique({ where: { id: req.params.id } });
+      const existing = await tx.payment.findUnique({ where: { registrationId: req.params.id } });
+      if (existing) await tx.$queryRaw`SELECT id FROM payments WHERE id = ${existing.id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM registrations WHERE id = ${req.params.id} FOR UPDATE`;
+      const current = await tx.registration.findUnique({
+        where: { id: req.params.id },
+        include: { ...REGISTRATION_INCLUDE, payment: { include: { previousOrders: true } } },
+      });
       if (!current) throw new HttpError(404, 'Registration not found.');
-      if (current.paymentStatus === 'REFUNDED') throw new HttpError(409, 'A refunded registration cannot be marked paid here. Review its refund first.');
-      if (current.paymentStatus !== 'PAID') {
-        await tx.payment.upsert({
-          where: { registrationId: current.id },
-          create: { registrationId: current.id, status: 'PAID', paidAt: new Date(), verifiedAt: new Date(), verificationSource: `ADMIN_ONSITE:${req.admin.id}:${note}` },
-          update: { status: 'PAID', paidAt: new Date(), verifiedAt: new Date(), verificationSource: `ADMIN_ONSITE:${req.admin.id}:${note}` },
-        });
+      if (current.payment?.cashfreeOrderId || current.payment?.previousOrders.length) {
+        throw new HttpError(409, 'This registration has a Cashfree order. Use Check Online to verify it.');
       }
+      if (current.paymentStatus === 'PAID' && isManualPayment(current.payment) &&
+          current.registrationStatus === 'CONFIRMED') return current;
+      if (isCollectionBlocked(current)) {
+        throw new HttpError(409, 'This registration cannot be confirmed offline.');
+      }
+      const amount = current.payment?.amount ?? current.competition.registrationFee;
+      if (toPaisa(amount) === null) throw new HttpError(400, 'A valid payment amount is required.');
+      const confirmedAt = new Date(confirmation.confirmedAt);
+      const data = { status: 'PAID', amount, currency: 'INR', cashfreePaymentId: null,
+        paidAt: confirmedAt, verifiedAt: confirmedAt,
+        verificationSource: 'ADMIN_ONSITE:' + confirmation.adminId, manualConfirmation: confirmation };
+      await tx.payment.upsert({
+        where: { registrationId: current.id },
+        create: { registrationId: current.id, ...data },
+        update: data,
+      });
       return tx.registration.update({
         where: { id: current.id },
-        data: { registrationStatus: 'CONFIRMED', paymentStatus: 'PAID', paymentMethod: current.paymentMethod || 'ON_SITE' },
+        data: { registrationStatus: 'CONFIRMED', paymentStatus: 'PAID', paymentMethod: 'ON_SITE' },
         include: REGISTRATION_INCLUDE,
       });
     });
     const serialized = serializeRegistration(registration);
     res.json({
       registration: { ...serialized, verifiedAt: registration.verifiedAt ? registration.verifiedAt.toISOString() : null },
-      message: 'Payment verified. Assign a trunk number and mark present.',
+      message: 'Offline payment confirmed.',
     });
   } catch (error) { next(error); }
 }

@@ -229,6 +229,10 @@ model Payment {
   paidAt             DateTime?     @map("paid_at")
   verifiedAt         DateTime?     @map("verified_at")
   verificationSource String?       @map("verification_source")
+  cashfreeConfirmedAt DateTime?    @map("cashfree_confirmed_at")
+  cashfreeCheckedAt   DateTime?    @map("cashfree_checked_at")
+  cashfreeVerification Json?      @map("cashfree_verification")
+  manualConfirmation  Json?       @map("manual_confirmation")
   createdAt          DateTime      @default(now()) @map("created_at")
   updatedAt          DateTime      @updatedAt @map("updated_at")
   registration       Registration  @relation(fields: [registrationId], references: [id], onDelete: Cascade)
@@ -236,6 +240,7 @@ model Payment {
   previousOrders     PaymentOrder[]
 
   @@index([status])
+  @@index([cashfreeCheckedAt])
   @@map("payments")
 }
 

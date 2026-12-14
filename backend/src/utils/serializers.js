@@ -1,3 +1,4 @@
+import { paymentConfirmationType, publicPaymentStatus } from '../services/paymentSettlement.service.js';
 import {
   computeCompetitionStatus,
   computeRegistrationStatus,
@@ -343,6 +344,11 @@ export function serializeRegistration(registration) {
             ? registration.payment.verifiedAt.toISOString()
             : null,
           verificationSource: registration.payment.verificationSource || null,
+          confirmationType: paymentConfirmationType(registration.payment),
+          cashfreeConfirmedAt: registration.payment.cashfreeConfirmedAt?.toISOString() || null,
+          cashfreeCheckedAt: registration.payment.cashfreeCheckedAt?.toISOString() || null,
+          cashfreeVerification: registration.payment.cashfreeVerification || null,
+          manualConfirmation: registration.payment.manualConfirmation || null,
         }
       : null,
   };
@@ -354,6 +360,7 @@ export function serializeRegistration(registration) {
  */
 export function serializePublicRegistration(registration) {
   if (!registration) return null;
+  const paymentStatus = publicPaymentStatus(registration);
   return {
     id: registration.id,
     registrationCode: registration.registrationCode,
@@ -364,8 +371,9 @@ export function serializePublicRegistration(registration) {
     participantName: registration.participantName,
     representingType: registration.representingType || 'GYM',
     gymName: registration.gymName,
-    registrationStatus: registration.registrationStatus,
-    paymentStatus: registration.paymentStatus,
+    registrationStatus: registration.paymentStatus === 'PAID' && paymentStatus === 'PENDING' &&
+      registration.registrationStatus === 'CONFIRMED' ? 'PENDING' : registration.registrationStatus,
+    paymentStatus,
     trunkNumber:
       registration.trunkNumber !== null && registration.trunkNumber !== undefined
         ? Number(registration.trunkNumber)
@@ -432,7 +440,8 @@ export function serializePublicRegistration(registration) {
               ? Number(registration.payment.amount)
               : null,
           currency: registration.payment.currency,
-          status: registration.payment.status,
+          status: paymentStatus,
+          confirmationType: paymentStatus === 'PAID' ? paymentConfirmationType(registration.payment) : null,
           paidAt: registration.payment.paidAt
             ? registration.payment.paidAt.toISOString()
             : null,

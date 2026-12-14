@@ -392,9 +392,14 @@ export const apiClient = {
       method: 'POST',
       token,
     }),
-  confirmOnSitePayment: (id, note) => request(`/admin/registrations/${encodeURIComponent(id)}/confirm-onsite-payment`, {
-    method: 'POST', body: { note },
-  }),
+  confirmOnSitePayment: (id, note) => {
+    if (!window.confirm('Confirm you received the offline payment for this registration.')) {
+      return Promise.reject(new Error('Offline confirmation cancelled.'));
+    }
+    return request(`/admin/registrations/${encodeURIComponent(id)}/confirm-onsite-payment`, {
+      method: 'POST', body: { note, offlineConfirmed: true },
+    });
+  },
   fetchRefunds: (id) => request(`/admin/registrations/${encodeURIComponent(id)}/refunds`),
   requestRefund: (id, payload) => request(`/admin/registrations/${encodeURIComponent(id)}/refunds`, {
     method: 'POST', body: payload,

@@ -47,6 +47,7 @@ globalThis.__prisma = {
       if (where?.competitionId === 'comp-1' && where.mobileNumber?.endsWith === '9876543210') {
         return [{ id: 'reg-a', participantName: 'Athlete A', email: 'athlete.a@example.com',
           paymentStatus: 'PAID', registrationStatus: 'CONFIRMED', createdAt: new Date(),
+          payment: { cashfreeConfirmedAt: new Date(), cashfreeOrderId: 'order-a', cashfreePaymentId: 'transaction-a', previousOrders: [] },
           categoryId: 'cat-1', mobileNumber: '9876543210', age: 25, district: 'Pune',
           gender: 'MALE', gymName: 'Other / Individual' }];
       }

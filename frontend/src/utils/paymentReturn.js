@@ -7,6 +7,9 @@ export async function verifyReturnedOrder({
   orderId,
   statusToken: paramStatusToken = null,
   readCheckoutSession,
+  registrationId = null,
+  competitionId = null,
+  competitionRoute = null,
   saveCheckoutSession,
   verifyOrderPayment,
   accessToken = null,
@@ -25,12 +28,20 @@ export async function verifyReturnedOrder({
   }
 
   const saved = readCheckoutSession ? readCheckoutSession(orderId) : null;
+  const expectedRegistrationId = registrationId || saved?.registrationId;
   const effectiveStatusToken = paramStatusToken || saved?.statusToken || undefined;
 
   try {
     let res;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       res = await verifyOrderPayment({ orderId, statusToken: effectiveStatusToken }, accessToken);
+      if (res?.orderId !== orderId || !res.registration?.id ||
+        (expectedRegistrationId && res.registration.id !== expectedRegistrationId) ||
+        (competitionId && res.registration.competitionId !== competitionId) ||
+        (competitionRoute && ![res.registration.competitionId, res.registration.competition?.slug]
+          .some((key) => key?.toLowerCase() === competitionRoute.toLowerCase()))) {
+        throw new Error('This payment result does not match the checkout. Open the original checkout to check payment.');
+      }
       if (res?.registration?.paymentStatus !== 'PENDING' || attempt === maxAttempts - 1) break;
       await wait(delayMs);
     }
@@ -63,12 +74,23 @@ export async function verifyReturnedOrder({
       };
     }
 
+    if (registration?.paymentStatus === 'PAID') {
+      return { status: 'paid', registration, statusToken, retryAllowed: false,
+        error: 'Payment verified. Contact the organizer about your registration status.' };
+    }
+    if (registration?.paymentStatus === 'REFUNDED') {
+      return { status: 'refunded', registration, statusToken, retryAllowed: false, error: 'This payment was refunded.' };
+    }
+
     if (registration?.paymentStatus === 'FAILED') {
       return {
         status: 'failed',
         registration,
         statusToken,
-        error: 'Payment failed. You are not enrolled. You can retry registration or contact the event administrator.',
+        retryAllowed: res.retryAllowed === true,
+        error: res.retryAllowed
+          ? 'Payment failed. You can retry payment for this entry. If money was deducted, check status first.'
+          : 'Payment failed. Check payment status again or contact the organizer.',
       };
     }
 
@@ -76,6 +98,7 @@ export async function verifyReturnedOrder({
       status: 'pending',
       registration,
       statusToken,
+      retryAllowed: res.retryAllowed === true,
       error: 'Payment verification is pending. You are not enrolled yet. If money was deducted, do not pay again; check status shortly.',
     };
   } catch (err) {

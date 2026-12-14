@@ -11,9 +11,11 @@ test('partial, duplicate, failed and full refunds preserve payment history',
     process.env.CASHFREE_SECRET_KEY = 'sandbox-test-secret';
     const { getPrismaClient } = await import('../src/config/prisma.js');
     const { recordVerifiedRefund, requestAdminRefund, reconcileCashfreeRefunds } = await import('../src/services/refund.service.js');
+    const { verifyCashfreePayment } = await import('../src/services/paymentSettlement.service.js');
     const db = getPrismaClient();
     const originalFetch = globalThis.fetch;
     const requests = new Map();
+    const orderId = `REFUND-ORDER-${crypto.randomUUID()}`;
     globalThis.fetch = async (url, options = {}) => {
       const path = String(url);
       let result;
@@ -23,6 +25,11 @@ test('partial, duplicate, failed and full refunds preserve payment history',
         result = { refund_id: body.refund_id, refund_amount: body.refund_amount,
           refund_status: 'PENDING', cf_refund_id: `cf-${body.refund_id}` };
         requests.set(body.refund_id, result);
+      } else if (path.endsWith('/payments')) {
+        result = [{ order_id: orderId, cf_payment_id: 'test-refund-original', payment_status: 'SUCCESS',
+          payment_currency: 'INR', payment_amount: 100, is_captured: true }];
+      } else if (path.endsWith(`/orders/${orderId}`)) {
+        result = { order_id: orderId, order_status: 'PAID', order_amount: 100, order_currency: 'INR' };
       } else if (path.endsWith('/refunds')) {
         result = [...requests.values()];
       } else {
@@ -47,11 +54,14 @@ test('partial, duplicate, failed and full refunds preserve payment history',
         paymentStatus: 'PAID', registrationStatus: 'CONFIRMED',
       } });
       registrationId = registration.id;
-      const orderId = `REFUND-ORDER-${Date.now()}`;
-      await db.payment.create({ data: {
+      const payment = await db.payment.create({ data: {
         registrationId, cashfreeOrderId: orderId, amount: 100, status: 'PAID',
       } });
       const firstRequestId = crypto.randomUUID();
+      await assert.rejects(requestAdminRefund({ registrationId, requestId: firstRequestId,
+        amount: 40, note: 'Partial refund test' }), /Only a verified Cashfree payment/);
+      assert.equal(requests.size, 0);
+      await verifyCashfreePayment(db, payment.id, { source: 'CASHFREE_ADMIN_VERIFY' });
       const first = await requestAdminRefund({ registrationId, requestId: firstRequestId,
         amount: 40, note: 'Partial refund test' });
       assert.equal(first.status, 'PENDING');

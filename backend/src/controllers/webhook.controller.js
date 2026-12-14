@@ -1,9 +1,8 @@
 import { env } from '../config/env.js';
-import {
-  mapCashfreeStatus,
-  verifyCashfreeWebhookSignature,
-} from '../services/cashfree.service.js';
-import { settleVerifiedPayment } from '../services/paymentSettlement.service.js';
+import { verifyCashfreeWebhookSignature } from '../services/cashfree.service.js';
+import { getPrismaClient } from '../config/prisma.js';
+import { findPaymentByOrder } from '../services/paymentLookup.service.js';
+import { verifyCashfreePayment } from '../services/paymentSettlement.service.js';
 import { recordVerifiedRefund } from '../services/refund.service.js';
 import { HttpError } from '../utils/httpError.js';
 
@@ -40,23 +39,7 @@ export async function handleCashfreeWebhook(req, res, next) {
       return res.status(200).json({ received: true, test: true });
     }
 
-    const orderId =
-      req.body?.data?.order?.order_id || req.body?.data?.refund?.order_id;
-    const cfPaymentIdRaw =
-      req.body?.data?.payment?.cf_payment_id ??
-      req.body?.data?.refund?.cf_payment_id;
-    const cfPaymentId = cfPaymentIdRaw ? String(cfPaymentIdRaw) : null;
-    const paymentAmount =
-      req.body?.data?.payment?.payment_amount ??
-      req.body?.data?.order?.order_amount;
-    const paymentTime = req.body?.data?.payment?.payment_time;
-    const nextStatus = mapCashfreeStatus(
-      req.body?.type,
-      req.body?.data?.order?.order_status,
-      req.body?.data?.refund?.refund_status ??
-        req.body?.data?.payment?.payment_status
-    );
-
+    const orderId = req.body?.data?.order?.order_id || req.body?.data?.refund?.order_id;
     if (!orderId) {
       throw new HttpError(400, 'Missing Cashfree order_id in webhook payload.');
     }
@@ -66,6 +49,9 @@ export async function handleCashfreeWebhook(req, res, next) {
       if (!refund?.refund_id || refund.refund_amount === undefined || !refund.refund_status) {
         throw new HttpError(400, 'Incomplete Cashfree refund webhook.');
       }
+      if (refund.order_id && refund.order_id !== orderId) {
+        throw new HttpError(400, 'Cashfree refund webhook contains conflicting order IDs.');
+      }
       await recordVerifiedRefund({
         orderId, refundId: String(refund.refund_id), amount: refund.refund_amount,
         status: refund.refund_status, providerRefundId: refund.cf_refund_id,
@@ -73,15 +59,13 @@ export async function handleCashfreeWebhook(req, res, next) {
       return res.status(200).json({ received: true });
     }
 
-    await settleVerifiedPayment({
-      orderId,
-      nextStatus,
-      cfPaymentId,
-      paymentAmount,
-      refundAmount: req.body?.data?.refund?.refund_amount,
-      paymentTime,
-      verificationSource: 'CASHFREE_WEBHOOK',
-    });
+    const prisma = getPrismaClient();
+    const payment = await findPaymentByOrder(prisma, orderId, { select: { id: true } });
+    if (!payment) throw new HttpError(404, 'Matching payment order not found.');
+    // Signed webhooks wake up verification. Only the authenticated transaction
+    // history can settle the order or establish that every attempt failed.
+    const result = await verifyCashfreePayment(prisma, payment.id, { source: 'CASHFREE_WEBHOOK' });
+    if (!result.available) throw new HttpError(503, 'Cashfree verification is temporarily unavailable.');
 
     return res.status(200).json({ received: true });
   } catch (err) {

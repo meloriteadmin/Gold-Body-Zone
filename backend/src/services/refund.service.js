@@ -1,6 +1,7 @@
 import { getPrismaClient } from '../config/prisma.js';
 import { HttpError } from '../utils/httpError.js';
 import { createCashfreeRefund, fetchCashfreeRefund, fetchCashfreeRefunds } from './cashfree.service.js';
+import { paymentConfirmationType } from './paymentSettlement.service.js';
 
 const ACTIVE = ['REQUESTED', 'PENDING', 'SUCCESS'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -32,6 +33,9 @@ export async function recordVerifiedRefund({ orderId, refundId, amount, status, 
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM payments WHERE id = ${payment.id} FOR UPDATE`;
     const currentPayment = await tx.payment.findUnique({ where: { id: payment.id } });
+    if (currentPayment?.cashfreeOrderId !== orderId) {
+      throw new HttpError(409, 'Cashfree refund does not match the captured payment order.');
+    }
     if (!currentPayment || !['PAID', 'REFUNDED'].includes(currentPayment.status)) {
       throw new HttpError(409, 'Refund cannot be applied before payment is verified.');
     }
@@ -89,7 +93,7 @@ export async function requestAdminRefund({ registrationId, requestId, amount, no
       }
       return { refund: existing, orderId: current.cashfreeOrderId };
     }
-    if (!current?.cashfreeOrderId || current.status !== 'PAID') {
+    if (current?.status !== 'PAID' || paymentConfirmationType(current) !== 'CASHFREE') {
       throw new HttpError(409, 'Only a verified Cashfree payment can be refunded.');
     }
     const committed = current.refunds.filter((item) => ACTIVE.includes(item.status))
