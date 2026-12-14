@@ -529,7 +529,7 @@ export async function createPublicRegistration(req, res, next) {
       const existing = authorized || (matches.length === 1 ? matches[0] : null);
       if (existing) return { registrationRecord: existing, reused: true };
       if ((newEntryId && candidates.length) || matches.length > 1) {
-        throw new HttpError(409, 'Choose “Start a separate registration” for a new entry, or use the original checkout to check an existing payment.');
+        throw new HttpError(409, 'Use your original checkout to check your payment. If you need help with your registration, contact the organizer.');
       }
 
       if (competition.maxParticipants !== null) {

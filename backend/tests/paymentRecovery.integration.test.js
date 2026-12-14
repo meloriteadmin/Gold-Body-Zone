@@ -163,7 +163,7 @@ test('registration recovery, delayed settlement, optional email and safe retries
         assert.notEqual(repeat.registration.id, first.registration.id);
         assert.equal(repeat.registration.id, replay.registration.id);
         assert.equal(repeat.cashfree.orderId, replay.cashfree.orderId);
-        await assert.rejects(invoke(createPublicRegistration, { ...input, newEntryId, participantName: 'Someone Else' }), /separate registration/);
+        await assert.rejects(invoke(createPublicRegistration, { ...input, newEntryId, participantName: 'Someone Else' }), { statusCode: 409 });
         const resumed = await invoke(createPublicRegistration, { ...input, statusToken: repeat.statusToken });
         assert.equal(resumed.registration.id, repeat.registration.id);
         const manual = await invoke(createManualRegistration, { ...input, separateEntry: true, paymentMethod: 'CASH' });
