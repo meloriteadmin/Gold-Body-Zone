@@ -1,36 +1,35 @@
 import { env } from '../config/env.js';
 import { getPrismaClient } from '../config/prisma.js';
-import { fetchCashfreeOrderState } from './cashfree.service.js';
-import { settleVerifiedPayment } from './paymentSettlement.service.js';
+import { isCashfreeRateLimited } from './cashfree.service.js';
+import { verifyCashfreePayment } from './paymentSettlement.service.js';
 
 let running = false;
-let cursor = null;
 
-// Bounded, restart-safe sweep. FAILED is included because bank notifications can arrive late.
-export async function reconcilePayments({ prisma = getPrismaClient(), fetchState = fetchCashfreeOrderState,
-  settle = settleVerifiedPayment, limit = 50 } = {}) {
-  if (running) return;
+export async function reconcilePayments({ prisma = getPrismaClient(), limit = 50 } = {}) {
+  if (running || isCashfreeRateLimited()) return 0;
   running = true;
   try {
     const payments = await prisma.payment.findMany({
-      where: { status: { in: ['PENDING', 'FAILED'] }, cashfreeOrderId: { not: null },
-        ...(cursor ? { id: { gt: cursor } } : {}) },
-      orderBy: { id: 'asc' }, take: limit,
+      where: { OR: [{ cashfreeOrderId: { not: null } }, { previousOrders: { some: {} } }] },
+      orderBy: [{ cashfreeCheckedAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
+      select: { id: true },
+      take: limit,
     });
-    for (const payment of payments) {
+    const deadline = Date.now() + 55_000;
+    let checked = 0;
+    for (const { id } of payments) {
+      if (isCashfreeRateLimited() || Date.now() >= deadline) break;
       try {
-        const state = await fetchState(payment.cashfreeOrderId);
-        await settle({ orderId: payment.cashfreeOrderId, nextStatus: state.nextStatus,
-          cfPaymentId: state.cfPaymentId, paymentAmount: state.paymentAmount,
-          paymentTime: state.paymentTime, verificationSource: 'CASHFREE_RECONCILIATION' });
+        await verifyCashfreePayment(prisma, id, { source: 'CASHFREE_RECONCILIATION' });
+        checked++;
       } catch (err) {
-        console.warn(`[payment-reconciliation] ${payment.id}: ${err.message}`);
+        console.warn(`[payment-reconciliation] ${id}: ${err.message}`);
       }
-      cursor = payment.id;
     }
-    if (payments.length < limit) cursor = null;
-    return payments.length;
-  } finally { running = false; }
+    return checked;
+  } finally {
+    running = false;
+  }
 }
 
 export function startPaymentReconciliation() {

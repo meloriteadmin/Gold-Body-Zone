@@ -32,7 +32,7 @@ test('first payment requests reserve one stable Cashfree order under concurrency
       }
       if (String(url).includes('/orders/') && !String(url).endsWith('/payments')) {
         return { ok: true, text: async () => JSON.stringify({
-          order_id: createdOrder, order_status: 'ACTIVE', order_amount: 100,
+          order_id: createdOrder, order_status: 'ACTIVE', order_amount: 100, order_currency: 'INR',
           payment_session_id: 'session-test',
         }) };
       }

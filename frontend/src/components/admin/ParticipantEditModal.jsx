@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Hash, Loader2, Save, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { apiClient } from '../../lib/apiClient.js';
+import { PaymentVerificationDetails } from './PaymentVerificationDetails.jsx';
 import { suggestCategoryForMeasurements } from './CategoryBreakdownPanel.jsx';
 
 const inputCls =
@@ -43,6 +44,9 @@ export function ParticipantEditModal({ participant, categories = [], competition
   const [loadingNext, setLoadingNext] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
   const [paymentNote, setPaymentNote] = useState('');
+  const [onlineResult, setOnlineResult] = useState(null);
+  const paymentParticipantId = useRef(participant?.id);
+  paymentParticipantId.current = participant?.id;
 
   useEffect(() => {
     setCurrentParticipant(participant);
@@ -54,6 +58,9 @@ export function ParticipantEditModal({ participant, categories = [], competition
   useEffect(() => {
     setError('');
     setSaved(false);
+    setOnlineResult(null);
+    setCheckingPayment(false);
+    setPaymentNote('');
   }, [participant?.id]);
 
   const original = useMemo(() => toForm(currentParticipant), [currentParticipant]);
@@ -155,33 +162,49 @@ export function ParticipantEditModal({ participant, categories = [], competition
   const hasChanges = Object.keys(changedPayload()).length > 0;
 
   const verifyPayment = async () => {
+    const id = currentParticipant.id;
     setCheckingPayment(true);
     setError('');
+    setPaymentConfirmedMsg('');
     try {
-      const result = await apiClient.verifyRegistrationPayment(null, currentParticipant.id);
+      const result = await apiClient.verifyRegistrationPayment(null, id);
+      if (result.registration?.id !== id || paymentParticipantId.current !== id) return;
+      setOnlineResult(result);
+      setCurrentParticipant(result.registration);
       if (result.isPaid) {
-        setCurrentParticipant(result.registration);
         setForm((prev) => ({ ...prev, registrationStatus: result.registration.registrationStatus }));
-        setPaymentConfirmedMsg('Payment verified! Now assign a trunk number below (if needed) and click Save Changes.');
+        setPaymentConfirmedMsg('Cashfree confirmed this payment.');
         onSaved?.(result.registration, { keepOpen: true });
       }
-      else setError('Payment has not been confirmed by the payment provider yet. Check the receipt, then use the on-site confirmation below if you have verified it personally.');
-    } catch (err) { setError(err.message || 'Could not check payment.'); }
-    finally { setCheckingPayment(false); }
+    } catch (error) {
+      if (paymentParticipantId.current === id) setError(error.message || 'Could not check Cashfree.');
+    } finally {
+      if (paymentParticipantId.current === id) setCheckingPayment(false);
+    }
   };
 
   const confirmPayment = async () => {
+    const id = currentParticipant.id;
     setCheckingPayment(true);
     setError('');
     try {
-      const result = await apiClient.confirmOnSitePayment(currentParticipant.id, paymentNote.trim() || 'Verified by admin at venue');
+      const result = await apiClient.confirmOnSitePayment(id, paymentNote.trim());
+      if (result.registration?.id !== id || paymentParticipantId.current !== id) return;
+      setOnlineResult(null);
       setCurrentParticipant(result.registration);
       setForm((prev) => ({ ...prev, registrationStatus: result.registration.registrationStatus }));
-      setPaymentConfirmedMsg('Payment verified! You can now assign a trunk number and mark Present below.');
+      setPaymentConfirmedMsg('Offline payment confirmed.');
       onSaved?.(result.registration, { keepOpen: true });
-    } catch (err) { setError(err.message || 'Could not confirm payment.'); }
-    finally { setCheckingPayment(false); }
+    } catch (error) {
+      if (paymentParticipantId.current === id) setError(error.message || 'Could not confirm payment.');
+    } finally {
+      if (paymentParticipantId.current === id) setCheckingPayment(false);
+    }
   };
+
+  const canConfirmOffline = !['PAID', 'REFUNDED'].includes(currentParticipant.paymentStatus) &&
+    currentParticipant.registrationStatus !== 'CANCELLED' &&
+    !currentParticipant.payment?.cashfreeOrderId && !currentParticipant.payment?.cashfreeVerification?.orders.length;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm" role="dialog" aria-modal="true">
@@ -207,22 +230,21 @@ export function ParticipantEditModal({ participant, categories = [], competition
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" /> {paymentConfirmedMsg}
             </div>
           )}
-          {currentParticipant.paymentStatus !== 'PAID' && currentParticipant.paymentStatus !== 'REFUNDED' && (
-            <section className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4">
+          <section className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h4 className="text-base font-bold text-white">Payment: {currentParticipant.paymentStatus}</h4>
-                  <p className="mt-0.5 text-xs text-amber-100">Tap below once payment is verified so you can assign a trunk number &amp; mark Present.</p>
+
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <button
+                  {canConfirmOffline && <button
                     type="button"
                     disabled={checkingPayment}
                     onClick={confirmPayment}
                     className="min-h-11 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-emerald-500 disabled:opacity-50"
                   >
-                    {checkingPayment ? 'Verifying…' : '✓ Verify Payment Done'}
-                  </button>
+                    {checkingPayment ? 'Checking…' : 'Confirm Offline Payment'}
+                  </button>}
                   <button
                     type="button"
                     disabled={checkingPayment}
@@ -233,7 +255,8 @@ export function ParticipantEditModal({ participant, categories = [], competition
                   </button>
                 </div>
               </div>
-              <details className="mt-2.5">
+              <PaymentVerificationDetails registration={currentParticipant} result={onlineResult?.registration.id === currentParticipant.id ? onlineResult : null} />
+              {canConfirmOffline && <details className="mt-2.5">
                 <summary className="cursor-pointer text-[11px] font-semibold text-amber-200/80">Optional: add payment note / reference</summary>
                 <input
                   value={paymentNote}
@@ -241,9 +264,8 @@ export function ParticipantEditModal({ participant, categories = [], competition
                   placeholder="Optional note (e.g. Cash or UPI ref)"
                   className={`${inputCls} mt-2 w-full`}
                 />
-              </details>
+              </details>}
             </section>
-          )}
           {/* Trunk number & verification — most used at the desk */}
           <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#F15A24]/30 bg-[#F15A24]/5 p-4 sm:grid-cols-2">
             <div>

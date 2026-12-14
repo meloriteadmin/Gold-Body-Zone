@@ -102,8 +102,24 @@ export function ManualRegistrationModal({
 
   // Active / Cached Registration & UPI Session for Retry
   const [activeRegistration, setActiveRegistration] = useState(null);
-  const [cashfreeData, setCashfreeData] = useState(null);
+  const [paymentRequestId, setPaymentRequestId] = useState(() => crypto.randomUUID());
+  const [retryAllowed, setRetryAllowed] = useState(false);
   const [paymentNotice, setPaymentNotice] = useState('');
+
+  const checkoutKey = isOpen ? JSON.stringify([competitionId, categoryId, groupId, participantName, mobileNumber]) : null;
+  const currentCheckout = useRef(null);
+  currentCheckout.current = { key: checkoutKey, paymentRequestId };
+
+  useEffect(() => {
+    setActiveRegistration(null);
+    setPaymentRequestId(crypto.randomUUID());
+    setRetryAllowed(false);
+    setPaymentNotice('');
+    setSubmitting(false);
+  }, [checkoutKey]);
+
+  const isCurrentCheckout = () => currentCheckout.current.key === checkoutKey &&
+    currentCheckout.current.paymentRequestId === paymentRequestId;
 
   // Active Target Competition
   const activeCompetition = useMemo(() => {
@@ -145,7 +161,8 @@ export function ManualRegistrationModal({
       setFormError('');
       setFieldErrors({});
       setActiveRegistration(null);
-      setCashfreeData(null);
+      setPaymentRequestId(crypto.randomUUID());
+      setRetryAllowed(false);
       setPaymentNotice('');
     }
   }, [isOpen, selectedCompetitionId, initialCategoryId, competitions]);
@@ -350,59 +367,71 @@ export function ManualRegistrationModal({
     };
   };
 
-  // Option 1: UPI — Open Cashfree Checkout (same as public registration)
+  const checkOnlinePayment = async (registrationId) => {
+    const result = await apiClient.verifyRegistrationPayment(accessToken, registrationId);
+    if (!isCurrentCheckout()) return false;
+    if (result.registration?.id !== registrationId) throw new Error('The payment did not match this entry.');
+    setRetryAllowed(result.retryAllowed === true);
+    if (result.isPaid) {
+      onSuccess?.({ ...result.registration, competitionName: activeCompetition?.name });
+      onClose();
+      return true;
+    }
+    setPaymentNotice(result.status === 'FAILED'
+      ? 'Cashfree reported a failed attempt. Check status first if money was deducted.'
+      : 'Cashfree has not verified payment yet. If money was deducted, check status before trying again.');
+    return false;
+  };
+
+  const handleCheckOnline = async () => {
+    if (submitting || !activeRegistration) return;
+    setSubmitting(true);
+    try {
+      await checkOnlinePayment(activeRegistration.id);
+    } catch (error) {
+      if (isCurrentCheckout()) {
+        setRetryAllowed(false);
+        setPaymentNotice(error.message || 'Payment could not be verified. Check status shortly.');
+      }
+    } finally {
+      if (isCurrentCheckout()) setSubmitting(false);
+    }
+  };
+
   const handleUpiCheckout = async () => {
+    if (submitting) return;
     setFormError('');
     setPaymentNotice('');
     setSubmitting(true);
+    setRetryAllowed(false);
     try {
-      const payload = buildPayload('UPI');
-      const res = await apiClient.createManualRegistration(accessToken, payload);
-      setActiveRegistration(res.registration);
-
-      const cfInfo = res.cashfree || (res.upiQr ? {
-        configured: true,
-        mode: 'sandbox',
-        paymentSessionId: res.upiQr.paymentSessionId,
-        orderId: res.upiQr.orderId,
-      } : null);
-
-      setCashfreeData(cfInfo);
-
-      if (!cfInfo?.paymentSessionId) {
-        throw new Error('Cashfree payment session could not be initialized.');
+      const payload = buildPayload('UPI', { checkoutOnly: true, paymentRequestId,
+        resumeRegistrationId: activeRegistration?.id });
+      const result = await apiClient.createManualRegistration(accessToken, payload);
+      if (!isCurrentCheckout()) return;
+      const registration = result.registration;
+      const cashfree = result.cashfree;
+      if (!registration?.id || registration.competitionId !== payload.competitionId ||
+          (activeRegistration && registration.id !== activeRegistration.id) ||
+          !cashfree?.paymentSessionId || cashfree.orderId !== registration.payment?.cashfreeOrderId) {
+        throw new Error('The checkout did not match this entry.');
       }
-
-      // Launch existing Cashfree Checkout (modal or redirect)
-      const outcome = await launchCashfreeCheckout({
-        mode: cfInfo.mode || 'sandbox',
-        paymentSessionId: cfInfo.paymentSessionId,
-        orderId: cfInfo.orderId,
-        registrationId: res.registration.id,
-      });
-
-      // Post-checkout: verify transaction through the backend before marking Confirmed/Paid
-      const verifyRes = await apiClient.verifyRegistrationPayment(
-        accessToken,
-        res.registration.id
-      );
-
-      if (verifyRes.isPaid || verifyRes.registration?.paymentStatus === 'PAID') {
-        if (onSuccess) {
-          onSuccess({
-            ...verifyRes.registration,
-            competitionName: activeCompetition?.name,
-          });
-        }
-        onClose();
-      } else {
-        // If payment was cancelled, failed, or pending: do not mark confirmed
-        setPaymentNotice('Payment not completed. Please retry to confirm your registration.');
+      setActiveRegistration(registration);
+      try {
+        await launchCashfreeCheckout({
+          mode: cashfree.mode,
+          paymentSessionId: cashfree.paymentSessionId,
+          orderId: cashfree.orderId,
+          registrationId: registration.id,
+          statusToken: result.statusToken,
+        });
+      } finally {
+        await checkOnlinePayment(registration.id);
       }
-    } catch (err) {
-      setPaymentNotice(err.message || 'Payment not completed. Please retry to confirm your registration.');
+    } catch (error) {
+      if (isCurrentCheckout()) setPaymentNotice(error.message || 'Payment could not be verified. Check status shortly.');
     } finally {
-      setSubmitting(false);
+      if (isCurrentCheckout()) setSubmitting(false);
     }
   };
 
@@ -420,6 +449,7 @@ export function ManualRegistrationModal({
     try {
       const payload = buildPayload('CASH', {
         offlineConfirmed: true,
+        resumeRegistrationId: activeRegistration?.id,
       });
 
       const res = await apiClient.createManualRegistration(accessToken, payload);
@@ -1053,14 +1083,14 @@ export function ManualRegistrationModal({
                 {paymentOption === 'UPI' && (
                   <button
                     type="button"
-                    onClick={handleUpiCheckout}
+                    onClick={activeRegistration && !retryAllowed ? handleCheckOnline : handleUpiCheckout}
                     disabled={submitting}
                     className="inline-flex items-center gap-1.5 shrink-0 rounded-lg border border-red-400/40 bg-red-500/20 px-3 py-1 font-bold text-white uppercase hover:bg-red-500/30 disabled:opacity-50"
                   >
                     <RefreshCw
                       className={`h-3 w-3 ${submitting ? 'animate-spin' : ''}`}
                     />
-                    <span>Retry Payment</span>
+                    <span>{activeRegistration && !retryAllowed ? 'Check Payment' : 'Retry Payment'}</span>
                   </button>
                 )}
               </div>
@@ -1090,18 +1120,18 @@ export function ManualRegistrationModal({
                   <button
                     type="button"
                     disabled={submitting}
-                    onClick={handleUpiCheckout}
+                    onClick={activeRegistration && !retryAllowed ? handleCheckOnline : handleUpiCheckout}
                     className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-2.5 text-xs font-bold text-white shadow-lg shadow-blue-600/20 hover:brightness-110 disabled:opacity-50"
                   >
                     {submitting ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Opening Cashfree Checkout...</span>
+                        <span>{activeRegistration && !retryAllowed ? 'Checking Payment…' : 'Opening Cashfree Checkout…'}</span>
                       </>
                     ) : (
                       <>
                         <Coins className="h-4 w-4" />
-                        <span>Open Cashfree Checkout</span>
+                        <span>{activeRegistration ? retryAllowed ? 'Retry Payment' : 'Check Payment' : 'Open Cashfree Checkout'}</span>
                       </>
                     )}
                   </button>

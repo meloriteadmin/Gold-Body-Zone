@@ -17,6 +17,7 @@ describe('Cashfree Return URL Verification Flow', () => {
         assert.equal(orderId, 'order_cf_100');
         assert.equal(statusToken, 'tok_initial');
         return {
+          orderId,
           verified: true,
           statusToken: 'tok_updated',
           registration: {
@@ -47,6 +48,7 @@ describe('Cashfree Return URL Verification Flow', () => {
       readCheckoutSession: () => ({ statusToken: 'tok_pending' }),
       saveCheckoutSession: () => {},
       verifyOrderPayment: async () => ({
+        orderId: 'order_cf_pending',
         verified: false,
         statusToken: 'tok_pending',
         registration: {
@@ -71,6 +73,7 @@ describe('Cashfree Return URL Verification Flow', () => {
       readCheckoutSession: () => ({ statusToken: 'tok_unpaid' }),
       saveCheckoutSession: () => {},
       verifyOrderPayment: async () => ({
+        orderId: 'order_cf_unpaid',
         verified: false,
         statusToken: 'tok_unpaid',
         registration: {
@@ -95,6 +98,7 @@ describe('Cashfree Return URL Verification Flow', () => {
       readCheckoutSession: () => ({ statusToken: 'tok_failed' }),
       saveCheckoutSession: () => {},
       verifyOrderPayment: async () => ({
+        orderId: 'order_cf_failed',
         verified: false,
         statusToken: 'tok_failed',
         registration: {
@@ -108,7 +112,7 @@ describe('Cashfree Return URL Verification Flow', () => {
     assert.equal(result.status, 'failed');
     assert.equal(
       result.error,
-      'Payment failed. You are not enrolled. You can retry registration or contact the event administrator.'
+      'Payment failed. Check payment status again or contact the organizer.'
     );
   });
 
@@ -128,4 +132,19 @@ describe('Cashfree Return URL Verification Flow', () => {
     assert.match(result.error, /timed out/i);
     assert.equal(result.registration, null);
   });
+});
+
+it('ignores a Paid response for a different order, registration, or competition', async () => {
+  const base = { orderId: 'order-a', registrationId: 'reg-a', competitionId: 'comp-a', statusToken: 'token' };
+  const registration = { id: 'reg-a', competitionId: 'comp-a', paymentStatus: 'PAID', registrationStatus: 'CONFIRMED' };
+  for (const response of [
+    { orderId: 'order-b', registration },
+    { orderId: 'order-a', registration: { ...registration, id: 'reg-b' } },
+    { orderId: 'order-a', registration: { ...registration, competitionId: 'comp-b' } },
+  ]) {
+    const outcome = await verifyReturnedOrder({ ...base, verifyOrderPayment: async () => response,
+      saveCheckoutSession() { assert.fail('A mismatched checkout must not be saved.'); } });
+    assert.equal(outcome.status, 'error');
+    assert.equal(outcome.registration, null);
+  }
 });

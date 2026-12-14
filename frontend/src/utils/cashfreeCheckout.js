@@ -18,7 +18,8 @@ export function readCheckoutSession(orderId) {
   if (!orderId) return null;
   try {
     const raw = localStorage.getItem(`${STORAGE_PREFIX}${orderId}`) || sessionStorage.getItem(`${STORAGE_PREFIX}${orderId}`);
-    return raw ? JSON.parse(raw) : null;
+    const session = raw ? JSON.parse(raw) : null;
+    return session?.orderId === orderId && session.registrationId && session.statusToken ? session : null;
   } catch {
     return null;
   }

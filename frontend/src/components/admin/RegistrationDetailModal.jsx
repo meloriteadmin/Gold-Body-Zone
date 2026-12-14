@@ -9,6 +9,7 @@ import {
 import { StatusBadge } from '../common/StatusBadge.jsx';
 import { formatDateTime, formatFee } from '../../utils/formatters.js';
 import { apiClient } from '../../lib/apiClient.js';
+import { PaymentVerificationDetails } from './PaymentVerificationDetails.jsx';
 
 const REGISTRATION_STATUS_OPTIONS = [
   { value: 'PENDING', label: 'Pending' },
@@ -39,9 +40,10 @@ export function formatStatusLabel(status, fallback = '—') {
 }
 
 export function RegistrationDetailModal({
-  registration,
+  registration: savedRegistration,
   onClose,
   onUpdateStatus,
+  onPaymentUpdated,
   canManageRefunds = false,
 }) {
   const [updatingStatus, setUpdatingStatus] = useState(false);
@@ -51,6 +53,32 @@ export function RegistrationDetailModal({
   const [refundNote, setRefundNote] = useState('');
   const [refundBusy, setRefundBusy] = useState(false);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [onlineResult, setOnlineResult] = useState(null);
+  const [checkingOnline, setCheckingOnline] = useState(false);
+  const currentResult = onlineResult?.registration.id === savedRegistration?.id ? onlineResult : null;
+  const registration = savedRegistration;
+
+  useEffect(() => {
+    setOnlineResult(null);
+    setCheckingOnline(false);
+  }, [savedRegistration?.id]);
+
+  const checkOnline = async () => {
+    setCheckingOnline(true);
+    setError('');
+    try {
+      const result = await apiClient.verifyRegistrationPayment(null, registration.id);
+      if (result.registration?.id === registration.id) {
+        setOnlineResult(result);
+        onPaymentUpdated(result.registration);
+      }
+    } catch (error) {
+      setError(error.message || 'Could not check Cashfree.');
+    } finally {
+      setCheckingOnline(false);
+    }
+  };
+
 
   useEffect(() => {
     if (!registration?.id) return;
@@ -378,12 +406,12 @@ export function RegistrationDetailModal({
                   Payment Information
                 </h3>
               </div>
-              <StatusBadge
-                variant={getStatusBadgeVariant(effectivePaymentStatus)}
-              >
-                {formatStatusLabel(effectivePaymentStatus)}
-              </StatusBadge>
+              <button type="button" onClick={checkOnline} disabled={checkingOnline}
+                className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                {checkingOnline ? 'Checking…' : 'Check Online'}
+              </button>
             </div>
+            <PaymentVerificationDetails registration={registration} result={currentResult} />
 
             <dl className="mt-4 grid grid-cols-1 gap-4 text-xs sm:grid-cols-2">
               <div>

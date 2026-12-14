@@ -60,6 +60,9 @@ export function CompetitionDetailsPage() {
 
   const mountedRef = useRef(true);
   const handledOrdersRef = useRef(new Set());
+  const paymentScope = useRef(id);
+  paymentScope.current = id;
+  const paymentRun = useRef(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -95,6 +98,9 @@ export function CompetitionDetailsPage() {
   );
 
   useEffect(() => {
+    setPaymentActionError('');
+    setPaymentSuccessNotice('');
+    setVerifyingPayment(false);
     loadDetails(false);
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   }, [loadDetails, id]);
@@ -102,6 +108,9 @@ export function CompetitionDetailsPage() {
   const runReturnVerification = useCallback(
     async (orderId, statusToken = null) => {
       if (!orderId) return;
+      const run = { competitionRoute: id };
+      paymentRun.current = run;
+      const isCurrent = () => mountedRef.current && paymentRun.current === run && paymentScope.current === run.competitionRoute;
       setLastReturnOrderId(orderId);
       setVerifyingPayment(true);
       setPaymentActionError('');
@@ -116,39 +125,41 @@ export function CompetitionDetailsPage() {
           verifyOrderPayment: apiClient.verifyOrderPayment,
         });
 
-        if (!mountedRef.current) return;
+        if (!isCurrent()) return;
+        if (outcome.registration && ![outcome.registration.competitionId, outcome.registration.competition?.slug].includes(id)) return;
 
         if (outcome.status === 'confirmed') {
-          setPaymentSuccessNotice(
-            `Payment verified successfully! Registration #${outcome.registration.registrationCode || ''} is confirmed.`
-          );
+          const message = outcome.registration.payment?.confirmationType === 'MANUAL'
+            ? 'Offline payment recorded.' : 'Payment verified successfully!';
+          setPaymentSuccessNotice(`${message} Registration #${outcome.registration.registrationCode || ''} is confirmed.`);
         }
         if (outcome.status !== 'confirmed') {
           setPaymentActionError(outcome.error);
         }
       } finally {
-        if (mountedRef.current) {
+        if (isCurrent()) {
           setVerifyingPayment(false);
         }
       }
     },
-    []
+    [id]
   );
 
   // Handle return URL from Cashfree Checkout (?order_id=...&status_token=...) safely without cancelling verification on URL cleanup.
   useEffect(() => {
     const orderId = searchParams.get('order_id');
     const statusToken = searchParams.get('status_token');
-    if (!orderId || handledOrdersRef.current.has(orderId)) return;
-    handledOrdersRef.current.add(orderId);
+    if (modalOpen || !orderId) return;
+    const returnKey = `${id}:${orderId}`;
+    if (handledOrdersRef.current.has(returnKey)) return;
+    handledOrdersRef.current.add(returnKey);
 
     const cleanParams = new URLSearchParams(searchParams);
-    cleanParams.delete('order_id');
     cleanParams.delete('status_token');
-    setSearchParams(cleanParams, { replace: true });
+    if (statusToken) setSearchParams(cleanParams, { replace: true });
 
     runReturnVerification(orderId, statusToken);
-  }, [searchParams, setSearchParams, runReturnVerification]);
+  }, [searchParams, setSearchParams, runReturnVerification, modalOpen, id]);
 
   const groupedCategories = useMemo(
     () =>
@@ -250,6 +261,15 @@ export function CompetitionDetailsPage() {
 
   const handleCtaClick = () => {
     if (registrationPermitted) {
+      paymentRun.current = null;
+      setVerifyingPayment(false);
+      setPaymentActionError('');
+      setPaymentSuccessNotice('');
+      setLastReturnOrderId('');
+      const next = new URLSearchParams(searchParams);
+      next.delete('order_id');
+      next.delete('status_token');
+      setSearchParams(next, { replace: true });
       setModalOpen(true);
     }
   };
@@ -565,11 +585,17 @@ export function CompetitionDetailsPage() {
         competition={modalOpen ? competition : null}
         competitions={allCompetitions}
         onClose={() => setModalOpen(false)}
-        onRegistrationUpdated={(reg) => {
-          if (reg?.paymentStatus === 'PAID') {
-            setPaymentSuccessNotice(
-              `Payment verified successfully! Registration #${reg.registrationCode || ''} is confirmed.`
-            );
+        onRegistrationUpdated={(reg, orderId) => {
+          if (orderId && reg.competitionId === competition?.id) {
+            setSearchParams((previous) => {
+              const next = new URLSearchParams(previous);
+              next.set('order_id', orderId);
+              return next;
+            }, { replace: true });
+          }
+          if (reg?.competitionId === competition?.id && reg.paymentStatus === 'PAID' && reg.registrationStatus === 'CONFIRMED') {
+            const message = reg.payment?.confirmationType === 'MANUAL' ? 'Offline payment recorded.' : 'Payment verified successfully!';
+            setPaymentSuccessNotice(`${message} Registration #${reg.registrationCode || ''} is confirmed.`);
           }
         }}
       />

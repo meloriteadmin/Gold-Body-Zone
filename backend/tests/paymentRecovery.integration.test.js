@@ -12,8 +12,7 @@ test('registration recovery, delayed settlement, optional email and safe retries
     process.env.SMTP_HOST = '';
     const { getPrismaClient } = await import('../src/config/prisma.js');
     const { createPublicRegistration, retryRegistrationPayment, verifyPublicOrderPayment } = await import('../src/controllers/public.controller.js');
-    const { createManualRegistration } = await import('../src/controllers/adminRegistrations.controller.js');
-    const { settleVerifiedPayment } = await import('../src/services/paymentSettlement.service.js');
+    const { createManualRegistration, confirmOnSitePayment, verifyRegistrationPayment } = await import('../src/controllers/adminRegistrations.controller.js');
     const { reconcilePayments } = await import('../src/services/paymentReconciliation.service.js');
     const db = getPrismaClient();
     const orders = new Map();
@@ -38,16 +37,28 @@ test('registration recovery, delayed settlement, optional email and safe retries
         assert.equal(JSON.parse(options.body).order_status, 'TERMINATED');
         order.order_status = 'TERMINATED';
       }
-      return Response.json(path.endsWith('/payments') ? order.payments : order);
+      if (path.endsWith('/payments') && order.historyUnavailable) return Response.json({}, { status: 503 });
+      return Response.json(path.endsWith('/payments')
+        ? order.payments.map((attempt) => ({ order_id: orderId, payment_currency: 'INR', ...attempt }))
+        : order);
     };
     const invoke = async (controller, body, params = {}) => {
       let result, error;
-      await controller({ body, params, headers: {} }, {
+      await controller({ body, params, headers: {}, admin: { id: 'payment-admin' } }, {
         status() { return this; }, json(value) { result = value; return this; },
       }, (err) => { error = err; });
       if (error) throw error;
       return result;
     };
+    const verifyPublic = (checkout) => invoke(verifyPublicOrderPayment,
+      { orderId: checkout.cashfree.orderId, statusToken: checkout.statusToken });
+    const verifyAdmin = (checkout) => invoke(verifyRegistrationPayment, {}, { id: checkout.registration.id });
+    const retry = (checkout) => invoke(retryRegistrationPayment,
+      { statusToken: checkout.statusToken }, { id: checkout.registration.id });
+    const setAttempts = (checkout, ...attempts) => { orders.get(checkout.cashfree.orderId).payments = attempts; };
+    const success = (id, fields = {}) => ({ cf_payment_id: id, payment_status: 'SUCCESS', payment_amount: 300, ...fields });
+    const failure = { cf_payment_id: 'unsuccessful', payment_status: 'FAILED', payment_amount: 300 };
+
     const competition = await db.competition.create({ data: {
       slug: `recovery-${Date.now()}`, name: 'Payment Recovery Test', competitionType: 'Bodybuilding',
       genderEligibility: 'MALE_ONLY', registrationFee: 300, isPublished: true,
@@ -77,7 +88,7 @@ test('registration recovery, delayed settlement, optional email and safe retries
         orders.get(first.cashfree.orderId).payments = [{ payment_status: 'PENDING', payment_amount: 300 }];
         const retry = await invoke(retryRegistrationPayment, { statusToken: first.statusToken }, { id: first.registration.id });
         assert.equal(retry.cashfree.paymentSessionId, null);
-        await assert.rejects(invoke(createManualRegistration, { ...input, paymentMethod: 'CASH' }), /still active/);
+        await assert.rejects(invoke(createManualRegistration, { ...input, paymentMethod: 'CASH', offlineConfirmed: true }), /awaiting verification/);
         assert.equal(postCount, 1);
       });
       await t.test('expired order renews once under concurrent retries; response timeout recovers same order', async () => {
@@ -92,7 +103,8 @@ test('registration recovery, delayed settlement, optional email and safe retries
         assert.ok(await db.paymentOrder.findUnique({ where: { orderId: first.cashfree.orderId } }));
       });
       await t.test('old failure cannot downgrade the replacement order', async () => {
-        await settleVerifiedPayment({ orderId: first.cashfree.orderId, nextStatus: 'FAILED', verificationSource: 'TEST' });
+        setAttempts(first, failure);
+        await verifyPublic(first);
         const reg = await db.registration.findUnique({ where: { id: first.registration.id } });
         assert.equal(reg.paymentStatus, 'PENDING');
       });
@@ -111,21 +123,88 @@ test('registration recovery, delayed settlement, optional email and safe retries
         assert.equal(oldLink.registration.paymentStatus, 'PAID');
         assert.equal(await db.registration.count({ where: { competitionId: competition.id } }), 1);
       });
-      await t.test('failure remains unenrolled; delayed success wins over duplicate failure', async () => {
+      await t.test('strict matching and late success override failure across multiple attempts', async () => {
         const second = await invoke(createPublicRegistration, { ...input, mobileNumber: '9876543211', participantName: 'Second Athlete' });
-        await settleVerifiedPayment({ orderId: second.cashfree.orderId, nextStatus: 'FAILED', verificationSource: 'TEST' });
-        let reg = await db.registration.findUnique({ where: { id: second.registration.id } });
-        assert.equal(reg.registrationStatus, 'PENDING');
-        assert.equal(reg.paymentStatus, 'FAILED');
-        await assert.rejects(settleVerifiedPayment({ orderId: second.cashfree.orderId, nextStatus: 'PAID', paymentAmount: 1, verificationSource: 'TEST' }), /amount/);
-        await Promise.all([
-          settleVerifiedPayment({ orderId: second.cashfree.orderId, nextStatus: 'PAID', paymentAmount: 300, cfPaymentId: 'recovery-second-payment', verificationSource: 'TEST' }),
-          settleVerifiedPayment({ orderId: second.cashfree.orderId, nextStatus: 'FAILED', verificationSource: 'TEST' }),
-        ]);
-        reg = await db.registration.findUnique({ where: { id: second.registration.id } });
+        const order = orders.get(second.cashfree.orderId);
+        setAttempts(second, failure);
+        const failed = await verifyPublic(second);
+        assert.equal(failed.registration.registrationStatus, 'PENDING');
+        assert.equal(failed.registration.paymentStatus, 'FAILED');
+        assert.equal(failed.retryAllowed, true);
+
+        order.order_status = 'PAID';
+        for (const [id, fields] of [
+          ['wrong-amount', { payment_amount: 1 }], ['wrong-currency', { payment_currency: 'USD' }],
+          ['wrong-order', { order_id: 'unrelated' }], ['missing-id', { cf_payment_id: null }],
+          ['missing-amount', { payment_amount: undefined }],
+        ]) {
+          setAttempts(second, failure, success(id, fields));
+          const waiting = await verifyPublic(second);
+          assert.equal(waiting.registration.paymentStatus, 'PENDING');
+          assert.equal(waiting.retryAllowed, false);
+          assert.equal((await retry(second)).cashfree.paymentSessionId, null);
+        }
+        order.historyUnavailable = true;
+        const unavailable = await verifyAdmin(second);
+        assert.equal(unavailable.status, 'UNAVAILABLE');
+        assert.equal(unavailable.storedStatus, 'PENDING');
+        assert.equal(unavailable.retryAllowed, false);
+        order.historyUnavailable = false;
+        setAttempts(second, failure, { order_id: second.cashfree.orderId, payment_status: 'PENDING' });
+        assert.equal((await verifyPublic(second)).registration.paymentStatus, 'PENDING');
+        assert.equal((await retry(second)).cashfree.paymentSessionId, null);
+        setAttempts(second, failure, success('recovery-second-payment'));
+        await Promise.all([verifyPublic(second), verifyAdmin(second), reconcilePayments()]);
+        const reg = await db.registration.findUnique({ where: { id: second.registration.id }, include: { payment: true } });
         assert.equal(reg.registrationStatus, 'CONFIRMED');
         assert.equal(reg.paymentStatus, 'PAID');
+        assert.equal(reg.payment.cashfreePaymentId, 'recovery-second-payment');
+
+        setAttempts(second, failure);
+        order.order_status = 'ACTIVE';
+        const checkedPaid = await verifyAdmin(second);
+        assert.equal(checkedPaid.status, 'FAILED');
+        assert.equal(checkedPaid.storedStatus, 'PAID');
+        assert.equal(checkedPaid.isPaid, false);
+        assert.ok(checkedPaid.verification.issues.includes('STORED_PAID_NOT_CONFIRMED_BY_CASHFREE'));
       });
+
+      await t.test('reconciliation finds a late historical success and flags a second charge', async () => {
+        const old = await invoke(createPublicRegistration, { ...input, mobileNumber: '9876543216', participantName: 'Historical Athlete' });
+        orders.get(old.cashfree.orderId).order_status = 'EXPIRED';
+        const replacement = await retry(old);
+        assert.notEqual(old.cashfree.orderId, replacement.cashfree.orderId);
+        setAttempts(old, { payment_status: 'PENDING' });
+        assert.equal((await retry(old)).cashfree.paymentSessionId, null);
+        setAttempts(old, success('older-verified-transaction'));
+        await reconcilePayments();
+        const historic = await verifyPublic(old);
+        assert.equal(historic.registration.paymentStatus, 'PAID');
+        assert.equal(historic.registration.payment.cashfreeOrderId, old.cashfree.orderId);
+        setAttempts(replacement, success('duplicate-verified-transaction'));
+        await reconcilePayments();
+        const review = await verifyAdmin(old);
+        assert.equal(review.registration.payment.cashfreePaymentId, 'older-verified-transaction');
+        assert.ok(review.verification.issues.includes('MULTIPLE_SUCCESSFUL_TRANSACTIONS'));
+        assert.equal(review.verification.transactions.length, 2);
+        assert.equal((await retry(replacement)).cashfree.paymentSessionId, null);
+      });
+
+      await t.test('legacy Paid labels await evidence and remain visible to admins as stored status', async () => {
+        const checkout = await invoke(createPublicRegistration, { ...input,
+          mobileNumber: '9876543217', participantName: 'Unverified Legacy Athlete' });
+        await db.registration.update({ where: { id: checkout.registration.id },
+          data: { paymentStatus: 'PAID', registrationStatus: 'CONFIRMED', payment: { update: { status: 'PAID' } } } });
+        const publicResult = await verifyPublic(checkout);
+        assert.equal(publicResult.registration.paymentStatus, 'PENDING');
+        const adminResult = await verifyAdmin(checkout);
+        assert.equal(adminResult.storedStatus, 'PAID');
+        assert.equal(adminResult.isPaid, false);
+        assert.ok(adminResult.verification.issues.includes('STORED_PAID_NOT_CONFIRMED_BY_CASHFREE'));
+        setAttempts(checkout, success('legacy-success'));
+        assert.equal((await verifyAdmin(checkout)).isPaid, true);
+      });
+
       await t.test('concurrent email-less submissions cannot create duplicate registrations', async () => {
         const body = { ...input, mobileNumber: '9876543212', participantName: 'Third Athlete' };
         const results = await Promise.allSettled([invoke(createPublicRegistration, body), invoke(createPublicRegistration, body)]);
@@ -143,7 +222,10 @@ test('registration recovery, delayed settlement, optional email and safe retries
         const currentPayment = await db.payment.findUnique({ where: { registrationId: pending.registration.id } });
         assert.equal(currentPayment.id, previousPayment.id);
         assert.ok(await db.paymentOrder.findUnique({ where: { orderId: pending.cashfree.orderId } }));
-        await settleVerifiedPayment({ orderId: pending.cashfree.orderId, nextStatus: 'FAILED', verificationSource: 'TEST' });
+        setAttempts(pending, failure);
+        const offlineReceipt = await verifyPublic(pending);
+        assert.equal(offlineReceipt.verified, false);
+        assert.equal(offlineReceipt.registration.payment.confirmationType, 'MANUAL');
         assert.equal((await db.payment.findUnique({ where: { id: currentPayment.id } })).status, 'PAID');
       });
       await t.test('admin can close abandoned online checkout before manual cash enrollment', async () => {
@@ -166,7 +248,7 @@ test('registration recovery, delayed settlement, optional email and safe retries
         await assert.rejects(invoke(createPublicRegistration, { ...input, newEntryId, participantName: 'Someone Else' }), { statusCode: 409 });
         const resumed = await invoke(createPublicRegistration, { ...input, statusToken: repeat.statusToken });
         assert.equal(resumed.registration.id, repeat.registration.id);
-        const manual = await invoke(createManualRegistration, { ...input, separateEntry: true, paymentMethod: 'CASH' });
+        const manual = await invoke(createManualRegistration, { ...input, separateEntry: true, paymentMethod: 'CASH', offlineConfirmed: true });
         assert.notEqual(manual.registration.id, first.registration.id);
         assert.equal(manual.registration.paymentStatus, 'PAID');
       });
@@ -176,6 +258,34 @@ test('registration recovery, delayed settlement, optional email and safe retries
         assert.equal(manual.registration.paymentStatus, 'PAID');
         assert.equal(manual.registration.registrationStatus, 'CONFIRMED');
         assert.equal(manual.registration.email, null);
+      });
+      await t.test('onsite confirmation is explicit, audited and cannot mark an online order Paid', async () => {
+        const body = { ...input, mobileNumber: '9876543219', participantName: 'Onsite Athlete' };
+        const pending = await invoke(createManualRegistration, { ...body, paymentMethod: 'PENDING' });
+        await assert.rejects(invoke(confirmOnSitePayment, { offlineConfirmed: 'true' }, { id: pending.registration.id }), /Explicit confirmation/);
+        const confirmed = await invoke(confirmOnSitePayment, { offlineConfirmed: true, note: 'Cash receipt 001' }, { id: pending.registration.id });
+        assert.equal(confirmed.registration.payment.confirmationType, 'MANUAL');
+        assert.equal(confirmed.registration.payment.manualConfirmation.adminId, 'payment-admin');
+        assert.equal(confirmed.registration.payment.manualConfirmation.reference, 'Cash receipt 001');
+        const noOnline = await verifyAdmin(pending);
+        assert.equal(noOnline.storedStatus, 'PAID');
+        assert.equal(noOnline.status, 'NO_CASHFREE_ORDER');
+        await assert.rejects(invoke(confirmOnSitePayment, { offlineConfirmed: true }, { id: first.registration.id }), /Cashfree order/);
+      });
+      await t.test('manual online checkout retries against the reserved order and blocks processing attempts', async () => {
+        const body = { ...input, mobileNumber: '9876543220', participantName: 'Admin Online Athlete',
+          paymentMethod: 'UPI', separateEntry: true, checkoutOnly: true,
+          paymentRequestId: 'c1515a7a-f770-462a-8a21-4b7d693b7620' };
+        const checkout = await invoke(createManualRegistration, body);
+        const replay = await invoke(createManualRegistration, body);
+        assert.equal(checkout.registration.id, replay.registration.id);
+        assert.equal(checkout.cashfree.orderId, replay.cashfree.orderId);
+        setAttempts(checkout, { payment_status: 'PENDING' });
+        await assert.rejects(invoke(createManualRegistration, body), /awaiting verification/);
+        await assert.rejects(invoke(createManualRegistration, { ...body,
+          paymentMethod: 'CASH', offlineConfirmed: true, resumeRegistrationId: checkout.registration.id }),
+        /awaiting verification/);
+        assert.equal(await db.registration.count({ where: { competitionId: competition.id, mobileNumber: body.mobileNumber } }), 1);
       });
     } finally {
       globalThis.fetch = originalFetch;

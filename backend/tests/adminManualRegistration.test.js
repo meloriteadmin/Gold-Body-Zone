@@ -4,7 +4,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 const originalFetch = globalThis.fetch;
 
 before(() => {
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, options) => {
     const urlStr = String(url);
     if (urlStr.includes('/orders/sessions')) {
       return {
@@ -23,12 +23,16 @@ before(() => {
         }),
       };
     }
+    if (urlStr.endsWith('/payments')) return Response.json([]);
     if (urlStr.includes('/orders')) {
+      const createdOrder = options.method === 'POST' ? JSON.parse(options.body).order_id : urlStr.split('/').at(-1);
       return {
         ok: true,
         status: 200,
         json: async () => ({
-          order_id: 'CF-TEST-123',
+          order_id: createdOrder,
+          order_currency: 'INR',
+          order_amount: 500,
           order_status: 'ACTIVE',
           payment_session_id: 'session_mock_123',
         }),
@@ -174,6 +178,13 @@ globalThis.__prisma = {
     },
   },
   payment: {
+    async findUnique({ where }) {
+      const payment = mockPayments.find((item) => item.id === where.id);
+      return payment ? { ...payment, previousOrders: [], registration: mockRegistrations.find((item) => item.id === payment.registrationId) } : null;
+    },
+    async update({ where, data }) {
+      return Object.assign(mockPayments.find((item) => item.id === where.id), data);
+    },
     async deleteMany() {
       return {};
     },
@@ -182,6 +193,11 @@ globalThis.__prisma = {
     return callback(globalThis.__prisma);
   },
 };
+
+const { env } = await import('../src/config/env.js');
+env.cashfreeAppId = 'test-only';
+env.cashfreeSecretKey = 'test-only';
+env.checkoutTokenSecret = 'test-only-checkout-secret-with-32-characters';
 
 const {
   createManualRegistration,
@@ -236,6 +252,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
 
     await createManualRegistration(
       {
+        admin: { id: 'test-admin' },
         body: {
           competitionId: 'comp-bodybuilding',
           categoryId: 'cat-weight-1',
@@ -250,6 +267,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
           representingType: 'GYM',
           gymName: 'Muscle Factory',
           paymentMethod: 'CASH',
+          offlineConfirmed: true,
         },
       },
       res,
@@ -269,6 +287,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
     assert.equal(reg.paymentMethod, 'CASH');
     assert.equal(reg.payment.cashfreeOrderId, null);
     assert.equal(reg.payment.verificationSource, 'ADMIN_MANUAL');
+    assert.equal(reg.payment.manualConfirmation.adminId, 'test-admin');
   });
 
   it('creates manual registration with UPI payment and generates Cashfree Dynamic QR', async () => {
@@ -277,6 +296,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
 
     await createManualRegistration(
       {
+        admin: { id: 'test-admin' },
         body: {
           competitionId: 'comp-bodybuilding',
           categoryId: 'cat-weight-1',
@@ -320,6 +340,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
 
     await createManualRegistration(
       {
+        admin: { id: 'test-admin' },
         body: {
           competitionId: 'comp-bodybuilding',
           categoryId: 'cat-weight-1',
@@ -357,6 +378,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
 
     await createManualRegistration(
       {
+        admin: { id: 'test-admin' },
         body: {
           competitionId: 'comp-bodybuilding',
           categoryId: 'cat-weight-1',
@@ -387,6 +409,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
 
     await createManualRegistration(
       {
+        admin: { id: 'test-admin' },
         body: {
           competitionId: 'comp-bodybuilding',
           categoryId: 'cat-weight-1',
@@ -426,6 +449,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
     const res1 = createMockRes();
     await createManualRegistration(
       {
+        admin: { id: 'test-admin' },
         body: {
           competitionId: 'comp-bodybuilding',
           categoryId: 'cat-weight-1',
@@ -454,6 +478,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
     const res2 = createMockRes();
     await createManualRegistration(
       {
+        admin: { id: 'test-admin' },
         body: {
           competitionId: 'comp-bodybuilding',
           categoryId: 'cat-weight-1',
@@ -467,6 +492,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
           district: 'Pune',
           representingType: 'INDIVIDUAL',
           paymentMethod: 'CASH',
+          offlineConfirmed: true,
         },
       },
       res2,
@@ -487,6 +513,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
 
     await createManualRegistration(
       {
+        admin: { id: 'test-admin' },
         body: {
           competitionId: 'comp-bodybuilding',
           categoryId: 'cat-weight-1',

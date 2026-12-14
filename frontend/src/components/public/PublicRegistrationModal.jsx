@@ -1,5 +1,5 @@
 import { verifyReturnedOrder } from '../../utils/paymentReturn.js';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -181,6 +181,10 @@ export function PublicRegistrationModal({
     });
   }, [activeCompetition, gender]);
 
+  const checkoutScope = `${competition?.id || ''}:${activeCompetition?.id || ''}`;
+  const checkoutRun = useRef({ scope: checkoutScope });
+  if (checkoutRun.current.scope !== checkoutScope) checkoutRun.current = { scope: checkoutScope };
+
   const ageCheck = useMemo(
     () =>
       checkAgeEligibility(
@@ -209,6 +213,8 @@ export function PublicRegistrationModal({
     setFormError('');
     setFieldErrors({});
     setPaymentResult(null);
+    setSubmitting(false);
+    setCheckoutLoading(false);
   }, [competition]);
 
   useEffect(() => {
@@ -348,7 +354,13 @@ export function PublicRegistrationModal({
     return errors;
   };
 
-  const runCashfreeOrStoreResult = async (res) => {
+  const runCashfreeOrStoreResult = async (res, run, expectedId) => {
+    if (checkoutRun.current !== run) return;
+    if (!res?.registration?.id || res.registration.competitionId !== activeCompetition.id ||
+        (expectedId && res.registration.id !== expectedId) ||
+        (res.cashfree?.paymentSessionId && res.cashfree.orderId !== res.registration.payment?.cashfreeOrderId)) {
+      throw new Error('This payment result does not match the registration.');
+    }
     if (res?.registration?.id && res?.statusToken) {
       saveCheckoutSession({
         orderId: res.cashfree?.orderId || res.registration.id,
@@ -363,7 +375,7 @@ export function PublicRegistrationModal({
     }
 
     if (onRegistrationUpdated) {
-      onRegistrationUpdated(res.registration);
+      onRegistrationUpdated(res.registration, res.cashfree?.orderId);
     }
 
     // If already verified or Cashfree is not configured, show result immediately
@@ -395,10 +407,12 @@ export function PublicRegistrationModal({
     // A checkout close/error is not evidence that the bank rejected payment.
     const outcome = await verifyReturnedOrder({
       orderId: res.cashfree.orderId, statusToken: res.statusToken,
+      registrationId: res.registration.id, competitionId: activeCompetition.id,
       verifyOrderPayment: apiClient.verifyOrderPayment, saveCheckoutSession, maxAttempts: 6,
     });
+    if (checkoutRun.current !== run) return;
     const currentReg = outcome.registration || res.registration;
-    setPaymentResult({ registration: currentReg, cashfree: res.cashfree,
+    setPaymentResult({ registration: currentReg, cashfree: { ...res.cashfree, retryAllowed: outcome.retryAllowed },
       statusToken: outcome.statusToken || res.statusToken });
     setFormError(outcome.status === 'confirmed' ? '' : outcome.error);
     if (outcome.registration) {
@@ -420,6 +434,8 @@ export function PublicRegistrationModal({
 
     setFieldErrors({});
     setFormError('');
+    const run = { scope: checkoutScope };
+    checkoutRun.current = run;
     setSubmitting(true);
     let res = null;
     try {
@@ -450,31 +466,34 @@ export function PublicRegistrationModal({
       };
 
       const savedRegistration = getParticipantRegistration(activeCompetition.id);
-      if (savedRegistration?.statusToken) {
+      if (savedRegistration?.statusToken &&
+          cleanText(savedRegistration.participantName).toLowerCase() === payload.participantName.toLowerCase() &&
+          savedRegistration.categoryId === categoryId && savedRegistration.groupId === payload.groupId) {
         payload.statusToken = savedRegistration.statusToken;
       }
 
       res = await apiClient.submitPublicRegistration(payload);
     } catch (err) {
-      setFormError(err.message || 'Failed to submit registration.');
+      if (checkoutRun.current === run) setFormError(err.message || 'Failed to submit registration.');
     } finally {
-      setSubmitting(false);
+      if (checkoutRun.current === run) setSubmitting(false);
     }
 
-    if (res) {
+    if (res && checkoutRun.current === run) {
       setCheckoutLoading(true);
       try {
-        await runCashfreeOrStoreResult(res);
+        await runCashfreeOrStoreResult(res, run);
       } catch (checkoutErr) {
-        setFormError(checkoutErr?.message || 'Error loading payment gateway.');
+        if (checkoutRun.current === run) setFormError(checkoutErr?.message || 'Error loading payment gateway.');
       } finally {
-        setCheckoutLoading(false);
+        if (checkoutRun.current === run) setCheckoutLoading(false);
       }
     }
   };
 
   const handleRetryOrVerify = async () => {
-    if (!paymentResult?.registration?.id || submitting || checkoutLoading) return;
+    if (!paymentResult?.registration?.id || !paymentResult.cashfree?.retryAllowed || submitting || checkoutLoading) return;
+    const run = checkoutRun.current;
     setFormError('');
     setCheckoutLoading(true);
     try {
@@ -482,33 +501,39 @@ export function PublicRegistrationModal({
         paymentResult.registration.id,
         { statusToken: paymentResult.statusToken }
       );
-      await runCashfreeOrStoreResult(res);
+      await runCashfreeOrStoreResult(res, run, paymentResult.registration.id);
     } catch (err) {
-      setFormError(err.message || 'Unable to initiate payment retry.');
+      if (checkoutRun.current === run) setFormError(err.message || 'Unable to initiate payment retry.');
     } finally {
-      setCheckoutLoading(false);
+      if (checkoutRun.current === run) setCheckoutLoading(false);
     }
   };
 
   const handleCheckStatus = async () => {
     if (!paymentResult?.cashfree?.orderId || checkoutLoading) return;
+    const run = checkoutRun.current;
     setCheckoutLoading(true);
     try {
       const outcome = await verifyReturnedOrder({ orderId: paymentResult.cashfree.orderId,
         statusToken: paymentResult.statusToken, verifyOrderPayment: apiClient.verifyOrderPayment,
-        saveCheckoutSession, maxAttempts: 6 });
+        saveCheckoutSession, maxAttempts: 6, registrationId: paymentResult.registration.id,
+        competitionId: activeCompetition.id });
+      if (checkoutRun.current !== run) return;
       setFormError(outcome.status === 'confirmed' ? '' : outcome.error);
       if (outcome.registration) {
         setPaymentResult((previous) => ({ ...previous, registration: outcome.registration,
-          statusToken: outcome.statusToken || previous.statusToken }));
+          cashfree: { ...previous.cashfree, retryAllowed: outcome.retryAllowed }, statusToken: outcome.statusToken || previous.statusToken }));
         saveParticipantRegistration(activeCompetition.id, outcome.registration, outcome.statusToken);
         onRegistrationUpdated?.(outcome.registration);
       }
-    } finally { setCheckoutLoading(false); }
+    } finally {
+      if (checkoutRun.current === run) setCheckoutLoading(false);
+    }
   };
 
+  const paymentVerified = paymentResult?.registration?.paymentStatus === 'PAID';
   const verifiedPaid =
-    paymentResult?.registration?.paymentStatus === 'PAID' &&
+    paymentVerified &&
     paymentResult?.registration?.registrationStatus === 'CONFIRMED';
 
   return (
@@ -569,8 +594,9 @@ export function PublicRegistrationModal({
                     Registration Successful
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-zinc-200">
-                    Your payment was successful and your
-                    competition slot is officially confirmed.
+                    {paymentResult.registration.payment?.confirmationType === 'MANUAL'
+                      ? 'Your offline payment was recorded and your competition slot is confirmed.'
+                      : 'Your payment was successful and your competition slot is confirmed.'}
                   </p>
                 </div>
               </div>
@@ -579,10 +605,14 @@ export function PublicRegistrationModal({
                 <Clock className="mt-0.5 h-6 w-6 shrink-0 text-[#F15A24]" />
                 <div>
                   <h3 className="font-display text-2xl font-bold tracking-wide text-white uppercase">
-                    {paymentResult.registration.paymentStatus === 'FAILED' ? 'Payment Failed' : 'Payment Verification Pending'}
+                    {paymentVerified ? 'Payment Received' : paymentResult.registration.paymentStatus === 'REFUNDED' ? 'Payment Refunded' : paymentResult.registration.paymentStatus === 'FAILED' ? 'Payment Failed' : 'Payment Verification Pending'}
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-zinc-200">
-                    {paymentResult.registration.paymentStatus === 'FAILED' ? 'You are not enrolled. Retry registration or ask the event administrator for help.' : 'Your entry is not confirmed yet. If money was deducted, check payment status before trying again.'}
+                    {paymentVerified
+                      ? 'Contact the organizer about your registration status.'
+                      : paymentResult.registration.paymentStatus === 'REFUNDED'
+                        ? 'This entry was refunded.'
+                      : 'Your entry is awaiting payment confirmation. If money was deducted, check payment status before trying again.'}
                   </p>
                 </div>
               </div>
@@ -656,7 +686,7 @@ export function PublicRegistrationModal({
                     {checkoutLoading ? 'Checking...' : 'Check Payment Status'}
                   </button>
                 )}
-                {!verifiedPaid && paymentResult.cashfree?.configured && (
+                {!verifiedPaid && paymentResult.cashfree?.retryAllowed && (
                   <button
                     type="button"
                     disabled={submitting || checkoutLoading}
@@ -668,7 +698,7 @@ export function PublicRegistrationModal({
                     ) : (
                       <RefreshCw className="h-3.5 w-3.5" />
                     )}
-                    <span>{checkoutLoading ? 'Checking Payment...' : 'Continue / Retry Payment'}</span>
+                    <span>{checkoutLoading ? 'Checking Payment...' : 'Retry Payment'}</span>
                   </button>
                 )}
 
@@ -1101,6 +1131,8 @@ export function PublicRegistrationModal({
                         value={activeCompetition?.id || ''}
                         onChange={(e) => {
                           setSelectedCompetitionId(e.target.value);
+                          setSubmitting(false);
+                          setCheckoutLoading(false);
                           clearFieldError('competitionId');
                           clearFieldError('categoryId');
                         }}
