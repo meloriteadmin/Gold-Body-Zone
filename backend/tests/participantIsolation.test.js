@@ -3,6 +3,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 
 process.env.DATABASE_URL =
   process.env.DATABASE_URL || 'postgresql://test:test@localhost:5432/testdb';
+process.env.CASHFREE_APP_ID = 'test-app-id';
 process.env.CASHFREE_SECRET_KEY = process.env.CASHFREE_SECRET_KEY || 'test-only-checkout-secret';
 process.env.CHECKOUT_TOKEN_SECRET = process.env.CHECKOUT_TOKEN_SECRET || 'test-only-checkout-secret';
 
@@ -10,16 +11,12 @@ const originalFetch = globalThis.fetch;
 
 before(() => {
   globalThis.fetch = async (url, options = {}) => {
-    const requestBody = options.body ? JSON.parse(options.body) : {};
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        order_id: requestBody.order_id || 'CF-TEST-123',
-        order_status: 'ACTIVE',
-        payment_session_id: 'session_mock_123',
-      }),
-    };
+    if (String(url).endsWith('/payments')) return Response.json([]);
+    return Response.json({
+      order_id: options.body ? JSON.parse(options.body).order_id : String(url).split('/').at(-1),
+      order_status: 'ACTIVE', order_amount: 1000, order_currency: 'INR',
+      payment_session_id: 'session_mock_123',
+    });
   };
 });
 
@@ -30,6 +27,8 @@ after(() => {
 let capturedFindManyWhere = null;
 let capturedFindUniqueWhere = null;
 let newlyCreatedRegistration = null;
+let session = null;
+let competition;
 
 globalThis.__prisma = {
   registration: {
@@ -95,9 +94,22 @@ globalThis.__prisma = {
     }
     return arg;
   },
+  async $executeRaw() {},
+  checkoutSession: {
+    async findUnique() { return session; },
+    async create({ data }) {
+      session = { ...data, createdAt: new Date(), reserved: true, priorOrderIds: [], competition };
+      return session;
+    },
+    async update() {},
+  },
+  competitionCategory: {
+    async findUnique() { return { ...competition.categories[0], competitionId: competition.id }; },
+  },
   competition: {
+    async findUniqueOrThrow() { return competition; },
     async findFirst({ where } = {}) {
-      return {
+      competition = {
         id: where?.id || 'comp-1',
         slug: 'state-bodybuilding',
         name: 'State Bodybuilding Championship',
@@ -116,6 +128,7 @@ globalThis.__prisma = {
           },
         ],
       };
+      return competition;
     },
   },
 };
@@ -144,9 +157,10 @@ describe('Public Registration Uniqueness and Duplicate Protection', () => {
     capturedFindManyWhere = null;
     capturedFindUniqueWhere = null;
     newlyCreatedRegistration = null;
+    session = null;
   });
 
-  it('returns an already-paid entry when the participant resumes it', async () => {
+  it('declines a duplicate of a paid entry', async () => {
     const res = createMockRes();
     let forwardedError = null;
 
@@ -173,33 +187,14 @@ describe('Public Registration Uniqueness and Duplicate Protection', () => {
     );
 
     assert.equal(capturedFindManyWhere.competitionId, 'comp-1');
-    assert.equal(forwardedError, null);
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.payload.alreadyPaid, true);
-    assert.equal(res.payload.cashfree.paymentSessionId, null);
+    assert.equal(forwardedError?.statusCode, 409);
+    assert.match(forwardedError.message, /already registered/);
+    assert.equal(session, null);
   });
 
   it('allows candidate with different email (e.g. rahul@example.com) to proceed without error', async () => {
     const res = createMockRes();
     let forwardedError = null;
-
-    globalThis.__prisma.registration.create = async ({ data }) => {
-      newlyCreatedRegistration = {
-        id: 'reg-rahul',
-        registrationCode: 'REG-202611-RAHU01',
-        ...data,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        competition: {
-          id: data.competitionId,
-          name: 'State Bodybuilding Championship',
-          slug: 'state-bodybuilding',
-          registrationFee: 1000,
-        },
-        payment: null,
-      };
-      return newlyCreatedRegistration;
-    };
 
     await createPublicRegistration(
       {
@@ -231,24 +226,6 @@ describe('Public Registration Uniqueness and Duplicate Protection', () => {
   it('allows same email to register for a different competition', async () => {
     const res = createMockRes();
     let forwardedError = null;
-
-    globalThis.__prisma.registration.create = async ({ data }) => {
-      newlyCreatedRegistration = {
-        id: 'reg-athlete-comp2',
-        registrationCode: 'REG-202611-CMP201',
-        ...data,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        competition: {
-          id: data.competitionId,
-          name: 'District Championship',
-          slug: 'district-championship',
-          registrationFee: 800,
-        },
-        payment: null,
-      };
-      return newlyCreatedRegistration;
-    };
 
     await createPublicRegistration(
       {

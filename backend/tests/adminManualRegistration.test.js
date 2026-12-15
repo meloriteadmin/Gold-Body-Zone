@@ -52,11 +52,26 @@ after(() => {
 
 let mockRegistrations = [];
 let mockPayments = [];
+let mockCheckout = null;
 let mockCompetition = null;
 
 globalThis.__prisma = {
   async $queryRaw() { return []; },
+  async $executeRaw() {},
+  competitionCategory: {
+    async findUnique() { return { ...mockCompetition.categories[0], competitionId: mockCompetition.id }; },
+  },
+  checkoutSession: {
+    async findUnique() { return mockCheckout; },
+    async create({ data }) {
+      mockCheckout = { ...data, reserved: true, priorOrderIds: [], createdAt: new Date(),
+        category: mockCompetition.categories[0], competition: mockCompetition };
+      return mockCheckout;
+    },
+    async update({ data }) { Object.assign(mockCheckout, data); },
+  },
   competition: {
+    async findUniqueOrThrow() { return mockCompetition; },
     async findUnique({ where }) {
       if (where.id === mockCompetition?.id) {
         return mockCompetition;
@@ -226,6 +241,7 @@ describe('Admin Manual Registration & Offline Payments', () => {
   beforeEach(() => {
     mockRegistrations = [];
     mockPayments = [];
+    mockCheckout = null;
     mockCompetition = {
       id: 'comp-bodybuilding',
       slug: 'bodybuilding',
@@ -288,11 +304,11 @@ describe('Admin Manual Registration & Offline Payments', () => {
     assert.equal(reg.isManual, true);
     assert.equal(reg.paymentMethod, 'CASH');
     assert.equal(reg.payment.cashfreeOrderId, null);
-    assert.equal(reg.payment.verificationSource, 'ADMIN_MANUAL');
+    assert.equal(reg.payment.verificationSource, 'ADMIN_OFFLINE');
     assert.equal(reg.payment.manualConfirmation.adminId, 'test-admin');
   });
 
-  it('creates manual registration with UPI payment and generates Cashfree Dynamic QR', async () => {
+  it('starts a temporary manual checkout and generates Cashfree Dynamic QR', async () => {
     const res = createMockRes();
     let err = null;
 
@@ -334,9 +350,11 @@ describe('Admin Manual Registration & Offline Payments', () => {
     assert.equal(res.payload.upiQr.orderId, reg.payment.cashfreeOrderId);
     assert.equal(res.payload.upiQr.amount, 500);
     assert.ok(res.payload.upiQr.qrDataUrl.startsWith('data:image/'));
+    assert.equal(mockRegistrations.length, 0);
+    assert.equal(mockPayments.length, 0);
   });
 
-  it('creates manual registration with Pending payment and marks PENDING without Cashfree order', async () => {
+  it('rejects manual registration without selecting a payment method', async () => {
     const res = createMockRes();
     let err = null;
 
@@ -364,14 +382,9 @@ describe('Admin Manual Registration & Offline Payments', () => {
       }
     );
 
-    assert.equal(err, null);
-    assert.equal(res.statusCode, 201);
-    const reg = res.payload.registration;
-    assert.equal(reg.paymentStatus, 'PENDING');
-    assert.equal(reg.registrationStatus, 'PENDING');
-    assert.equal(reg.isManual, true);
-    assert.equal(reg.paymentMethod, 'PENDING');
-    assert.equal(reg.payment.cashfreeOrderId, null);
+    assert.equal(err?.statusCode, 400);
+    assert.equal(mockRegistrations.length, 0);
+    assert.equal(mockPayments.length, 0);
   });
 
   it('rejects manual registration with invalid payment method', async () => {
@@ -443,69 +456,23 @@ describe('Admin Manual Registration & Offline Payments', () => {
     assert.equal(reg.paymentStatus, 'PAID');
     assert.equal(reg.registrationStatus, 'CONFIRMED');
     assert.equal(reg.paymentMethod, 'Bank Transfer (IMPS)');
-    assert.equal(reg.payment.verificationSource, 'ADMIN_OFFLINE (UTR99887766)');
+    assert.equal(reg.payment.manualConfirmation.reference, 'UTR99887766');
   });
 
-  it('reuses existing pending registration on retry without creating duplicate', async () => {
-    // First: create an unpaid manual entry with no active online checkout
-    const res1 = createMockRes();
-    await createManualRegistration(
-      {
-        admin: { id: 'test-admin' },
-        body: {
-          competitionId: 'comp-bodybuilding',
-          categoryId: 'cat-weight-1',
-          participantName: 'Kiran Shinde',
-          email: 'kiran.s@example.com',
-          mobileNumber: '9876543244',
-          gender: 'MALE',
-          age: 25,
-          heightCm: 174,
-          weightKg: 71,
-          district: 'Pune',
-          representingType: 'INDIVIDUAL',
-          paymentMethod: 'PENDING',
-        },
+  it('rejects cash registration without explicit confirmation', async () => {
+    const res = createMockRes();
+    let err;
+    await createManualRegistration({
+      admin: { id: 'test-admin' },
+      body: {
+        competitionId: 'comp-bodybuilding', categoryId: 'cat-weight-1',
+        participantName: 'Kiran Shinde', mobileNumber: '9876543244',
+        gender: 'MALE', age: 25, heightCm: 174, weightKg: 71, district: 'Pune',
+        representingType: 'INDIVIDUAL', paymentMethod: 'CASH',
       },
-      res1,
-      () => {}
-    );
-
-    const initialReg = res1.payload.registration;
-    assert.equal(initialReg.paymentStatus, 'PENDING');
-    assert.equal(initialReg.registrationStatus, 'PENDING');
-    const initialCode = initialReg.registrationCode;
-
-    // Second: retry / switch to offline cash payment for same participant
-    const res2 = createMockRes();
-    await createManualRegistration(
-      {
-        admin: { id: 'test-admin' },
-        body: {
-          competitionId: 'comp-bodybuilding',
-          categoryId: 'cat-weight-1',
-          participantName: 'Kiran Shinde',
-          email: 'kiran.s@example.com',
-          mobileNumber: '9876543244',
-          gender: 'MALE',
-          age: 25,
-          heightCm: 174,
-          weightKg: 71,
-          district: 'Pune',
-          representingType: 'INDIVIDUAL',
-          paymentMethod: 'CASH',
-          offlineConfirmed: true,
-        },
-      },
-      res2,
-      () => {}
-    );
-
-    const updatedReg = res2.payload.registration;
-    assert.equal(updatedReg.paymentStatus, 'PAID');
-    assert.equal(updatedReg.registrationStatus, 'CONFIRMED');
-    assert.equal(updatedReg.registrationCode, initialCode);
-    assert.equal(mockRegistrations.filter((r) => r.email === 'kiran.s@example.com').length, 1);
+    }, res, (error) => { err = error; });
+    assert.equal(err?.statusCode, 400);
+    assert.equal(mockRegistrations.length, 0);
   });
 
   it('rejects manual registration for a completed competition with 400 error', async () => {

@@ -292,7 +292,7 @@ export function CompetitionDetailsPage() {
                 <p className="font-semibold">
                   {paymentSuccessNotice.payment?.confirmationType === 'MANUAL'
                     ? 'Offline payment recorded. Registration confirmed.'
-                    : 'Registration confirmed after server-side payment verification.'}
+                    : 'Payment successful! Your registration has been confirmed.'}
                 </p>
                 <p>Registration ID: <span className="font-mono">{paymentSuccessNotice.registrationCode}</span></p>
                 <p>Payment status: {paymentSuccessNotice.paymentStatus}</p>

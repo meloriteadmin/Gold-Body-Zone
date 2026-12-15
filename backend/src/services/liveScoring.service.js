@@ -1,3 +1,4 @@
+import { CONFIRMED_PAID_WHERE, publicPaymentStatus } from './paymentSettlement.service.js';
 import crypto from 'node:crypto';
 import { getPrismaClient } from '../config/prisma.js';
 import { HttpError } from '../utils/httpError.js';
@@ -38,19 +39,15 @@ export const STANDARD_TITLES = [
   'Second Runner-Up',
 ];
 
-const ELIGIBLE_REGISTRATION_WHERE = {
-  registrationStatus: 'CONFIRMED',
-  paymentStatus: 'PAID',
-};
+const ELIGIBLE_REGISTRATION_WHERE = CONFIRMED_PAID_WHERE;
 
 const VERIFIED_ELIGIBLE_WHERE = {
-  registrationStatus: 'CONFIRMED',
-  paymentStatus: 'PAID',
+  ...CONFIRMED_PAID_WHERE,
   verifiedAt: { not: null },
 };
 
 export function hasVerifiedAttendance(reg) {
-  return Boolean(reg && reg.registrationStatus === 'CONFIRMED' && reg.paymentStatus === 'PAID' && reg.verifiedAt);
+  return Boolean(reg && reg.registrationStatus === 'CONFIRMED' && reg.paymentStatus === 'PAID' && (!Object.hasOwn(reg, 'payment') || publicPaymentStatus(reg) === 'PAID') && reg.verifiedAt);
 }
 
 export function shouldAutoCloseHeat(submittedJudgeIds, activePanelJudgeIds) {
@@ -199,6 +196,8 @@ const PARTICIPANT_SELECT = {
   weightKg: true,
   heightCm: true,
   verifiedAt: true,
+  payment: { select: { status: true, manualConfirmation: true, verificationSource: true,
+    cashfreeConfirmedAt: true, cashfreeOrderId: true, cashfreePaymentId: true } },
 };
 
 async function loadCompetition(prisma, competitionId) {
@@ -661,7 +660,7 @@ export async function getLiveDashboard(competitionId) {
       const storedInCat = registrations.filter((r) => r.categoryId === cat.id);
       const inCat = storedInCat.filter((r) => categoryMatchesMeasurements(cat, r.weightKg, r.heightCm) && categoryMatchesGender(cat, r.gender));
       const mismatched = storedInCat.filter((r) => hasVerifiedAttendance(r) && (!categoryMatchesMeasurements(cat, r.weightKg, r.heightCm) || !categoryMatchesGender(cat, r.gender)));
-      const paidConfirmed = inCat.filter((r) => r.registrationStatus === 'CONFIRMED' && r.paymentStatus === 'PAID');
+      const paidConfirmed = inCat.filter((r) => r.registrationStatus === 'CONFIRMED' && publicPaymentStatus(r) === 'PAID');
       const verified = paidConfirmed.filter((r) => r.verifiedAt != null);
       const pendingPayment = inCat.filter((r) => r.registrationStatus !== 'CANCELLED' && r.paymentStatus !== 'PAID');
       return {
@@ -1131,7 +1130,7 @@ async function resolveFinalsParticipants(tx, competition, body = {}) {
     throw new HttpError(400, 'Select at least one verified participant (or confirm category Top Performers) before starting Finals.');
   }
   const regs = await tx.registration.findMany({
-    where: { id: { in: ids }, competitionId: competition.id },
+    where: { id: { in: ids }, competitionId: competition.id, ...VERIFIED_ELIGIBLE_WHERE },
     select: { id: true, categoryId: true, trunkNumber: true, participantName: true, registrationStatus: true, paymentStatus: true, verifiedAt: true },
   });
   const invalid = regs.filter(

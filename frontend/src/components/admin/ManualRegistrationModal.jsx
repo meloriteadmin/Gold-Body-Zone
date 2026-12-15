@@ -95,7 +95,6 @@ export function ManualRegistrationModal({
   const [cashConfirmed, setCashConfirmed] = useState(false);
 
   // Submission & Validation State
-  const [separateEntry, setSeparateEntry] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
@@ -147,7 +146,6 @@ export function ManualRegistrationModal({
       setCategoryId(initialCategory?.id || '');
       setGender(initialCategory?.gender === 'FEMALE' ? 'FEMALE' : 'MALE');
       setParticipantName('');
-      setSeparateEntry(false);
       setMobileNumber('');
       setAge('');
       setHeightCm('');
@@ -362,7 +360,6 @@ export function ManualRegistrationModal({
           ? gymName.trim()
           : 'Other / Individual',
       paymentMethod: overrideMethod,
-      separateEntry,
       ...extra,
     };
   };
@@ -370,6 +367,12 @@ export function ManualRegistrationModal({
   const checkOnlinePayment = async (registrationId) => {
     const result = await apiClient.verifyRegistrationPayment(accessToken, registrationId);
     if (!isCurrentCheckout()) return false;
+    if (result.ended) {
+      setActiveRegistration(null);
+      setRetryAllowed(false);
+      setPaymentNotice('Payment was not completed. The athlete has not been registered.');
+      return false;
+    }
     if (result.registration?.id !== registrationId) throw new Error('The payment did not match this entry.');
     setRetryAllowed(result.retryAllowed === true);
     if (result.isPaid) {
@@ -412,11 +415,24 @@ export function ManualRegistrationModal({
       const registration = result.registration;
       const cashfree = result.cashfree;
       if (!registration?.id || registration.competitionId !== payload.competitionId ||
-          (activeRegistration && registration.id !== activeRegistration.id) ||
-          !cashfree?.paymentSessionId || cashfree.orderId !== registration.payment?.cashfreeOrderId) {
+          (cashfree?.paymentSessionId && cashfree.orderId !== registration.payment?.cashfreeOrderId)) {
         throw new Error('The checkout did not match this entry.');
       }
+      if (result.alreadyPaid) {
+        onSuccess?.({ ...registration, competitionName: activeCompetition?.name });
+        onClose();
+        return;
+      }
+      if (result.ended) {
+        setActiveRegistration(null);
+        setPaymentNotice('Payment was not completed. The athlete has not been registered.');
+        return;
+      }
       setActiveRegistration(registration);
+      if (!cashfree?.paymentSessionId) {
+        setPaymentNotice(cashfree?.message || 'We are verifying your payment. If money has been deducted, please do not pay again.');
+        return;
+      }
       try {
         await launchCashfreeCheckout({
           mode: cashfree.mode,
@@ -664,12 +680,6 @@ export function ManualRegistrationModal({
                     </p>
                   )}
                 </div>
-
-                <label className="flex items-center gap-2 text-xs text-zinc-200">
-                  <input type="checkbox" checked={separateEntry}
-                    onChange={(e) => setSeparateEntry(e.target.checked)} />
-                  Start a separate registration
-                </label>
 
                 <div>
                   <label className="mb-1 block text-xs font-medium text-zinc-300">

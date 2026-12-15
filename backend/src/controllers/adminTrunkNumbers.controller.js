@@ -1,3 +1,4 @@
+import { CONFIRMED_PAID_WHERE } from '../services/paymentSettlement.service.js';
 import { getPrismaClient } from '../config/prisma.js';
 import { generateTrunkNumbersExcel } from '../services/export.service.js';
 import {
@@ -59,10 +60,7 @@ export async function getCompetitionTrunkNumbersHandler(req, res, next) {
     const registrations = await prisma.registration.findMany({
       where: {
         competitionId,
-        OR: [
-          { registrationStatus: 'CONFIRMED', paymentStatus: 'PAID' },
-          { trunkNumber: { not: null } },
-        ],
+        ...CONFIRMED_PAID_WHERE,
       },
       include: REGISTRATION_INCLUDE,
       orderBy: [
@@ -133,14 +131,11 @@ export async function exportTrunkNumbersExcelHandler(req, res, next) {
       throw new HttpError(404, 'Competition not found.');
     }
 
-    // Export eligible confirmed and paid registrations (or all assigned registrations)
+    // Export trunk numbers for confirmed, paid registrations.
     const registrations = await prisma.registration.findMany({
       where: {
         competitionId,
-        OR: [
-          { registrationStatus: 'CONFIRMED', paymentStatus: 'PAID' },
-          { trunkNumber: { not: null } },
-        ],
+        ...CONFIRMED_PAID_WHERE,
       },
       include: REGISTRATION_INCLUDE,
       orderBy: [

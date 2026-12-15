@@ -1,3 +1,4 @@
+import { CONFIRMED_PAID_WHERE } from './paymentSettlement.service.js';
 import { getPrismaClient } from '../config/prisma.js';
 import {
   computeCompetitionStatus,
@@ -137,8 +138,7 @@ export async function assignTrunkNumbersForCompetition(competitionId) {
     const eligibleRegistrations = await tx.registration.findMany({
       where: {
         competitionId,
-        registrationStatus: 'CONFIRMED',
-        paymentStatus: 'PAID',
+        ...CONFIRMED_PAID_WHERE,
       },
       orderBy: {
         createdAt: 'asc', // Oldest first
@@ -190,8 +190,7 @@ export async function assignTrunkNumbersForCompetition(competitionId) {
     const updatedEligible = await tx.registration.findMany({
       where: {
         competitionId,
-        registrationStatus: 'CONFIRMED',
-        paymentStatus: 'PAID',
+        ...CONFIRMED_PAID_WHERE,
       },
       orderBy: [
         { trunkNumber: 'asc' },

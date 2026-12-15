@@ -1,3 +1,4 @@
+import { CONFIRMED_PAID_WHERE } from './paymentSettlement.service.js';
 import crypto from 'node:crypto';
 import { getPrismaClient } from '../config/prisma.js';
 import {
@@ -83,8 +84,7 @@ export async function listEligibleJudgingCompetitions() {
       },
       registrations: {
         where: {
-          registrationStatus: 'CONFIRMED',
-          paymentStatus: 'PAID',
+          ...CONFIRMED_PAID_WHERE,
         },
         select: {
           id: true,
@@ -198,8 +198,7 @@ export async function startJudgingSession(competitionId, { durationHours = 24 } 
       categories: true,
       registrations: {
         where: {
-          registrationStatus: 'CONFIRMED',
-          paymentStatus: 'PAID',
+          ...CONFIRMED_PAID_WHERE,
         },
         select: { id: true, trunkNumber: true },
       },
@@ -551,8 +550,7 @@ export async function getCategoryJudgingData({ token, judgeId, categoryId, group
   const regWhere = {
     competitionId: sessionInfo.session.competitionId,
     categoryId,
-    registrationStatus: 'CONFIRMED',
-    paymentStatus: 'PAID',
+    ...CONFIRMED_PAID_WHERE,
     trunkNumber: { not: null },
   };
 
@@ -695,8 +693,7 @@ export async function saveJudgeSemifinalistSelections({
         competitionId: sessionInfo.session.competitionId,
         categoryId,
         ...(groupId ? { groupId } : {}),
-        registrationStatus: 'CONFIRMED',
-        paymentStatus: 'PAID',
+        ...CONFIRMED_PAID_WHERE,
         trunkNumber: { not: null },
       },
       select: { id: true },
@@ -1273,8 +1270,7 @@ export async function getSessionProgression({ token, judgeId }) {
   const categoryRegistrations = await prisma.registration.findMany({
     where: {
       competitionId: sessionInfo.session.competitionId,
-      registrationStatus: 'CONFIRMED',
-      paymentStatus: 'PAID',
+      ...CONFIRMED_PAID_WHERE,
       trunkNumber: { not: null },
     },
     select: { categoryId: true },
@@ -1390,8 +1386,7 @@ export async function submitEmptyCategory({ token, judgeId, categoryId, groupId 
     where: {
       competitionId: sessionInfo.session.competitionId,
       categoryId,
-      registrationStatus: 'CONFIRMED',
-      paymentStatus: 'PAID',
+      ...CONFIRMED_PAID_WHERE,
       trunkNumber: { not: null },
     },
   });
@@ -1658,8 +1653,7 @@ export async function getCompetitionJudgingWorkspace(competitionId) {
       },
       registrations: {
         where: {
-          registrationStatus: 'CONFIRMED',
-          paymentStatus: 'PAID',
+          ...CONFIRMED_PAID_WHERE,
           trunkNumber: { not: null },
         },
         select: {

@@ -356,6 +356,11 @@ export function PublicRegistrationModal({
 
   const runCashfreeOrStoreResult = async (res, run, expectedId) => {
     if (checkoutRun.current !== run) return;
+    if (res.ended) {
+      setPaymentResult(null);
+      setFormError(res.cashfree?.message);
+      return;
+    }
     if (!res?.registration?.id || res.registration.competitionId !== activeCompetition.id ||
         (expectedId && res.registration.id !== expectedId) ||
         (res.cashfree?.paymentSessionId && res.cashfree.orderId !== res.registration.payment?.cashfreeOrderId)) {
@@ -411,6 +416,11 @@ export function PublicRegistrationModal({
       verifyOrderPayment: apiClient.verifyOrderPayment, saveCheckoutSession, maxAttempts: 6,
     });
     if (checkoutRun.current !== run) return;
+    if (outcome.ended) {
+      setPaymentResult(null);
+      setFormError(outcome.error);
+      return;
+    }
     const currentReg = outcome.registration || res.registration;
     setPaymentResult({ registration: currentReg, cashfree: { ...res.cashfree, retryAllowed: outcome.retryAllowed },
       statusToken: outcome.statusToken || res.statusToken });
@@ -467,9 +477,11 @@ export function PublicRegistrationModal({
 
       const savedRegistration = getParticipantRegistration(activeCompetition.id);
       if (savedRegistration?.statusToken &&
-          cleanText(savedRegistration.participantName).toLowerCase() === payload.participantName.toLowerCase() &&
-          savedRegistration.categoryId === categoryId && savedRegistration.groupId === payload.groupId) {
+          savedRegistration.categoryId === categoryId && savedRegistration.groupId === payload.groupId &&
+          (!savedRegistration.registrationCode ||
+            cleanText(savedRegistration.participantName).toLowerCase() === payload.participantName.toLowerCase())) {
         payload.statusToken = savedRegistration.statusToken;
+        payload.checkoutId = savedRegistration.id;
       }
 
       res = await apiClient.submitPublicRegistration(payload);
@@ -520,6 +532,7 @@ export function PublicRegistrationModal({
         competitionId: activeCompetition.id });
       if (checkoutRun.current !== run) return;
       setFormError(outcome.status === 'confirmed' ? '' : outcome.error);
+      if (outcome.ended) setPaymentResult(null);
       if (outcome.registration) {
         setPaymentResult((previous) => ({ ...previous, registration: outcome.registration,
           cashfree: { ...previous.cashfree, retryAllowed: outcome.retryAllowed }, statusToken: outcome.statusToken || previous.statusToken }));
@@ -596,7 +609,7 @@ export function PublicRegistrationModal({
                   <p className="mt-1 text-xs leading-relaxed text-zinc-200">
                     {paymentResult.registration.payment?.confirmationType === 'MANUAL'
                       ? 'Your offline payment was recorded and your competition slot is confirmed.'
-                      : 'Your payment was successful and your competition slot is confirmed.'}
+                      : 'Payment successful! Your registration has been confirmed.'}
                   </p>
                 </div>
               </div>
@@ -612,7 +625,9 @@ export function PublicRegistrationModal({
                       ? 'Contact the organizer about your registration status.'
                       : paymentResult.registration.paymentStatus === 'REFUNDED'
                         ? 'This entry was refunded.'
-                      : 'Your entry is awaiting payment confirmation. If money was deducted, check payment status before trying again.'}
+                      : paymentResult.registration.paymentStatus === 'FAILED'
+                        ? 'Payment was not completed. You have not been registered. Please try again.'
+                        : 'We are verifying your payment. If money has been deducted, please do not pay again.'}
                   </p>
                 </div>
               </div>
@@ -625,12 +640,14 @@ export function PublicRegistrationModal({
                   {paymentResult.registration.participantName}
                 </dd>
               </div>
+              {paymentResult.registration.registrationCode && (
               <div>
                 <dt className="text-[#A1A1AA] uppercase">Registration ID</dt>
                 <dd className="mt-1 font-mono text-sm font-bold text-[#F15A24]">
                   {paymentResult.registration.registrationCode}
                 </dd>
               </div>
+              )}
               <div>
                 <dt className="text-[#A1A1AA] uppercase">Competition Name</dt>
                 <dd className="mt-1 text-sm text-white">
@@ -645,6 +662,7 @@ export function PublicRegistrationModal({
                   {paymentResult.registration.category?.name}
                 </dd>
               </div>
+              {verifiedPaid && (
               <div>
                 <dt className="text-[#A1A1AA] uppercase">Registration Status</dt>
                 <dd className="mt-1.5">
@@ -653,6 +671,7 @@ export function PublicRegistrationModal({
                   </StatusBadge>
                 </dd>
               </div>
+              )}
               <div>
                 <dt className="text-[#A1A1AA] uppercase">Payment Status</dt>
                 <dd className="mt-1.5">
@@ -681,7 +700,7 @@ export function PublicRegistrationModal({
               <p className="text-xs text-[#A1A1AA]">
                 Entry Fee:{' '}
                 <span className="font-semibold text-white">
-                  {formatFee(activeCompetition?.registrationFee)}
+                  {formatFee(paymentResult.registration.payment?.amount ?? activeCompetition?.registrationFee)}
                 </span>
               </p>
 
@@ -705,6 +724,14 @@ export function PublicRegistrationModal({
                       <RefreshCw className="h-3.5 w-3.5" />
                     )}
                     <span>{checkoutLoading ? 'Checking Payment...' : 'Retry Payment'}</span>
+                  </button>
+                )}
+
+                {!verifiedPaid && paymentResult.registration.paymentStatus === 'FAILED' && (
+                  <button type="button" onClick={() => { setPaymentResult(null); setFormError(''); }}
+                    disabled={checkoutLoading}
+                    className="rounded-full border border-white/25 px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50">
+                    Edit details
                   </button>
                 )}
 

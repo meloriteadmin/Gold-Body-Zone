@@ -60,6 +60,7 @@ export function AdminCompetitionDetailPage() {
   const { accessToken, adminProfile } = useAuth();
   const [competition, setCompetition] = useState(null);
   const [registrations, setRegistrations] = useState([]);
+  const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState('');
@@ -80,8 +81,6 @@ export function AdminCompetitionDetailPage() {
   const [regSourceFilter, setRegSourceFilter] = useState('ALL'); // 'ALL' | 'ONLINE' | 'MANUAL'
   const [regCatFilter, setRegCatFilter] = useState('');
   const [regGroupFilter, setRegGroupFilter] = useState('');
-  const [regPayFilter, setRegPayFilter] = useState('');
-  const [regStatusFilter, setRegStatusFilter] = useState('');
   const [selectedRegId, setSelectedRegId] = useState(null);
   const [manualRegistrationOpen, setManualRegistrationOpen] = useState(false);
   const [registrationPage, setRegistrationPage] = useState(1);
@@ -90,7 +89,7 @@ export function AdminCompetitionDetailPage() {
 
   // Payments tab filters
   const [paySearch, setPaySearch] = useState('');
-  const [payStatusFilter, setPayStatusFilter] = useState('');
+  const [payStatusFilter, setPayStatusFilter] = useState('PAID');
 
   // Trunk Numbers state
   const [exportingTrunkNumbers, setExportingTrunkNumbers] = useState(false);
@@ -118,6 +117,7 @@ export function AdminCompetitionDetailPage() {
           .catch(() => null),
       ]);
       setCompetition(data.competition);
+      setPayments(data.payments || []);
 
       let allRegistrations = data.registrations || [];
       if (trunkData?.candidates?.length) {
@@ -156,7 +156,7 @@ export function AdminCompetitionDetailPage() {
 
   useEffect(() => {
     setRegistrationPage(1);
-  }, [id, regSourceFilter, regSearch, regCatFilter, regGroupFilter, regPayFilter, regStatusFilter]);
+  }, [id, regSourceFilter, regSearch, regCatFilter, regGroupFilter]);
 
   const setTab = (tab) => {
     setSearchParams({ tab });
@@ -466,44 +466,12 @@ export function AdminCompetitionDetailPage() {
     [competition]
   );
 
-  const stats = useMemo(() => {
-    if (!competition) {
-      return {
-        total: 0,
-        confirmed: 0,
-        pending: 0,
-        paid: 0,
-        unpaid: 0,
-        revenue: 0,
-      };
-    }
-    return {
-      total: competition.registrationStats?.total || registrations.length,
-      confirmed:
-        competition.registrationStats?.confirmed ||
-        registrations.filter((r) => r.registrationStatus === 'CONFIRMED')
-          .length,
-      pending:
-        competition.registrationStats?.pending ||
-        registrations.filter((r) => r.registrationStatus === 'PENDING').length,
-      paid:
-        competition.registrationStats?.paid ||
-        registrations.filter((r) => r.paymentStatus === 'PAID').length,
-      unpaid:
-        competition.registrationStats?.unpaid ||
-        registrations.filter((r) => r.paymentStatus !== 'PAID').length,
-      revenue:
-        competition.registrationStats?.totalRevenue ||
-        registrations
-          .filter((r) => r.paymentStatus === 'PAID')
-          .reduce(
-            (acc, r) =>
-              acc +
-              Number(r.payment?.amount || competition.registrationFee || 0),
-            0
-          ),
-    };
-  }, [competition, registrations]);
+  const stats = {
+    total: competition?.registrationStats?.total ?? 0,
+    confirmed: competition?.registrationStats?.confirmed ?? 0,
+    paid: competition?.registrationStats?.paid ?? 0,
+    revenue: competition?.registrationStats?.totalRevenue ?? 0,
+  };
 
   const filteredRegistrations = useMemo(() => {
     return registrations.filter((reg) => {
@@ -511,9 +479,6 @@ export function AdminCompetitionDetailPage() {
       if (regSourceFilter === 'MANUAL' && !reg.isManual) return false;
       if (regCatFilter && reg.categoryId !== regCatFilter) return false;
       if (regGroupFilter && reg.groupId !== regGroupFilter) return false;
-      if (regPayFilter && reg.paymentStatus !== regPayFilter) return false;
-      if (regStatusFilter && reg.registrationStatus !== regStatusFilter)
-        return false;
       if (regSearch.trim()) {
         const query = regSearch.toLowerCase();
         const nameMatch = reg.participantName?.toLowerCase().includes(query);
@@ -533,8 +498,6 @@ export function AdminCompetitionDetailPage() {
     regSourceFilter,
     regCatFilter,
     regGroupFilter,
-    regPayFilter,
-    regStatusFilter,
     regSearch,
   ]);
 
@@ -668,8 +631,6 @@ export function AdminCompetitionDetailPage() {
         categoryId: regCatFilter || undefined,
         groupId: regGroupFilter || undefined,
         search: regSearch || undefined,
-        paymentStatus: regPayFilter || undefined,
-        registrationStatus: regStatusFilter || undefined,
       });
       setExportOpen(false);
       setSuccessMsg(
@@ -684,7 +645,7 @@ export function AdminCompetitionDetailPage() {
   };
 
   const filteredPayments = useMemo(() => {
-    return registrations.filter((reg) => {
+    return payments.filter((reg) => {
       if (payStatusFilter && reg.paymentStatus !== payStatusFilter) return false;
       if (paySearch.trim()) {
         const query = paySearch.toLowerCase();
@@ -700,7 +661,7 @@ export function AdminCompetitionDetailPage() {
       }
       return true;
     });
-  }, [registrations, payStatusFilter, paySearch]);
+  }, [payments, payStatusFilter, paySearch]);
 
   const posterPreview = competition ? getCompetitionPoster(competition) : '';
 
@@ -1166,7 +1127,7 @@ export function AdminCompetitionDetailPage() {
       </section>
 
       {/* Key Metrics Grid */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <div className="rounded-2xl border border-white/[0.08] bg-[#1a1a1a] p-5">
           <p className="text-[11px] font-bold tracking-wider text-[#A1A1AA] uppercase">
             Total Registrations
@@ -1192,14 +1153,6 @@ export function AdminCompetitionDetailPage() {
           </p>
         </div>
         <div className="rounded-2xl border border-white/[0.08] bg-[#1a1a1a] p-5">
-          <p className="text-[11px] font-bold tracking-wider text-amber-400 uppercase">
-            Unpaid / Pending
-          </p>
-          <p className="font-display mt-2 text-3xl font-extrabold text-amber-400 tabular-nums">
-            {stats.unpaid}
-          </p>
-        </div>
-        <div className="col-span-2 rounded-2xl border border-white/[0.08] bg-[#1a1a1a] p-5 sm:col-span-1">
           <p className="text-[11px] font-bold tracking-wider text-[#F15A24] uppercase">
             Trunk Numbers
           </p>
@@ -1368,29 +1321,6 @@ export function AdminCompetitionDetailPage() {
               </select>
             )}
 
-            <select
-              value={regPayFilter}
-              onChange={(e) => setRegPayFilter(e.target.value)}
-              className="h-10 rounded-xl border border-white/10 bg-[#222222] px-3 text-xs text-white focus:border-[#F15A24] focus:outline-none"
-            >
-              <option value="">All Payment Statuses</option>
-              <option value="PAID">Paid</option>
-              <option value="PENDING">Pending</option>
-              <option value="FAILED">Failed</option>
-              <option value="REFUNDED">Refunded</option>
-            </select>
-
-            <select
-              value={regStatusFilter}
-              onChange={(e) => setRegStatusFilter(e.target.value)}
-              className="h-10 rounded-xl border border-white/10 bg-[#222222] px-3 text-xs text-white focus:border-[#F15A24] focus:outline-none"
-            >
-              <option value="">All Registration Statuses</option>
-              <option value="CONFIRMED">Confirmed</option>
-              <option value="PENDING">Pending</option>
-              <option value="CANCELLED">Cancelled</option>
-            </select>
-
             <button
               type="button"
               onClick={() => {
@@ -1398,8 +1328,6 @@ export function AdminCompetitionDetailPage() {
                 setRegSourceFilter('ALL');
                 setRegCatFilter('');
                 setRegGroupFilter('');
-                setRegPayFilter('');
-                setRegStatusFilter('');
               }}
               className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#222222] px-4 text-xs font-semibold text-zinc-300 transition-colors hover:text-white"
             >
@@ -1658,10 +1586,8 @@ export function AdminCompetitionDetailPage() {
               onChange={(e) => setPayStatusFilter(e.target.value)}
               className="h-10 rounded-xl border border-white/10 bg-[#222222] px-3 text-xs text-white focus:border-[#F15A24] focus:outline-none"
             >
-              <option value="">All Payment Statuses</option>
-              <option value="PAID">Paid Only</option>
-              <option value="PENDING">Pending Only</option>
-              <option value="FAILED">Failed Only</option>
+              <option value="PAID">Successful payments</option>
+              <option value="REFUNDED">Refunded payments</option>
             </select>
           </div>
 
@@ -1732,9 +1658,9 @@ export function AdminCompetitionDetailPage() {
                               : pay?.confirmationType === 'CASHFREE' ? 'Cashfree verified'
                               : pay?.cashfreeOrderId ? 'Cashfree awaiting verification' : '—'}</div>
                             <button type="button" onClick={() => setSelectedRegId(reg.id)}
-                              className={pay?.cashfreeVerification?.issues.length
+                              className={pay?.cashfreeVerification?.issues?.length
                                 ? 'mt-1 font-semibold text-amber-300' : 'mt-1 text-zinc-300'}>
-                              {pay?.cashfreeVerification?.issues.length ? 'Review payment' : 'Payment details'}
+                              {pay?.cashfreeVerification?.issues?.length ? 'Review payment' : 'Payment details'}
                             </button>
                           </td>
                         </tr>

@@ -11,8 +11,7 @@ test('first payment requests reserve one stable Cashfree order under concurrency
     process.env.CHECKOUT_TOKEN_SECRET = 'test-checkout-token-secret-at-least-32-chars';
     process.env.PUBLIC_APP_URL = 'http://localhost:5173';
     const { getPrismaClient } = await import('../src/config/prisma.js');
-    const { createCheckoutStatusToken } = await import('../src/services/cashfree.service.js');
-    const { retryRegistrationPayment } = await import('../src/controllers/public.controller.js');
+    const { createPublicRegistration, retryRegistrationPayment } = await import('../src/controllers/public.controller.js');
     const db = getPrismaClient();
     const originalFetch = globalThis.fetch;
     let postCount = 0;
@@ -31,6 +30,7 @@ test('first payment requests reserve one stable Cashfree order under concurrency
         }) };
       }
       if (String(url).includes('/orders/') && !String(url).endsWith('/payments')) {
+        if (!createdOrder || !String(url).endsWith(createdOrder)) return Response.json({}, { status: 404 });
         return { ok: true, text: async () => JSON.stringify({
           order_id: createdOrder, order_status: 'ACTIVE', order_amount: 100, order_currency: 'INR',
           payment_session_id: 'session-test',
@@ -44,52 +44,43 @@ test('first payment requests reserve one stable Cashfree order under concurrency
       competitionType: 'Bodybuilding', genderEligibility: 'MALE_ONLY',
       registrationFee: 100, isPublished: true,
     } });
-    const registrationIds = [];
     try {
       const category = await db.competitionCategory.create({ data: {
         competitionId: competition.id, name: 'Test', gender: 'MALE',
       } });
-      const registration = await db.registration.create({ data: {
-        registrationCode: `LOCK-${Date.now()}`, competitionId: competition.id,
-        categoryId: category.id, participantName: 'Test Athlete',
-        email: 'order-lock@example.invalid', mobileNumber: '9999999999',
-        gender: 'MALE', age: 25, district: 'Test', gymName: 'Test',
-      } });
-      registrationIds.push(registration.id);
-      const token = createCheckoutStatusToken(registration.id, registration.id);
-      const call = () => new Promise((resolve, reject) => {
-        const req = { params: { id: registration.id }, body: { statusToken: token }, headers: {} };
-        const res = { status() { return this; }, json(value) { resolve(value); return this; } };
-        retryRegistrationPayment(req, res, reject);
+      const input = {
+        competitionId: competition.id, categoryId: category.id, participantName: 'Test Athlete',
+        mobileNumber: '9999999999', gender: 'MALE', age: 25, heightCm: 175, weightKg: 75,
+        district: 'Nashik', gymName: 'Test Gym', representingType: 'GYM',
+      };
+      const call = (controller, body, params = {}) => new Promise((resolve, reject) => {
+        controller({ params, body, headers: {} }, {
+          status() { return this; }, json(value) { resolve(value); return this; },
+        }, reject);
       });
-      const [first, second] = await Promise.all([call(), call()]);
-      assert.equal(postCount, 1);
-      assert.equal(first.cashfree.orderId, second.cashfree.orderId);
-      assert.equal(first.cashfree.orderId, `CF-${registration.id}`);
-      assert.equal((await db.payment.findUnique({ where: { registrationId: registration.id } })).cashfreeOrderId,
-        first.cashfree.orderId);
 
-      const secondRegistration = await db.registration.create({ data: {
-        registrationCode: `TIMEOUT-${Date.now()}`, competitionId: competition.id,
-        categoryId: category.id, participantName: 'Test Athlete',
-        email: 'order-timeout@example.invalid', mobileNumber: '9999999999',
-        gender: 'MALE', age: 25, district: 'Test', gymName: 'Test',
-      } });
-      registrationIds.push(secondRegistration.id);
+      const results = await Promise.allSettled(Array.from({ length: 4 }, () => call(createPublicRegistration, input)));
+      const first = results.find((result) => result.status === 'fulfilled')?.value;
+      assert.ok(first, results.filter((result) => result.status === 'rejected').map((result) => result.reason.message).join('; '));
+      assert.equal(postCount, 1);
+      assert.equal(first.cashfree.orderId, `CF-${first.registration.id}`);
+      assert.equal(await db.checkoutSession.count({ where: { competitionId: competition.id } }), 1);
+      assert.equal(await db.registration.count({ where: { competitionId: competition.id } }), 0);
+
+      const retry = () => call(retryRegistrationPayment, { statusToken: first.statusToken }, { id: first.registration.id });
+      const [a, b] = await Promise.all([retry(), retry()]);
+      assert.equal(a.cashfree.orderId, b.cashfree.orderId);
+      assert.equal(postCount, 1);
+
       simulatePostTimeout = true;
-      const secondToken = createCheckoutStatusToken(secondRegistration.id, secondRegistration.id);
-      const recovered = await new Promise((resolve, reject) => {
-        const req = { params: { id: secondRegistration.id }, body: { statusToken: secondToken }, headers: {} };
-        const res = { status() { return this; }, json(value) { resolve(value); return this; } };
-        retryRegistrationPayment(req, res, reject);
-      });
-      assert.equal(recovered.cashfree.orderId, `CF-${secondRegistration.id}`);
-      assert.equal((await db.payment.findUnique({ where: { registrationId: secondRegistration.id } })).cashfreeOrderId,
-        recovered.cashfree.orderId);
+      const recovered = await call(createPublicRegistration, { ...input, participantName: 'Second Athlete' });
+      assert.equal(recovered.cashfree.paymentSessionId, 'session-test');
+      assert.equal(recovered.cashfree.orderId, `CF-${recovered.registration.id}`);
+      assert.equal(await db.registration.count({ where: { competitionId: competition.id } }), 0);
       assert.equal(postCount, 2);
     } finally {
       globalThis.fetch = originalFetch;
-      for (const id of registrationIds) await db.registration.delete({ where: { id } });
+      await db.checkoutSession.deleteMany({ where: { competitionId: competition.id } });
       await db.competition.delete({ where: { id: competition.id } });
       await db.$disconnect();
     }

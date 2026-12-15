@@ -172,6 +172,7 @@ export async function createCashfreeOrder({
   returnUrl,
   notifyUrl,
   idempotencyKey,
+  expiresAt,
 }) {
   const numericAmount = Number(amount);
   if (!Number.isFinite(numericAmount) || numericAmount < 1) {
@@ -187,6 +188,7 @@ export async function createCashfreeOrder({
     order_id: orderId,
     order_amount: Number(numericAmount.toFixed(2)),
     order_currency: 'INR',
+    ...(expiresAt && { order_expiry_time: expiresAt.toISOString() }),
     customer_details: {
       customer_id: String(customerId).replace(/[^a-zA-Z0-9_-]/g, ''),
       customer_name: customerName,

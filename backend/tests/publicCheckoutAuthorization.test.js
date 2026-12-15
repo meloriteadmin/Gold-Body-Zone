@@ -6,8 +6,11 @@ globalThis.__prisma = {
   competition: {
     async findFirst() { return { id: 'comp-1', name: 'Test Event', isPublished: true }; },
   },
+  checkoutSession: {
+    async findUnique() { return { id: registration.id, orderId: 'order-1', priorOrderIds: [] }; },
+  },
   registration: {
-    async findFirst() { return registration; },
+    async findMany() { return [registration]; },
     async findUnique() { return registration; },
   },
 };
@@ -21,11 +24,11 @@ const { checkCompetitionRegistration, retryRegistrationPayment } = await import(
 const registration = {
   id: 'reg-1',
   email: 'athlete@example.com',
-  paymentStatus: 'PENDING',
-  registrationStatus: 'PENDING',
+  paymentStatus: 'PAID',
+  registrationStatus: 'CONFIRMED',
   createdAt: new Date('2026-11-19T00:00:00Z'),
   competition: { id: 'comp-1', isPublished: true, isCompleted: false },
-  payment: { cashfreeOrderId: 'order-1' },
+  payment: { cashfreeOrderId: 'order-1', cashfreePaymentId: 'paid', cashfreeConfirmedAt: new Date() },
 };
 
 function response() {

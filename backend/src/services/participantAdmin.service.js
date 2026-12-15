@@ -1,3 +1,5 @@
+import { ALREADY_REGISTERED, CHECKOUT_PROCESSING, checkoutClaim, isFinanciallyProtected, matchingRegistrations } from './checkoutSession.service.js';
+import { CONFIRMED_PAID_WHERE } from './paymentSettlement.service.js';
 import { getPrismaClient } from '../config/prisma.js';
 import { HttpError } from '../utils/httpError.js';
 import { REGISTRATION_INCLUDE, serializeRegistration } from '../utils/serializers.js';
@@ -13,7 +15,7 @@ import { assertTrunkInCategoryRange } from './trunkRange.service.js';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const GENDERS = new Set(['MALE', 'FEMALE', 'OTHER']);
 const REPRESENTING = new Set(['GYM', 'INDIVIDUAL']);
-const REG_STATUSES = new Set(['PENDING', 'CONFIRMED', 'CANCELLED']);
+const REG_STATUSES = new Set(['CONFIRMED', 'CANCELLED']);
 
 function clean(value) {
   return typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
@@ -78,7 +80,7 @@ export async function searchCompetitionParticipants(competitionId, rawQuery) {
   }
 
   const registrations = await prisma.registration.findMany({
-    where: { competitionId, OR: or },
+    where: { competitionId, ...CONFIRMED_PAID_WHERE, OR: or },
     include: REGISTRATION_INCLUDE,
     orderBy: [{ trunkNumber: 'asc' }, { participantName: 'asc' }],
     take: 50,
@@ -102,7 +104,7 @@ export async function getCompetitionCategoryBoard(competitionId) {
   const prisma = getPrismaClient();
   const competition = await loadCompetitionWithCategories(prisma, competitionId);
   const registrations = await prisma.registration.findMany({
-    where: { competitionId },
+    where: { competitionId, ...CONFIRMED_PAID_WHERE },
     include: REGISTRATION_INCLUDE,
     orderBy: [{ trunkNumber: 'asc' }, { createdAt: 'asc' }],
   });
@@ -272,7 +274,8 @@ export async function updateParticipantDetails(registrationId, body = {}) {
 
   if (body.registrationStatus !== undefined) {
     const v = clean(body.registrationStatus).toUpperCase();
-    if (!REG_STATUSES.has(v)) throw new HttpError(400, 'Invalid registration status.');
+    if (v !== existing.registrationStatus && !REG_STATUSES.has(v)) throw new HttpError(400, 'Invalid registration status.');
+    if (v === 'CONFIRMED' && existing.paymentStatus !== 'PAID') throw new HttpError(409, 'Only paid registrations can be confirmed.');
     data.registrationStatus = v;
   }
 
@@ -349,14 +352,17 @@ export async function updateParticipantDetails(registrationId, body = {}) {
           data: { trunkNumbersAssignedAt: new Date() },
         });
       }
-      if (data.email && data.email !== existing.email) {
-        const dupEmail = await tx.registration.findFirst({
-          where: { competitionId: existing.competitionId, email: data.email, NOT: { id: registrationId } },
-          select: { participantName: true },
-        });
-        if (dupEmail) {
-          throw new HttpError(409, `Email ${data.email} is already used by ${dupEmail.participantName} in this competition.`);
-        }
+      const identityChanged = ['participantName', 'mobileNumber', 'categoryId', 'groupId']
+        .some((field) => Object.hasOwn(data, field) && data[field] !== existing[field]);
+      if (identityChanged && existing.paymentStatus === 'PAID') {
+        const details = { ...existing, ...data };
+        const claim = checkoutClaim(details);
+        const matches = await matchingRegistrations(tx, details);
+        if (matches.some((row) => row.id !== existing.id && row.paymentStatus !== 'REFUNDED' &&
+            isFinanciallyProtected(row))) throw new HttpError(409, ALREADY_REGISTERED);
+        const checkout = await tx.checkoutSession.findUnique({ where: { claim } });
+        if (checkout) throw new HttpError(409, CHECKOUT_PROCESSING);
+        data.checkoutClaim = claim;
       }
       return tx.registration.update({
         where: { id: registrationId },
@@ -367,7 +373,7 @@ export async function updateParticipantDetails(registrationId, body = {}) {
     return serializeWithVerification(updated);
   } catch (err) {
     if (err?.code === 'P2002') {
-      throw new HttpError(409, 'Another participant already uses this trunk number or email in this competition.');
+      throw new HttpError(409, 'Another participant already uses this trunk number or registration details in this competition.');
     }
     throw err;
   }

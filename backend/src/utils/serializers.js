@@ -65,15 +65,17 @@ export function formatTrunkNumbersSummary(numbers = []) {
 export function serializeCompetition(competition, options = {}) {
   if (!competition) return null;
 
-  const paidRegistrations = (competition.registrations || []).filter(
-    (r) => r.paymentStatus === 'PAID' || r.payment?.status === 'PAID'
+  const paidRegistrations = (options.payments || competition.registrations || []).filter(
+    (r) => r.payment?.status === 'PAID' || (!r.payment && r.paymentStatus === 'PAID')
   );
-  const totalRevenue = paidRegistrations.reduce((sum, r) => {
-    const amt = Number(r.payment?.amount ?? competition.registrationFee ?? 0);
-    return sum + (Number.isNaN(amt) ? 0 : amt);
+  const totalRevenue = paidRegistrations.reduce((sum, registration) => {
+    const gross = Number(registration.payment?.amount ?? competition.registrationFee ?? 0);
+    const refunded = (registration.payment?.refunds || []).reduce((total, refund) => total + Number(refund.amount), 0);
+    return sum + (Number.isFinite(gross) ? Math.max(0, gross - refunded) : 0);
   }, 0);
-
-  const assignedTrunkNumbers = (competition.registrations || [])
+  const confirmed = (competition.registrations || []).filter((registration) =>
+    registration.registrationStatus === 'CONFIRMED' && registration.paymentStatus === 'PAID');
+  const assignedTrunkNumbers = confirmed
     .map((r) => r.trunkNumber)
     .filter((n) => typeof n === 'number' && n > 0)
     .sort((a, b) => a - b);
@@ -135,17 +137,9 @@ export function serializeCompetition(competition, options = {}) {
         : new Date(competition.updatedAt).toISOString()
       : new Date().toISOString(),
     registrationStats: {
-      total: (competition.registrations || []).length,
-      confirmed: (competition.registrations || []).filter(
-        (r) => r.registrationStatus === 'CONFIRMED'
-      ).length,
-      pending: (competition.registrations || []).filter(
-        (r) => r.registrationStatus === 'PENDING'
-      ).length,
+      total: confirmed.length,
+      confirmed: confirmed.length,
       paid: paidRegistrations.length,
-      unpaid: (competition.registrations || []).filter(
-        (r) => r.paymentStatus !== 'PAID' && r.payment?.status !== 'PAID'
-      ).length,
       totalRevenue: Number(totalRevenue.toFixed(2)),
     },
     categories: (competition.categories || [])

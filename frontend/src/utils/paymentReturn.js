@@ -35,6 +35,10 @@ export async function verifyReturnedOrder({
     let res;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       res = await verifyOrderPayment({ orderId, statusToken: effectiveStatusToken }, accessToken);
+      if (res?.orderId === orderId && res.ended === true) {
+        return { status: 'failed', ended: true, registration: null, retryAllowed: false,
+          statusToken: null, error: 'Payment was not completed. You have not been registered. Please try again.' };
+      }
       if (res?.orderId !== orderId || !res.registration?.id ||
         (expectedRegistrationId && res.registration.id !== expectedRegistrationId) ||
         (competitionId && res.registration.competitionId !== competitionId) ||
@@ -89,8 +93,8 @@ export async function verifyReturnedOrder({
         statusToken,
         retryAllowed: res.retryAllowed === true,
         error: res.retryAllowed
-          ? 'Payment failed. You can retry payment for this entry. If money was deducted, check status first.'
-          : 'Payment failed. Check payment status again or contact the organizer.',
+          ? 'Payment was not completed. You have not been registered. Please try again.'
+          : 'Payment was not completed. You have not been registered. Please try again.',
       };
     }
 
@@ -99,7 +103,7 @@ export async function verifyReturnedOrder({
       registration,
       statusToken,
       retryAllowed: res.retryAllowed === true,
-      error: 'Payment verification is pending. You are not enrolled yet. If money was deducted, do not pay again; check status shortly.',
+      error: 'We are verifying your payment. If money has been deducted, please do not pay again.',
     };
   } catch (err) {
     return {

@@ -12,7 +12,6 @@ import { apiClient } from '../../lib/apiClient.js';
 import { PaymentVerificationDetails } from './PaymentVerificationDetails.jsx';
 
 const REGISTRATION_STATUS_OPTIONS = [
-  { value: 'PENDING', label: 'Pending' },
   { value: 'CONFIRMED', label: 'Confirmed' },
   { value: 'CANCELLED', label: 'Cancelled' },
 ];

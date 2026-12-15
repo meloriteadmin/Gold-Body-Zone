@@ -404,7 +404,6 @@ export function ParticipantEditModal({ participant, categories = [], competition
               <label className={labelCls}>Registration Status</label>
               <select value={form.registrationStatus} onChange={set('registrationStatus')} className={inputCls}>
                 <option value="CONFIRMED">Confirmed</option>
-                <option value="PENDING">Pending</option>
                 <option value="CANCELLED">Cancelled</option>
               </select>
             </div>

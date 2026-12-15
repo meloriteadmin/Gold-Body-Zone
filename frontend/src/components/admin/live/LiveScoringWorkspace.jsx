@@ -165,7 +165,6 @@ function FinalResultsSlide({ dash, onBack }) {
 
 export function LiveScoringWorkspace({ competitionId, competitions = [], onBack }) {
   const [dash, setDash] = useState(null);
-  const [boardSummary, setBoardSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [message, setMessage] = useState(null);
@@ -179,12 +178,8 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
     try {
-      const [liveData, boardData] = await Promise.all([
-        apiClient.fetchLiveDashboard(competitionId),
-        apiClient.fetchCategoryBoard(competitionId).catch(() => null),
-      ]);
+      const liveData = await apiClient.fetchLiveDashboard(competitionId);
       setDash(liveData);
-      if (boardData) setBoardSummary(boardData.summary);
       setLoadError('');
     } catch (err) {
       if (!silent) setLoadError(err.message || 'Failed to load competition.');
@@ -334,7 +329,6 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
 
   const missingRangesCount = categories.filter((c) => c.trunkStart == null || c.trunkEnd == null).length;
   const verifiedTotal = categories.reduce((s, c) => s + (c.verifiedCount || 0), 0);
-  const pendingPayTotal = boardSummary?.pendingPayment ?? categories.reduce((s, c) => s + (c.pendingPaymentCount || 0), 0);
   const activeDivision = round1.divisions.find((d) => d.divisionKey === selectedDivisionKey) || null;
 
   return (
@@ -381,9 +375,9 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
               icon={ClipboardCheck}
               iconTone="emerald"
               title="Check-in & Attendance"
-              subtitle="Verify arrivals, confirm pending/failed payments, assign trunk numbers"
-              badge={pendingPayTotal > 0 ? `${pendingPayTotal} Need Pay · ${verifiedTotal} Present` : `${verifiedTotal} Present`}
-              badgeTone={pendingPayTotal > 0 ? 'amber' : verifiedTotal > 0 ? 'emerald' : 'zinc'}
+              subtitle="Verify arrivals and assign trunk numbers"
+              badge={`${verifiedTotal} Present`}
+              badgeTone={verifiedTotal > 0 ? 'emerald' : 'zinc'}
               onClick={() => { setCheckInCategoryId(''); setView('CHECKIN'); }}
             />
             <IosRow

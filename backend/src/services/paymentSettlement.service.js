@@ -17,6 +17,23 @@ export function paymentConfirmationType(payment) {
   return isManualPayment(payment) ? 'MANUAL' : null;
 }
 
+export const VERIFIED_PAYMENT_WHERE = {
+  OR: [
+    { cashfreeConfirmedAt: { not: null }, cashfreeOrderId: { not: null }, cashfreePaymentId: { not: null } },
+    { cashfreeOrderId: null, manualConfirmation: { path: ['confirmedAt'], string_contains: 'T' } },
+    { cashfreeOrderId: null, verificationSource: { in: ['ADMIN_OFFLINE', 'ADMIN_MANUAL'] } },
+    { cashfreeOrderId: null, verificationSource: { startsWith: 'ADMIN_OFFLINE (' } },
+    { cashfreeOrderId: null, verificationSource: { startsWith: 'ADMIN_MANUAL (' } },
+    { cashfreeOrderId: null, verificationSource: { startsWith: 'ADMIN_ONSITE:' } },
+  ],
+};
+
+export const CONFIRMED_PAID_WHERE = {
+  registrationStatus: 'CONFIRMED',
+  paymentStatus: 'PAID',
+  payment: { is: { status: 'PAID', ...VERIFIED_PAYMENT_WHERE } },
+};
+
 export function publicPaymentStatus(registration) {
   if (registration.paymentStatus !== 'PAID') return registration.paymentStatus;
   const payment = registration.payment;

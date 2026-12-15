@@ -1,3 +1,5 @@
+import { lockCheckoutCompetition } from '../services/checkoutSession.service.js';
+import { CONFIRMED_PAID_WHERE, VERIFIED_PAYMENT_WHERE } from '../services/paymentSettlement.service.js';
 import { getPrismaClient } from '../config/prisma.js';
 import { COMPETITION_TYPE_CONFIGS } from '../constants/competitionTypes.js';
 import {
@@ -19,6 +21,10 @@ import {
   serializeRegistration,
 } from '../utils/serializers.js';
 
+const SUCCESSFUL_PAYMENT_INCLUDE = {
+  refunds: { where: { status: 'SUCCESS' }, select: { amount: true } },
+};
+
 export const ADMIN_COMPETITION_INCLUDE = {
   categories: {
     orderBy: { sortOrder: 'asc' },
@@ -27,11 +33,13 @@ export const ADMIN_COMPETITION_INCLUDE = {
     },
   },
   registrations: {
+    where: { payment: { is: { status: 'PAID', ...VERIFIED_PAYMENT_WHERE } } },
     select: {
       id: true,
       registrationStatus: true,
       paymentStatus: true,
       trunkNumber: true,
+      payment: { select: { amount: true, status: true, ...SUCCESSFUL_PAYMENT_INCLUDE } },
     },
   },
   photos: {
@@ -212,6 +220,7 @@ export async function getCompetition(req, res, next) {
       include: {
         ...ADMIN_COMPETITION_INCLUDE,
         registrations: {
+          where: CONFIRMED_PAID_WHERE,
           include: {
             category: true,
             group: true,
@@ -226,9 +235,17 @@ export async function getCompetition(req, res, next) {
       throw new HttpError(404, 'Competition not found.');
     }
 
+    const payments = await prisma.registration.findMany({
+      where: { competitionId: competition.id, payment: { is: {
+        status: { in: ['PAID', 'REFUNDED'] }, ...VERIFIED_PAYMENT_WHERE,
+      } } },
+      include: { category: true, group: true, payment: { include: SUCCESSFUL_PAYMENT_INCLUDE } },
+      orderBy: { createdAt: 'desc' },
+    });
     res.status(200).json({
-      competition: serializeCompetition(competition),
-      registrations: (competition.registrations || []).map(serializeRegistration),
+      competition: serializeCompetition(competition, { payments }),
+      registrations: competition.registrations.map(serializeRegistration),
+      payments: payments.map(serializeRegistration),
     });
   } catch (err) {
     next(err);
@@ -647,6 +664,16 @@ export async function updateCompetition(req, res, next) {
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      if (data.maxParticipants != null && data.maxParticipants !== existing.maxParticipants) {
+        await lockCheckoutCompetition(tx, existing.id);
+        const confirmed = await tx.registration.count({
+          where: { competitionId: existing.id, registrationStatus: { not: 'CANCELLED' } },
+        });
+        const reserved = await tx.checkoutSession.count({ where: { competitionId: existing.id } });
+        if (data.maxParticipants < confirmed + reserved) {
+          throw new HttpError(409, 'Capacity cannot be lower than the number of registrations and reserved checkouts.');
+        }
+      }
       if (categories !== undefined) {
         await syncCompetitionCategories(tx, existing.id, categories);
       }

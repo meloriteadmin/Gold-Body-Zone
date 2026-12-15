@@ -1,3 +1,4 @@
+import { findCheckoutSession, inspectCheckoutSession } from '../services/checkoutSession.service.js';
 import { env } from '../config/env.js';
 import { verifyCashfreeWebhookSignature } from '../services/cashfree.service.js';
 import { getPrismaClient } from '../config/prisma.js';
@@ -60,8 +61,22 @@ export async function handleCashfreeWebhook(req, res, next) {
     }
 
     const prisma = getPrismaClient();
-    const payment = await findPaymentByOrder(prisma, orderId, { select: { id: true } });
-    if (!payment) throw new HttpError(404, 'Matching payment order not found.');
+    let payment = await findPaymentByOrder(prisma, orderId, { select: { id: true } });
+    if (!payment) {
+      const session = await findCheckoutSession(prisma, orderId);
+      if (session) {
+        const result = await inspectCheckoutSession(prisma, session, { source: 'CASHFREE_WEBHOOK' });
+        if (!result.orderStatus && !result.registration && !result.ended) {
+          throw new HttpError(503, 'Cashfree verification is temporarily unavailable.');
+        }
+        return res.status(200).json({ received: true });
+      }
+      payment = await findPaymentByOrder(prisma, orderId, { select: { id: true } });
+      if (!payment && /^CF-[a-f0-9-]{36}$/i.test(orderId)) {
+        return res.status(200).json({ received: true });
+      }
+      if (!payment) throw new HttpError(404, 'Matching payment order not found.');
+    }
     // Signed webhooks wake up verification. Only the authenticated transaction
     // history can settle the order or establish that every attempt failed.
     const result = await verifyCashfreePayment(prisma, payment.id, { source: 'CASHFREE_WEBHOOK' });

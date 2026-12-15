@@ -123,6 +123,7 @@ model Competition {
   updatedAt            DateTime              @updatedAt @map("updated_at")
   categories           CompetitionCategory[]
   registrations        Registration[]
+  checkouts            CheckoutSession[]
   photos               CompetitionPhoto[]
   judgingSessions      JudgingSession[]
   judges               Judge[]
@@ -149,6 +150,7 @@ model CompetitionCategory {
   competition   Competition     @relation(fields: [competitionId], references: [id], onDelete: Cascade)
   groups        CategoryGroup[]
   registrations Registration[]
+  checkouts     CheckoutSession[]
 
   @@index([competitionId, sortOrder])
   @@map("competition_categories")
@@ -163,6 +165,7 @@ model CategoryGroup {
   updatedAt     DateTime            @updatedAt @map("updated_at")
   category      CompetitionCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   registrations Registration[]
+  checkouts     CheckoutSession[]
 
   @@index([categoryId, sortOrder])
   @@map("category_groups")
@@ -170,6 +173,7 @@ model CategoryGroup {
 
 model Registration {
   id                 String              @id @default(uuid())
+  checkoutClaim      String?             @map("checkout_claim")
   registrationCode   String              @unique @map("registration_code")
   competitionId      String              @map("competition_id")
   categoryId         String              @map("category_id")
@@ -206,7 +210,7 @@ model Registration {
   judgeSelections    JudgeSemifinalistSelection[]
   judgeRankings      JudgeRanking[]
 
-  @@unique([competitionId, email])
+  @@index([competitionId, email])
   @@unique([competitionId, trunkNumber])
   @@index([competitionId, createdAt])
   @@index([competitionId, mobileNumber])
@@ -468,4 +472,29 @@ model PaymentOrder {
 
   @@index([paymentId])
   @@map("payment_orders")
+}
+
+model CheckoutSession {
+  id            String              @id @default(uuid())
+  claim         String              @unique
+  competitionId String              @map("competition_id")
+  categoryId    String              @map("category_id")
+  groupId       String?             @map("group_id")
+  orderId       String              @unique @map("order_id")
+  priorOrderIds String[]            @default([]) @map("prior_order_ids")
+  amount        Decimal?            @db.Decimal(10, 2)
+  details       Json
+  adminId       String?             @map("admin_id")
+  reserved      Boolean             @default(true)
+  returnUrl     String?             @map("return_url")
+  checkedAt     DateTime?           @map("checked_at")
+  createdAt     DateTime            @default(now()) @map("created_at")
+  competition   Competition         @relation(fields: [competitionId], references: [id], onDelete: Restrict)
+  category      CompetitionCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  group         CategoryGroup?      @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@index([competitionId])
+  @@index([checkedAt])
+  @@index([priorOrderIds], type: Gin)
+  @@map("checkout_sessions")
 }
