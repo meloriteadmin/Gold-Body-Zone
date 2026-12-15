@@ -264,6 +264,9 @@ test('registration recovery, delayed settlement, email-free checkout and safe re
           }, include: { payment: true } });
         };
         const failed = await makeLegacy('Legacy Bilal', 'ACTIVE', [failure]);
+        // Older reconciliation marked an unsuccessful attempt as checked by
+        // setting verifiedAt. That timestamp alone is not payment evidence.
+        await db.payment.update({ where: { id: failed.payment.id }, data: { verifiedAt: new Date() } });
         assert.equal(await migrateLegacyCheckout(db, failed.id), 'MOVE');
         assert.ok(await db.registration.findUnique({ where: { id: failed.id } }));
         assert.equal(await migrateLegacyCheckout(db, failed.id, { apply: true }), 'REMOVED');

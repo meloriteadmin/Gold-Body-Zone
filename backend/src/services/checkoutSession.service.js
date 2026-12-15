@@ -71,7 +71,7 @@ export async function matchingRegistrations(tx, details) {
 export function isFinanciallyProtected(row) {
   return ['PAID', 'REFUNDED'].includes(row.paymentStatus) ||
     ['PAID', 'REFUNDED'].includes(row.payment?.status) ||
-    Boolean(row.payment?.paidAt || row.payment?.verifiedAt || row.payment?.cashfreeConfirmedAt ||
+    Boolean(row.payment?.paidAt || row.payment?.cashfreeConfirmedAt ||
       row.payment?.manualConfirmation || row.payment?.cashfreeVerification?.transactions?.length ||
       row.payment?.refunds?.length);
 }
