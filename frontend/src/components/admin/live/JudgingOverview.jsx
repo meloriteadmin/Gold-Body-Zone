@@ -1,6 +1,6 @@
 import {
   Activity, ArrowLeft, ArrowUpRight, CalendarDays, CheckCircle2, ClipboardCheck,
-  Crown, Gavel, Hash, History, Layers, MapPin, RefreshCw, RotateCcw, ScrollText, Trophy,
+  Crown, Gavel, History, Layers, MapPin, RefreshCw, RotateCcw, ScrollText, Trophy,
 } from 'lucide-react';
 import { StatusBadge } from '../../common/StatusBadge.jsx';
 import { formatDate } from '../../../utils/formatters.js';
@@ -79,7 +79,6 @@ export function JudgingOverview({
   const divisions = round1.divisions.filter((division) => !division.groupId);
   const present = categories.reduce((total, category) => total + category.verifiedCount, 0);
   const ready = categories.reduce((total, category) => total + category.eligibleCount, 0);
-  const rangesSet = categories.filter((category) => category.trunkStart != null && category.trunkEnd != null).length;
   const finalists = finals?.finalists?.length ?? 0;
   const stats = [
     { label: 'Categories', value: divisions.length },
@@ -132,11 +131,9 @@ export function JudgingOverview({
       )}
 
       <OverviewSection title="Check-in & setup">
-        <div className="grid grid-cols-2 gap-3 sm:gap-5 [&>:last-child]:col-span-2 sm:grid-cols-3 sm:[&>:last-child]:col-span-1">
+        <div className="grid grid-cols-2 gap-3 sm:gap-5">
           <ActionTile icon={ClipboardCheck} title="Check-in & attendance" description="Confirm arrivals and enter trunk numbers."
             badge={`${number.format(present)} present`} variant={present ? 'confirmed' : 'draft'} onClick={() => onOpenView('CHECKIN')} />
-          <ActionTile icon={Hash} title="Trunk number ranges" description="Set the number range for each category."
-            badge={`${rangesSet}/${categories.length} configured`} variant={rangesSet < categories.length ? 'pending' : 'confirmed'} onClick={() => onOpenView('RANGES')} />
           <ActionTile icon={Gavel} title="Judges & links" description="Manage the panel and copy private scoring links."
             badge={`${number.format(judges.length)} assigned`} variant={judges.length ? 'completed' : 'pending'} onClick={() => onOpenView('JUDGES')} />
         </div>

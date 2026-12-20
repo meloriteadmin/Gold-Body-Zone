@@ -631,7 +631,7 @@ describe('Trunk Number Assignment – GOLD BODY ZONE', () => {
     assert.equal(mockRegistrations[1].trunkNumber, 2);
   });
 
-  it('assigns each category only inside its own configured range', async () => {
+  it('uses configured ranges for bulk assignment and accepts unused manual numbers', async () => {
     mockCategories[0].trunkEnd = 50;
     mockCategories.push({ id: 'cat-second', competitionId: 'comp-closed-1', name: 'Category B', trunkStart: 51, trunkEnd: 60 });
     mockRegistrations = [
@@ -641,7 +641,8 @@ describe('Trunk Number Assignment – GOLD BODY ZONE', () => {
     await assignTrunkNumbersForCompetition('comp-closed-1');
     assert.equal(mockRegistrations[0].trunkNumber, 1);
     assert.equal(mockRegistrations[1].trunkNumber, 51);
-    await assert.rejects(() => editRegistrationTrunkNumber('comp-closed-1', 'second', 50), /between 51 and 60/);
+    await editRegistrationTrunkNumber('comp-closed-1', 'second', 50);
+    assert.equal(mockRegistrations[1].trunkNumber, 50);
   });
 
   it('rejects bulk assignment when a category range is full', async () => {

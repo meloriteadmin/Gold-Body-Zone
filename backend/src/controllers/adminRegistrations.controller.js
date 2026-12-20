@@ -14,7 +14,6 @@ import {
   CONFIRMED_PAID_WHERE, isCollectionBlocked, isManualPayment, publicPaymentStatus, verifyCashfreePayment,
 } from '../services/paymentSettlement.service.js';
 import { categoryMatchesMeasurements, categoryMatchesGender } from '../services/categoryRules.js';
-import { assertTrunkInCategoryRange } from '../services/trunkRange.service.js';
 import { HttpError } from '../utils/httpError.js';
 import { checkAgeEligibility } from '../utils/ageEligibility.js';
 import {
@@ -320,7 +319,6 @@ export async function createManualRegistration(req, res, next) {
     if (requestedTrunk !== null && (!Number.isInteger(requestedTrunk) || requestedTrunk < 1 || requestedTrunk > 99999)) {
       throw new HttpError(400, 'Trunk number must be a positive whole number.');
     }
-    if (requestedTrunk !== null) assertTrunkInCategoryRange(targetCategory, requestedTrunk);
     const details = checkoutDetails(validated, competition, targetCategory, targetGroup, {
       isManual: true, paymentMethod: isOnline ? 'UPI' : rawMethod,
     });
@@ -373,9 +371,6 @@ export async function createManualRegistration(req, res, next) {
       await assertCheckoutCapacity(tx, latest);
       if (toPaisa(latest.registrationFee) === null) throw new HttpError(400, 'A valid payment amount is required.');
       if (requestedTrunk !== null) {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${competition.id}))`;
-        const category = await tx.competitionCategory.findUnique({ where: { id: details.categoryId } });
-        assertTrunkInCategoryRange(category, requestedTrunk);
         const duplicate = await tx.registration.findFirst({
           where: { competitionId: competition.id, trunkNumber: requestedTrunk }, select: { id: true },
         });

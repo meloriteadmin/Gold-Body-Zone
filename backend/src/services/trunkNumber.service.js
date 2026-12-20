@@ -255,9 +255,6 @@ export async function editRegistrationTrunkNumber(competitionId, registrationId,
       );
     }
 
-    const category = await tx.competitionCategory.findUnique({ where: { id: registration.categoryId } });
-    assertTrunkInCategoryRange(category, newNumber);
-
     // If unchanged, return existing
     if (registration.trunkNumber === newNumber) {
       return serializeRegistration(registration);

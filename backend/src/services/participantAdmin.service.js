@@ -124,7 +124,7 @@ export async function searchAttendanceParticipants(rawQuery, rawCursor) {
       age: true, heightCm: true, weightKg: true, trunkNumber: true, verifiedAt: true,
       registrationStatus: true, paymentStatus: true, groupName: true,
       competition: { select: { name: true, eventDate: true } },
-      category: { select: { id: true, name: true, categoryType: true, trunkStart: true, trunkEnd: true } },
+      category: { select: { id: true, name: true, categoryType: true } },
       payment: {
         select: { status: true, cashfreeConfirmedAt: true, cashfreeOrderId: true, cashfreePaymentId: true, manualConfirmation: true, verificationSource: true },
       },
@@ -357,12 +357,6 @@ export async function updateParticipantDetails(registrationId, body = {}) {
     }
   }
 
-  if (categoryId !== existing.categoryId && data.trunkNumber === undefined && existing.trunkNumber != null) {
-    if (category.trunkStart == null || existing.trunkNumber < category.trunkStart || existing.trunkNumber > category.trunkEnd) {
-      data.trunkNumber = null;
-      trunkChange = true;
-    }
-  }
   if (Object.keys(data).length === 0) {
     const current = await prisma.registration.findUnique({ where: { id: registrationId }, include: REGISTRATION_INCLUDE });
     return serializeWithVerification(current);
@@ -398,25 +392,6 @@ export async function updateParticipantDetails(registrationId, body = {}) {
         });
         if (!eligible || data.registrationStatus === 'CANCELLED') {
           throw new HttpError(409, 'Check-in requires a confirmed registration with verified payment.');
-        }
-      }
-      if (data.trunkNumber != null && (trunkChange || categoryId !== existing.categoryId)) {
-        const currentCategory = await tx.competitionCategory.findUnique({ where: { id: categoryId } });
-        if (!currentCategory) throw new HttpError(400, 'Selected category no longer exists.');
-        const manualCheckIn = body.verified === true && existing.registrationStatus === 'CONFIRMED' && existing.paymentStatus === 'PAID';
-        if (!manualCheckIn || (currentCategory.trunkStart != null && currentCategory.trunkEnd != null)) {
-          assertTrunkInCategoryRange(currentCategory, data.trunkNumber);
-        } else {
-          const reservedRange = await tx.competitionCategory.findFirst({
-            where: {
-              competitionId: existing.competitionId,
-              id: { not: categoryId },
-              trunkStart: { lte: data.trunkNumber },
-              trunkEnd: { gte: data.trunkNumber },
-            },
-            select: { name: true },
-          });
-          if (reservedRange) throw new HttpError(409, `Trunk number ${data.trunkNumber} is reserved for ${reservedRange.name}.`);
         }
       }
       if (trunkChange && data.trunkNumber != null) {

@@ -252,7 +252,6 @@ export function CategoryBreakdownPanel({
                           <p className="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
                             {TYPE_LABEL[cat.categoryType] || cat.categoryType} · {cat.gender}
                           </p>
-                          <p className="mt-1 text-xs text-zinc-300">Trunk: {cat.trunkStart != null ? `${cat.trunkStart}–${cat.trunkEnd}` : 'Set a range'}</p>
                         </div>
                         <span className="shrink-0 rounded-lg bg-white/[0.06] px-2 py-1 font-display text-xl font-extrabold text-white">
                           {cat.summary.total}

@@ -91,9 +91,7 @@ export function ParticipantCheckInDialog({ participant, category, onClose, onSav
               placeholder="Enter trunk number" className={inputClass} />
           </label>
           <p id={trunkHintId} className="text-xs text-zinc-400">
-            {!weightChanged && !heightChanged && category?.trunkStart != null && category?.trunkEnd != null
-              ? `Use ${category.trunkStart}–${category.trunkEnd} for ${category.name}.`
-              : 'Use a unique trunk number for this competition.'}
+            Use a unique trunk number for this competition.
           </p>
           {(categoryType === 'WEIGHT' && weightChanged || categoryType === 'HEIGHT' && heightChanged) && (
             <p className="text-xs text-zinc-400">The new measurement is checked against this competition’s categories when you save.</p>

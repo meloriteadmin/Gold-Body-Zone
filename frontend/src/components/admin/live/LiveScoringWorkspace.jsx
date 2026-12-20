@@ -10,7 +10,6 @@ import { CheckInSlide } from './CheckInSlide.jsx';
 import { JudgingOverview } from './JudgingOverview.jsx';
 import { LiveJudgesPanel } from './LiveJudgesPanel.jsx';
 import { RoundRunnerView } from './RoundRunnerView.jsx';
-import { TrunkRangesSlide } from './TrunkRangesSlide.jsx';
 import {
   Banner,
   GhostButton,
@@ -158,7 +157,7 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
   const [busy, setBusy] = useState(false);
 
   // iOS Slide Stack navigation state
-  const [view, setView] = useState('HUB'); // 'HUB' | 'CHECKIN' | 'RANGES' | 'JUDGES' | 'CATEGORY' | 'FINALS' | 'RESULTS' | 'HISTORY' | 'LOG'
+  const [view, setView] = useState('HUB'); // 'HUB' | 'CHECKIN' | 'JUDGES' | 'CATEGORY' | 'FINALS' | 'RESULTS' | 'HISTORY' | 'LOG'
   const [selectedDivisionKey, setSelectedDivisionKey] = useState('');
   const [checkInCategoryId, setCheckInCategoryId] = useState('');
 
@@ -247,7 +246,7 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
     );
   }
 
-  const { competition, judges, openHeat, categories = [], round1 } = dash;
+  const { competition, judges, openHeat, round1 } = dash;
 
   // Actions
   const openLiveHeat = (body) =>
@@ -351,16 +350,6 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
         <CheckInSlide
           competition={competition}
           initialCategoryId={checkInCategoryId}
-          onBack={() => setView('HUB')}
-          onDataChanged={() => load({ silent: true })}
-        />
-      )}
-
-      {/* LEVEL 2: TRUNK NUMBER RANGES */}
-      {view === 'RANGES' && (
-        <TrunkRangesSlide
-          competition={competition}
-          categories={categories}
           onBack={() => setView('HUB')}
           onDataChanged={() => load({ silent: true })}
         />

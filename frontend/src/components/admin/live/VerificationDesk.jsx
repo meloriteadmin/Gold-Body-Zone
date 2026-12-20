@@ -30,7 +30,7 @@ export function VerificationDesk({ competition, onBack, embedded = false, onManu
       .fetchCategoryBoard(competition.id)
       .then((data) =>
         setCategories(
-          (data.categories || []).map((c) => ({ id: c.id, name: c.name, categoryType: c.categoryType, groups: c.groups, trunkStart: c.trunkStart, trunkEnd: c.trunkEnd }))
+          (data.categories || []).map((c) => ({ id: c.id, name: c.name, categoryType: c.categoryType, groups: c.groups }))
         )
       )
       .catch(() => setCategories([]));
@@ -78,9 +78,7 @@ export function VerificationDesk({ competition, onBack, embedded = false, onManu
     if (!opts?.keepOpen) setEditing(null);
     else setEditing(updated);
     setResults((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-    setFlash(updated.categoryId !== editing?.categoryId && editing?.trunkNumber != null && updated.trunkNumber == null
-      ? `${updated.participantName} moved category. Assign a new trunk number from the new range.`
-      : `${updated.participantName} saved${updated.trunkNumber != null ? ` · Trunk #${updated.trunkNumber}` : ''}.`);
+    setFlash(`${updated.participantName} saved${updated.trunkNumber != null ? ` · Trunk #${updated.trunkNumber}` : ''}.`);
     onSaved?.(updated);
   };
 
@@ -159,7 +157,6 @@ export function VerificationDesk({ competition, onBack, embedded = false, onManu
         <ParticipantEditModal
           participant={editing}
           categories={categories}
-          competitionId={competition.id}
           onClose={() => setEditing(null)}
           onSaved={handleSaved}
         />
