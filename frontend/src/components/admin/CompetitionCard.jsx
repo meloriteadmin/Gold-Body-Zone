@@ -4,7 +4,12 @@ import { StatusBadge } from '../common/StatusBadge.jsx';
 import { getCompetitionPoster } from '../../utils/competitionHelpers.js';
 import { formatDate, formatFee } from '../../utils/formatters.js';
 
-export function CompetitionCard({ competition }) {
+export function CompetitionCard({
+  competition,
+  to = `/admin/competitions/${competition.id}`,
+  actionLabel = 'View Details',
+  live = false,
+}) {
   const posterSrc = getCompetitionPoster(competition);
 
   const statusVariant = competition.isCompleted
@@ -21,8 +26,8 @@ export function CompetitionCard({ competition }) {
 
   return (
     <Link
-      to={`/admin/competitions/${competition.id}`}
-      className="group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.08] bg-[#1a1a1a] text-left shadow-lg transition-all duration-200 hover:-translate-y-1 hover:border-[#F15A24]/50 hover:shadow-xl hover:shadow-[#F15A24]/10"
+      to={to}
+      className="group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.08] bg-[#1a1a1a] text-left shadow-lg transition-all duration-200 hover:-translate-y-1 hover:border-[#F15A24]/50 hover:shadow-xl hover:shadow-[#F15A24]/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F15A24]"
     >
       {/* Poster Container */}
       <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#121212]">
@@ -38,7 +43,7 @@ export function CompetitionCard({ competition }) {
           <span className="rounded-md border border-black/40 bg-black/60 px-2 py-0.5 text-[11px] font-bold tracking-wider text-[#F15A24] uppercase backdrop-blur-md">
             {competition.competitionType}
           </span>
-          <StatusBadge variant={statusVariant}>{statusLabel}</StatusBadge>
+          <StatusBadge variant={live ? 'pending' : statusVariant}>{live ? 'Form live' : statusLabel}</StatusBadge>
         </div>
 
         {/* Bottom Fee Overlay */}
@@ -75,7 +80,7 @@ export function CompetitionCard({ competition }) {
         <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] pt-3 text-xs">
           <span className="text-zinc-400">{competition.registrationStats?.total ?? 0} registrations</span>
           <span className="font-bold tracking-wider text-[#F15A24] uppercase text-[11px] transition-transform group-hover:translate-x-0.5">
-            View Details →
+            {actionLabel} →
           </span>
         </div>
       </div>

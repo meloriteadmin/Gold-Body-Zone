@@ -1,33 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Award,
-  CheckCircle2,
-  ClipboardCheck,
-  Crown,
-  Gavel,
-  Hash,
-  History,
-  Layers,
   Loader2,
   Printer,
-  RefreshCw,
-  RotateCcw,
-  ScrollText,
   Trophy,
-  Vote,
 } from 'lucide-react';
 import { apiClient } from '../../../lib/apiClient.js';
 import { formatDate } from '../../../utils/formatters.js';
 import { CheckInSlide } from './CheckInSlide.jsx';
+import { JudgingOverview } from './JudgingOverview.jsx';
 import { LiveJudgesPanel } from './LiveJudgesPanel.jsx';
 import { RoundRunnerView } from './RoundRunnerView.jsx';
 import { TrunkRangesSlide } from './TrunkRangesSlide.jsx';
 import {
   Banner,
   GhostButton,
-  IosGroupedSection,
   IosNavBar,
-  IosRow,
   SectionCard,
   TrunkBadge,
   participantLabel,
@@ -70,7 +57,7 @@ function FinalResultsSlide({ dash, onBack }) {
         subtitle={`${competition.venue || ''} ${competition.eventDate ? `· ${formatDate(competition.eventDate)}` : ''}`}
         icon={Trophy}
       >
-        <div className="space-y-5">
+        <div className="grid items-start gap-5 xl:grid-cols-2">
           <div>
             <p className="mb-2 text-[11px] font-bold tracking-wider text-[#F15A24] uppercase">Overall Titles</p>
             {displayAwards.length === 0 ? (
@@ -126,12 +113,12 @@ function FinalResultsSlide({ dash, onBack }) {
             )}
           </div>
 
-          <div>
+          <div className="xl:col-span-2">
             <p className="mb-2 text-[11px] font-bold tracking-wider text-[#F15A24] uppercase">Category Winners &amp; Top Performers</p>
             {qualified.length === 0 ? (
               <p className="text-xs text-zinc-500">No category winners confirmed yet.</p>
             ) : (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {qualified.map((d) => (
                   <div key={d.divisionKey} className="rounded-xl border border-white/[0.06] bg-[#141416] p-3">
                     <p className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
@@ -195,6 +182,10 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
     load();
   }, [load]);
 
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [view]);
+
   // Fast polling while a form is open so auto-reveal appears immediately!
   useEffect(() => {
     const interval = dash?.openHeat ? 1500 : 5000;
@@ -256,7 +247,7 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
     );
   }
 
-  const { competition, judges, openHeat, categories = [], round1, finals, overallTitleAwards = [] } = dash;
+  const { competition, judges, openHeat, categories = [], round1 } = dash;
 
   // Actions
   const openLiveHeat = (body) =>
@@ -327,168 +318,32 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
     setView('FINALS');
   };
 
-  const missingRangesCount = categories.filter((c) => c.trunkStart == null || c.trunkEnd == null).length;
-  const verifiedTotal = categories.reduce((s, c) => s + (c.verifiedCount || 0), 0);
   const activeDivision = round1.divisions.find((d) => d.divisionKey === selectedDivisionKey) || null;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
+    <div className="mx-auto w-full max-w-[100rem] space-y-4">
       {message && <Banner tone={message.tone} onClose={() => setMessage(null)}>{message.text}</Banner>}
 
-      {/* LEVEL 1: COMPETITION HUB */}
       {view === 'HUB' && (
-        <div className="ios-slide-enter space-y-5">
-          <IosNavBar
-            backLabel="All Competitions"
-            onBack={onBack}
-            title={competition.name}
-            subtitle={`${competition.venue || 'Venue not set'} · ${formatDate(competition.eventDate)}`}
-            right={(
-              <GhostButton onClick={() => load()} className="min-h-10">
-                <RefreshCw className="h-3.5 w-3.5" /> Refresh
-              </GhostButton>
-            )}
-          />
-
-          {openHeat && (
-            <button
-              type="button"
-              onClick={openOpenHeatSlide}
-              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-amber-500/50 bg-amber-500/15 p-4 text-left transition-all hover:bg-amber-500/20"
-            >
-              <div className="flex items-center gap-3">
-                <span className="relative flex h-3 w-3 shrink-0">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
-                  <span className="relative inline-flex h-3 w-3 rounded-full bg-amber-400" />
-                </span>
-                <div>
-                  <p className="text-[10px] font-bold tracking-wider text-amber-300 uppercase">Live on Judges’ Screens</p>
-                  <p className="text-sm font-bold text-white">{openHeat.label} ({openHeat.submittedCount}/{openHeat.totalJudges} submitted)</p>
-                </div>
-              </div>
-              <span className="shrink-0 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-black">Open ›</span>
-            </button>
-          )}
-
-          <IosGroupedSection title="1. Check-in & Setup">
-            <IosRow
-              icon={ClipboardCheck}
-              iconTone="emerald"
-              title="Check-in & Attendance"
-              subtitle="Verify arrivals and assign trunk numbers"
-              badge={`${verifiedTotal} Present`}
-              badgeTone={verifiedTotal > 0 ? 'emerald' : 'zinc'}
-              onClick={() => { setCheckInCategoryId(''); setView('CHECKIN'); }}
-            />
-            <IosRow
-              icon={Hash}
-              iconTone="blue"
-              title="Trunk Number Ranges"
-              subtitle="Set separate trunk number range for each category"
-              badge={missingRangesCount > 0 ? `${missingRangesCount} Missing` : 'All Set'}
-              badgeTone={missingRangesCount > 0 ? 'amber' : 'emerald'}
-              onClick={() => setView('RANGES')}
-            />
-            <IosRow
-              icon={Gavel}
-              iconTone="orange"
-              title="Judges & Links"
-              subtitle={judges.length ? judges.map((j, i) => `J${i + 1}: ${j.name}`).join(' · ') : 'Add judges and copy their private scoring links'}
-              badge={`${judges.length} Judge${judges.length === 1 ? '' : 's'}`}
-              badgeTone={judges.length === 0 ? 'amber' : 'blue'}
-              onClick={() => setView('JUDGES')}
-            />
-          </IosGroupedSection>
-
-          <IosGroupedSection
-            title="2. Categories (Tap a category to judge verified participants)"
-            footer="Only participants marked Verified / Present in Check-in appear inside each category."
-          >
-            {round1.divisions.filter((d) => !d.groupId).map((d) => {
-              const cat = categoriesById.get(d.categoryId);
-              const isLive = openHeat && openHeat.categoryId === d.categoryId;
-              const badge = isLive
-                ? 'Live Now'
-                : d.qualifiers.length > 0
-                  ? `Top: ${d.qualifiers.map((q) => `#${q.trunkNumber}`).join(', ')}`
-                  : d.rounds?.length > 0
-                    ? `${d.rounds.length} Round${d.rounds.length === 1 ? '' : 's'}`
-                    : 'Not Started';
-              const badgeTone = isLive ? 'amber' : d.qualifiers.length > 0 ? 'emerald' : d.rounds?.length > 0 ? 'blue' : 'zinc';
-              return (
-                <IosRow
-                  key={d.divisionKey}
-                  icon={Layers}
-                  iconTone={d.qualifiers.length > 0 ? 'emerald' : 'orange'}
-                  title={d.categoryName}
-                  subtitle={`${cat?.eligibleCount || 0} Verified & Ready${cat?.unverifiedCount ? ` · ${cat.unverifiedCount} waiting check-in` : ''}`}
-                  badge={badge}
-                  badgeTone={badgeTone}
-                  onClick={() => {
-                    setSelectedDivisionKey(d.divisionKey);
-                    setView('CATEGORY');
-                  }}
-                />
-              );
-            })}
-          </IosGroupedSection>
-
-          <IosGroupedSection title="3. Finals & Results">
-            <IosRow
-              icon={Crown}
-              iconTone="orange"
-              title="Finals (Top Performers)"
-              subtitle="Category top performers compete here (Elimination, Ranking, Titles)"
-              badge={`${finals?.finalists?.length || 0} Finalist${finals?.finalists?.length === 1 ? '' : 's'}`}
-              badgeTone={finals?.finalists?.length > 0 ? 'emerald' : 'zinc'}
-              onClick={() => setView('FINALS')}
-            />
-            <IosRow
-              icon={Trophy}
-              iconTone="amber"
-              title="Final Results & Print"
-              subtitle="Titles, finals ranking, and all category winners"
-              badge={`${overallTitleAwards.length} Title${overallTitleAwards.length === 1 ? '' : 's'}`}
-              badgeTone={overallTitleAwards.length > 0 ? 'emerald' : 'zinc'}
-              onClick={() => setView('RESULTS')}
-            />
-          </IosGroupedSection>
-
-          <IosGroupedSection title="Competition Controls">
-            <IosRow
-              icon={History}
-              iconTone="zinc"
-              title="Form History"
-              subtitle="All judge forms sent in this competition"
-              badge={`${dash.heats.length}`}
-              onClick={() => setView('HISTORY')}
-            />
-            <IosRow
-              icon={ScrollText}
-              iconTone="zinc"
-              title="Admin Decisions Log"
-              subtitle="Record of vote adjustments, ranking edits, and winners"
-              badge={`${dash.decisionLog.length}`}
-              onClick={() => setView('LOG')}
-            />
-            <IosRow
-              icon={CheckCircle2}
-              iconTone="emerald"
-              title="End Competition & Move to History"
-              subtitle="Mark this competition finished when all winners are saved"
-              onClick={endCompetition}
-              disabled={busy || Boolean(openHeat)}
-            />
-            <IosRow
-              icon={RotateCcw}
-              iconTone="red"
-              title="Reset Scoring Data"
-              subtitle="Clear rounds and titles (participants stay intact)"
-              onClick={resetAll}
-              disabled={busy}
-            />
-          </IosGroupedSection>
-        </div>
+        <JudgingOverview
+          dash={dash}
+          categoriesById={categoriesById}
+          loading={loading}
+          busy={busy}
+          onBack={onBack}
+          onRefresh={() => load()}
+          onOpenView={(nextView) => {
+            if (nextView === 'CHECKIN') setCheckInCategoryId('');
+            setView(nextView);
+          }}
+          onOpenCategory={(key) => {
+            setSelectedDivisionKey(key);
+            setView('CATEGORY');
+          }}
+          onOpenHeat={openOpenHeatSlide}
+          onEndCompetition={endCompetition}
+          onReset={resetAll}
+        />
       )}
 
       {/* LEVEL 2: CHECK-IN & ATTENDANCE */}

@@ -55,18 +55,18 @@ export function TrunkRangesSlide({ competition, categories: initialCategories = 
       {flash && <Banner tone="success" onClose={() => setFlash('')}>{flash}</Banner>}
       {error && <Banner tone="error" onClose={() => setError('')}>{error}</Banner>}
 
-      <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#1c1c1e] divide-y divide-white/[0.06]">
+      <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
         {categories.map((cat) => (
-          <div key={cat.id} className="p-4 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <div key={cat.id} className="min-w-0 rounded-2xl border border-white/10 bg-[#1a1a1a] p-4 sm:p-5">
+            <div className="space-y-4">
               <div>
-                <p className="text-base font-bold text-white">{cat.name}</p>
-                <p className="text-xs text-zinc-400">
+                <h3 className="font-display text-xl font-bold text-white">{cat.name}</h3>
+                <p className="mt-1 text-xs text-zinc-400">
                   {cat.trunkStart != null ? `Active range: ${cat.trunkStart} – ${cat.trunkEnd}` : 'No range set yet'}
                 </p>
               </div>
-              <div className="flex flex-wrap items-end gap-2">
-                <label className="w-24 text-[11px] font-semibold text-zinc-400">
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2">
+                <label className="min-w-0 text-xs font-semibold text-zinc-400">
                   From
                   <input
                     type="number"
@@ -78,7 +78,7 @@ export function TrunkRangesSlide({ competition, categories: initialCategories = 
                     className="mt-1 h-11 w-full rounded-xl border border-white/15 bg-[#141416] px-3 text-sm font-bold text-white focus:border-[#F15A24] focus:outline-none"
                   />
                 </label>
-                <label className="w-24 text-[11px] font-semibold text-zinc-400">
+                <label className="min-w-0 text-xs font-semibold text-zinc-400">
                   To
                   <input
                     type="number"

@@ -582,6 +582,7 @@ export async function listLiveCompetitions() {
       where: { isCompleted: false },
       include: {
         categories: { select: { id: true } },
+        _count: { select: { registrations: { where: CONFIRMED_PAID_WHERE } } },
         registrations: {
           select: { id: true, registrationStatus: true, paymentStatus: true, trunkNumber: true, verifiedAt: true },
         },
@@ -615,6 +616,8 @@ export async function listLiveCompetitions() {
         venue: c.venue,
         eventDate: toIso(c.eventDate),
         posterUrl: c.posterUrl,
+        registrationFee: c.registrationFee == null ? null : Number(c.registrationFee),
+        registrationStats: { total: c._count.registrations },
         isPublished: c.isPublished,
         isRegistrationClosed: c.isRegistrationClosed,
         categoriesCount: c.categories.length,

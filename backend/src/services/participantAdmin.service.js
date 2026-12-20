@@ -304,10 +304,6 @@ export async function updateParticipantDetails(registrationId, body = {}) {
       trunkChange = true;
     }
   }
-  if (data.trunkNumber != null && (trunkChange || categoryId !== existing.categoryId)) {
-    assertTrunkInCategoryRange(category, data.trunkNumber);
-  }
-
   if (Object.keys(data).length === 0) {
     const current = await prisma.registration.findUnique({ where: { id: registrationId }, include: REGISTRATION_INCLUDE });
     return serializeWithVerification(current);
@@ -335,6 +331,25 @@ export async function updateParticipantDetails(registrationId, body = {}) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${existing.competitionId}))`;
       } catch {
         /* ignore */
+      }
+      if (data.trunkNumber != null && (trunkChange || categoryId !== existing.categoryId)) {
+        const currentCategory = await tx.competitionCategory.findUnique({ where: { id: categoryId } });
+        if (!currentCategory) throw new HttpError(400, 'Selected category no longer exists.');
+        const manualCheckIn = body.verified === true && existing.registrationStatus === 'CONFIRMED' && existing.paymentStatus === 'PAID';
+        if (!manualCheckIn || (currentCategory.trunkStart != null && currentCategory.trunkEnd != null)) {
+          assertTrunkInCategoryRange(currentCategory, data.trunkNumber);
+        } else {
+          const reservedRange = await tx.competitionCategory.findFirst({
+            where: {
+              competitionId: existing.competitionId,
+              id: { not: categoryId },
+              trunkStart: { lte: data.trunkNumber },
+              trunkEnd: { gte: data.trunkNumber },
+            },
+            select: { name: true },
+          });
+          if (reservedRange) throw new HttpError(409, `Trunk number ${data.trunkNumber} is reserved for ${reservedRange.name}.`);
+        }
       }
       if (trunkChange && data.trunkNumber != null) {
         const duplicate = await tx.registration.findFirst({

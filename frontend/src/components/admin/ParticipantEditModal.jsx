@@ -284,14 +284,14 @@ export function ParticipantEditModal({ participant, categories = [], competition
                     className={`${inputCls} pl-9 font-display text-lg font-bold`}
                   />
                 </div>
-                <button
+                {competitionId && <button
                   type="button"
                   onClick={fillNextTrunk}
                   disabled={loadingNext}
                   className="shrink-0 rounded-xl border border-white/10 bg-[#222222] px-3 text-[11px] font-bold text-zinc-200 hover:border-[#F15A24] hover:text-white disabled:opacity-50"
                 >
                   {loadingNext ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Next free'}
-                </button>
+                </button>}
               </div>
               <p className="mt-1 text-xs text-zinc-400">{selectedCategory?.trunkStart != null ? `Use ${selectedCategory.trunkStart}–${selectedCategory.trunkEnd} for ${selectedCategory.name}.` : 'Set this category’s trunk range before assigning a number.'} Numbers stay unique across the competition. Leave empty to remove.</p>
             </div>
