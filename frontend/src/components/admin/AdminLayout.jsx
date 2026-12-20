@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ClipboardCheck,
   Dumbbell,
   Gavel,
   History,
@@ -23,6 +24,7 @@ const NAV_ITEMS = [
     icon: Trophy,
     end: false,
   },
+  { to: '/admin/attendance', label: 'Attendance', icon: ClipboardCheck, end: true },
   {
     to: '/admin/history',
     label: 'History',
@@ -41,6 +43,7 @@ const NAV_ITEMS = [
 const ROUTE_TITLES = {
   '/admin': 'Dashboard',
   '/admin/competitions': 'Competitions',
+  '/admin/attendance': 'Attendance',
   '/admin/history': 'Competition History',
   '/admin/judge': 'Judging Control Room',
   '/admin/profile': 'Admin Profile',
@@ -110,7 +113,6 @@ export function AdminLayout() {
           </button>
         </div>
 
-        {/* Navigation - Strictly the 5 sections + Logout */}
         <nav
           className="flex-1 space-y-1.5 px-4 py-6"
           aria-label="Admin Navigation"
@@ -146,7 +148,6 @@ export function AdminLayout() {
           })}
         </nav>
 
-        {/* Logout (6th sidebar option) */}
         <div className="border-t border-white/[0.08] p-4">
           <button
             type="button"

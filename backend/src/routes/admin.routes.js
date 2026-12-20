@@ -66,6 +66,7 @@ import {
   openHeatHandler,
   regenerateJudgeLinkHandler,
   resetLiveScoringHandler,
+  searchAttendanceParticipantsHandler,
   searchParticipantsHandler,
   setRound1QualifiersHandler,
   setRound1AdvancementsHandler,
@@ -263,6 +264,7 @@ router.post('/live/competitions/:id/reset', resetLiveScoringHandler);
 router.post('/live/competitions/:id/judges/:judgeId/regenerate-link', regenerateJudgeLinkHandler);
 
 // Participant verification & category board
+router.get('/attendance/participants', searchAttendanceParticipantsHandler);
 router.get('/live/competitions/:id/participants/search', searchParticipantsHandler);
 router.get('/live/competitions/:id/category-board', categoryBoardHandler);
 router.get('/live/competitions/:id/next-trunk-number', nextTrunkNumberHandler);

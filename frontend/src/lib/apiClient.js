@@ -702,6 +702,8 @@ export const apiClient = {
     ),
 
   // Participant verification & category board (admin)
+  searchAttendanceParticipants: (q, cursor) =>
+    request(`/admin/attendance/participants?${new URLSearchParams({ q, ...(cursor && { cursor }) })}`),
   searchCompetitionParticipants: (competitionId, q) =>
     request(
       `/admin/live/competitions/${encodeURIComponent(competitionId)}/participants/search?q=${encodeURIComponent(q)}`

@@ -1,6 +1,7 @@
 import { ALREADY_REGISTERED, CHECKOUT_PROCESSING, checkoutClaim, isFinanciallyProtected, matchingRegistrations } from './checkoutSession.service.js';
-import { CONFIRMED_PAID_WHERE } from './paymentSettlement.service.js';
+import { CONFIRMED_PAID_WHERE, publicPaymentStatus } from './paymentSettlement.service.js';
 import { getPrismaClient } from '../config/prisma.js';
+import { checkAgeEligibility } from '../utils/ageEligibility.js';
 import { HttpError } from '../utils/httpError.js';
 import { REGISTRATION_INCLUDE, serializeRegistration } from '../utils/serializers.js';
 import { categoryMatchesMeasurements, categoryMatchesGender, matchingCategory } from './categoryRules.js';
@@ -16,9 +17,14 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const GENDERS = new Set(['MALE', 'FEMALE', 'OTHER']);
 const REPRESENTING = new Set(['GYM', 'INDIVIDUAL']);
 const REG_STATUSES = new Set(['CONFIRMED', 'CANCELLED']);
+const ATTENDANCE_PAGE_SIZE = 30;
 
 function clean(value) {
   return typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+}
+
+function participantNameMatches(query) {
+  return { AND: query.split(' ').map((word) => ({ participantName: { contains: word, mode: 'insensitive' } })) };
 }
 
 function serializeWithVerification(reg) {
@@ -76,7 +82,7 @@ export async function searchCompetitionParticipants(competitionId, rawQuery) {
   // Multi-word names in any order: every word must match the name
   const words = q.split(' ').filter((w) => w.length > 1);
   if (words.length > 1) {
-    or.push({ AND: words.map((w) => ({ participantName: { contains: w, mode: 'insensitive' } })) });
+    or.push(participantNameMatches(words.join(' ')));
   }
 
   const registrations = await prisma.registration.findMany({
@@ -95,6 +101,52 @@ export async function searchCompetitionParticipants(competitionId, rawQuery) {
   });
 
   return { participants: registrations.map(serializeWithVerification), query: q };
+}
+
+export async function searchAttendanceParticipants(rawQuery, rawCursor) {
+  const query = clean(rawQuery);
+  const cursor = clean(rawCursor);
+  if (!query) return { participants: [], nextCursor: null };
+  if (query.length > 120 || cursor.length > 80) throw new HttpError(400, 'Invalid attendance search.');
+
+  const matches = [
+    participantNameMatches(query),
+    { registrationCode: { contains: query, mode: 'insensitive' } },
+  ];
+  if (/^[\d\s+()-]+$/.test(query) && /\d/.test(query)) {
+    matches.push({ mobileNumber: { contains: query.replace(/\D/g, '') } });
+  }
+
+  const registrations = await getPrismaClient().registration.findMany({
+    where: { OR: matches },
+    select: {
+      id: true, participantName: true, registrationCode: true, competitionId: true,
+      age: true, heightCm: true, weightKg: true, trunkNumber: true, verifiedAt: true,
+      registrationStatus: true, paymentStatus: true, groupName: true,
+      competition: { select: { name: true, eventDate: true } },
+      category: { select: { id: true, name: true, categoryType: true, trunkStart: true, trunkEnd: true } },
+      payment: {
+        select: { status: true, cashfreeConfirmedAt: true, cashfreeOrderId: true, cashfreePaymentId: true, manualConfirmation: true, verificationSource: true },
+      },
+    },
+    orderBy: [{ participantName: 'asc' }, { id: 'asc' }],
+    ...(cursor && { cursor: { id: cursor }, skip: 1 }),
+    take: ATTENDANCE_PAGE_SIZE + 1,
+  });
+  const page = registrations.slice(0, ATTENDANCE_PAGE_SIZE);
+  return {
+    participants: page.map(({ payment, ...entry }) => {
+      const paymentStatus = publicPaymentStatus({ ...entry, payment });
+      return {
+        ...entry,
+        heightCm: entry.heightCm == null ? null : Number(entry.heightCm),
+        weightKg: entry.weightKg == null ? null : Number(entry.weightKg),
+        paymentStatus,
+        canCheckIn: entry.registrationStatus === 'CONFIRMED' && payment?.status === 'PAID' && paymentStatus === 'PAID',
+      };
+    }),
+    nextCursor: registrations.length > ATTENDANCE_PAGE_SIZE ? page.at(-1).id : null,
+  };
 }
 
 /**
@@ -280,6 +332,13 @@ export async function updateParticipantDetails(registrationId, body = {}) {
   }
 
   if (body.verified !== undefined) {
+    if (typeof body.verified !== 'boolean') throw new HttpError(400, 'Attendance must be present or absent.');
+    if (body.verified) {
+      const ageCheck = checkAgeEligibility(competition.ageEligibility, data.age ?? existing.age, competition.competitionType);
+      if (!ageCheck.eligible) throw new HttpError(400, ageCheck.message);
+      if (category.categoryType === 'HEIGHT' && measuredHeight == null) throw new HttpError(400, 'Enter the participant’s height.');
+      if (category.categoryType === 'WEIGHT' && measuredWeight == null) throw new HttpError(400, 'Enter the participant’s weight.');
+    }
     data.verifiedAt = body.verified ? existing.verifiedAt || new Date() : null;
   }
 
@@ -331,6 +390,15 @@ export async function updateParticipantDetails(registrationId, body = {}) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${existing.competitionId}))`;
       } catch {
         /* ignore */
+      }
+      if (body.verified === true) {
+        const eligible = await tx.registration.findFirst({
+          where: { id: registrationId, ...CONFIRMED_PAID_WHERE },
+          select: { id: true },
+        });
+        if (!eligible || data.registrationStatus === 'CANCELLED') {
+          throw new HttpError(409, 'Check-in requires a confirmed registration with verified payment.');
+        }
       }
       if (data.trunkNumber != null && (trunkChange || categoryId !== existing.categoryId)) {
         const currentCategory = await tx.competitionCategory.findUnique({ where: { id: categoryId } });

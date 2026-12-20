@@ -19,6 +19,7 @@ import {
 import {
   getCompetitionCategoryBoard,
   getNextFreeTrunkNumber,
+  searchAttendanceParticipants,
   searchCompetitionParticipants,
   updateParticipantDetails,
 } from '../services/participantAdmin.service.js';
@@ -52,6 +53,7 @@ export const regenerateJudgeLinkHandler = wrap((req) => regenerateJudgeLink(req.
 export const searchParticipantsHandler = wrap((req) =>
   searchCompetitionParticipants(req.params.id, typeof req.query.q === 'string' ? req.query.q : '')
 );
+export const searchAttendanceParticipantsHandler = wrap((req) => searchAttendanceParticipants(req.query.q, req.query.cursor));
 export const categoryBoardHandler = wrap((req) => getCompetitionCategoryBoard(req.params.id));
 export const nextTrunkNumberHandler = wrap((req) => getNextFreeTrunkNumber(req.params.id, req.query.categoryId));
 export const updateParticipantHandler = wrap(async (req) => ({

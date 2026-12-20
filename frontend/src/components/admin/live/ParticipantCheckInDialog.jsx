@@ -20,7 +20,9 @@ export function ParticipantCheckInDialog({ participant, category, onClose, onSav
   const showHeight = categoryType !== 'WEIGHT';
   const weightChanged = showWeight && String(weight) !== String(participant.weightKg ?? '');
   const heightChanged = showHeight && String(height) !== String(participant.heightCm ?? '');
-  const title = participant.verifiedAt ? 'Assign trunk number' : 'Check in participant';
+  const editing = Boolean(participant.verifiedAt && participant.trunkNumber != null);
+  const title = editing ? 'Edit attendance' : participant.verifiedAt ? 'Assign trunk number' : 'Check in participant';
+  const submitLabel = editing ? 'Save changes' : participant.verifiedAt ? 'Save trunk number' : 'Save and mark present';
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -58,7 +60,9 @@ export function ParticipantCheckInDialog({ participant, category, onClose, onSav
           <div>
             <h3 id={titleId} className="font-display text-3xl font-bold text-white">{title}</h3>
             <p className="mt-1 text-sm font-semibold">{participant.participantName}</p>
-            <p className="mt-1 text-xs text-zinc-400">{participant.registrationCode} · {category?.name || participant.category?.name || participant.categoryName}</p>
+            <p className="mt-1 text-xs text-zinc-400">
+              {[participant.registrationCode, participant.competition?.name, category?.name || participant.category?.name || participant.categoryName].filter(Boolean).join(' · ')}
+            </p>
           </div>
           <button type="button" onClick={onClose} disabled={saving} aria-label="Close check-in" className="rounded-lg p-2 text-zinc-400 hover:bg-white/10 hover:text-white disabled:opacity-50">
             <X className="size-5" aria-hidden="true" />
@@ -72,12 +76,12 @@ export function ParticipantCheckInDialog({ participant, category, onClose, onSav
             </label>
             {showWeight && (
               <label className="text-sm font-semibold">Weight (kg)
-                <input type="number" min="25" max="300" step="0.01" value={weight} onChange={(event) => setWeight(event.target.value)} className={inputClass} />
+                <input type="number" min="25" max="300" step="0.01" required={categoryType === 'WEIGHT'} value={weight} onChange={(event) => setWeight(event.target.value)} className={inputClass} />
               </label>
             )}
             {showHeight && (
               <label className="text-sm font-semibold">Height (cm)
-                <input type="number" min="80" max="260" step="0.01" value={height} onChange={(event) => setHeight(event.target.value)} className={inputClass} />
+                <input type="number" min="80" max="260" step="0.01" required={categoryType === 'HEIGHT'} value={height} onChange={(event) => setHeight(event.target.value)} className={inputClass} />
               </label>
             )}
           </div>
@@ -91,12 +95,15 @@ export function ParticipantCheckInDialog({ participant, category, onClose, onSav
               ? `Use ${category.trunkStart}–${category.trunkEnd} for ${category.name}.`
               : 'Use a unique trunk number for this competition.'}
           </p>
+          {(categoryType === 'WEIGHT' && weightChanged || categoryType === 'HEIGHT' && heightChanged) && (
+            <p className="text-xs text-zinc-400">The new measurement is checked against this competition’s categories when you save.</p>
+          )}
         </fieldset>
         <div className="flex flex-wrap justify-end gap-2 border-t border-white/10 p-5 sm:px-6">
           <GhostButton disabled={saving} onClick={onClose}>Cancel</GhostButton>
           <PrimaryButton type="submit" disabled={saving}>
             {saving ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <ClipboardCheck className="size-4" aria-hidden="true" />}
-            {participant.verifiedAt ? 'Save trunk number' : 'Save and mark present'}
+            {submitLabel}
           </PrimaryButton>
         </div>
       </form>
