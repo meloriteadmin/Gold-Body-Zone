@@ -61,6 +61,7 @@ import {
   categoryBoardHandler,
   closeHeatHandler,
   getLiveDashboardHandler,
+  listAttendanceCompetitionsHandler,
   listLiveCompetitionsHandler,
   nextTrunkNumberHandler,
   openHeatHandler,
@@ -265,6 +266,7 @@ router.post('/live/competitions/:id/judges/:judgeId/regenerate-link', regenerate
 
 // Participant verification & category board
 router.get('/attendance/participants', searchAttendanceParticipantsHandler);
+router.get('/attendance/competitions', listAttendanceCompetitionsHandler);
 router.get('/live/competitions/:id/participants/search', searchParticipantsHandler);
 router.get('/live/competitions/:id/category-board', categoryBoardHandler);
 router.get('/live/competitions/:id/next-trunk-number', nextTrunkNumberHandler);

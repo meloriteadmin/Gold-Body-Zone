@@ -76,6 +76,16 @@ export function AttendancePage() {
     return () => { active = false; window.clearTimeout(timer); };
   }, [query, cursor, searchKey]);
 
+  useEffect(() => {
+    const refresh = (event) => {
+      if (!/^\/admin\/competitions\/[^/]+\/complete$/.test(event.detail?.path || '')) return;
+      setCursors([null]);
+      setRevision((value) => value + 1);
+    };
+    window.addEventListener('admin-data-changed', refresh);
+    return () => window.removeEventListener('admin-data-changed', refresh);
+  }, []);
+
   const current = query && result?.key === searchKey ? result : null;
   const groups = new Map();
   for (const participant of current?.participants || []) {
@@ -96,7 +106,7 @@ export function AttendancePage() {
         <h2 className="flex items-center gap-3 font-display text-3xl font-bold tracking-wide text-white uppercase sm:text-4xl">
           <ClipboardCheck className="size-6 shrink-0 text-[#fb784b]" aria-hidden="true" /> Find a participant
         </h2>
-        <p className="mt-2 text-sm text-zinc-300">Search across competitions to check in an athlete or edit their attendance.</p>
+        <p className="mt-2 text-sm text-zinc-300">Search current competitions to check in an athlete or edit their attendance.</p>
         <label htmlFor="attendance-search" className="sr-only">Search participants</label>
         <div className="relative mt-5 max-w-3xl">
           <Search className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-[#fb784b]" aria-hidden="true" />
@@ -119,7 +129,7 @@ export function AttendancePage() {
       {current?.error && <Banner tone="error">{current.error} <button type="button" onClick={() => setRevision((value) => value + 1)} className="ml-2 font-bold underline">Retry</button></Banner>}
       {current?.participants && (
         <div className="space-y-6">
-          {groups.size === 0 && <p role="status" className="rounded-2xl border border-dashed border-white/15 bg-[#171717] p-8 text-center text-sm text-zinc-300">No registrations found for “{query}”.</p>}
+          {groups.size === 0 && <p role="status" className="rounded-2xl border border-dashed border-white/15 bg-[#171717] p-8 text-center text-sm text-zinc-300">No registrations in current competitions match “{query}”.</p>}
           {[...groups].map(([id, { competition, participants }]) => (
             <section key={id} aria-label={competition.name} className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-white/10 pb-3">
@@ -146,10 +156,10 @@ export function AttendancePage() {
       )}
 
       {selection && (
-        <ParticipantCheckInDialog participant={selection} category={selection.category} onClose={() => setSelection(null)} onSaved={(updated) => {
+        <ParticipantCheckInDialog participant={selection} category={selection.category} allowCompetitionChange onClose={() => setSelection(null)} onSaved={(updated) => {
           setSelection(null);
           const category = updated.category?.name || selection.category?.name;
-          setNotice(`${updated.participantName} · ${selection.competition.name} · ${category} · Present, trunk #${updated.trunkNumber}`);
+          setNotice(`${updated.participantName} · ${updated.competition?.name || selection.competition.name} · ${category} · Present, trunk #${updated.trunkNumber}`);
           setRevision((value) => value + 1);
         }} />
       )}

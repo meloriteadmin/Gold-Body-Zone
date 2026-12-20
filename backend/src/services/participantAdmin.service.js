@@ -1,4 +1,4 @@
-import { ALREADY_REGISTERED, CHECKOUT_PROCESSING, checkoutClaim, isFinanciallyProtected, matchingRegistrations } from './checkoutSession.service.js';
+import { ALREADY_REGISTERED, CHECKOUT_PROCESSING, assertCheckoutCapacity, checkoutClaim, isFinanciallyProtected, lockCheckoutCompetition, matchingRegistrations } from './checkoutSession.service.js';
 import { CONFIRMED_PAID_WHERE, publicPaymentStatus } from './paymentSettlement.service.js';
 import { getPrismaClient } from '../config/prisma.js';
 import { checkAgeEligibility } from '../utils/ageEligibility.js';
@@ -118,7 +118,7 @@ export async function searchAttendanceParticipants(rawQuery, rawCursor) {
   }
 
   const registrations = await getPrismaClient().registration.findMany({
-    where: { OR: matches },
+    where: { competition: { isCompleted: false }, OR: matches },
     select: {
       id: true, participantName: true, registrationCode: true, competitionId: true,
       age: true, heightCm: true, weightKg: true, trunkNumber: true, verifiedAt: true,
@@ -147,6 +147,57 @@ export async function searchAttendanceParticipants(rawQuery, rawCursor) {
     }),
     nextCursor: registrations.length > ATTENDANCE_PAGE_SIZE ? page.at(-1).id : null,
   };
+}
+
+export async function listAttendanceCompetitions() {
+  const competitions = await getPrismaClient().competition.findMany({
+    where: { isCompleted: false, categories: { some: {} } },
+    select: {
+      id: true, name: true, eventDate: true,
+      categories: { select: { id: true, name: true, categoryType: true }, orderBy: { sortOrder: 'asc' } },
+    },
+    orderBy: [{ eventDate: 'asc' }, { name: 'asc' }],
+  });
+  return { competitions };
+}
+
+function transferCategory(competition, requestedCategoryId, weight, height, gender) {
+  const preferred = competition.categories.find(({ id }) => id === requestedCategoryId);
+  if (requestedCategoryId && !preferred) {
+    throw new HttpError(400, 'Select a category from the destination competition.');
+  }
+  const matches = competition.categories.filter((category) =>
+    (!preferred || category.categoryType === preferred.categoryType) &&
+    (category.categoryType !== 'WEIGHT' || weight != null) &&
+    (category.categoryType !== 'HEIGHT' || height != null) &&
+    categoryMatchesGender(category, gender) && categoryMatchesMeasurements(category, weight, height)
+  );
+  if (matches.length === 1) return matches[0];
+  const selected = matches.find(({ id }) => id === preferred?.id);
+  if (selected) return selected;
+  if (!matches.length) throw new HttpError(400, 'No category in the destination competition matches the athlete’s details.');
+  throw new HttpError(400, 'More than one category matches. Select the intended category.');
+}
+
+async function assertRegistrationCanTransfer(tx, registration) {
+  const { id, competitionId } = registration;
+  const [heat, selections, rankings, state] = await Promise.all([
+    tx.liveHeat.findFirst({
+      where: { competitionId, status: { not: 'CANCELLED' }, participantIds: { array_contains: [id] } },
+      select: { id: true },
+    }),
+    tx.judgeSemifinalistSelection.count({ where: { registrationId: id } }),
+    tx.judgeRanking.count({ where: { registrationId: id } }),
+    tx.liveCompetitionState.findUnique({ where: { competitionId }, select: {
+      round1Qualifiers: true, round1Advancements: true, categoryPlacements: true, titleAwards: true,
+    } }),
+  ]);
+  const hasResult = [state?.round1Qualifiers, state?.round1Advancements, state?.categoryPlacements]
+    .some((groups) => Object.values(groups || {}).some((ids) => Array.isArray(ids) && ids.includes(id))) ||
+    (Array.isArray(state?.titleAwards) && state.titleAwards.some((award) => award?.registrationId === id));
+  if (heat || selections || rankings || hasResult) {
+    throw new HttpError(409, 'This athlete is already on a judging form or has recorded results. Resolve the judging records before moving the registration.');
+  }
 }
 
 /**
@@ -228,8 +279,18 @@ export async function updateParticipantDetails(registrationId, body = {}) {
     throw new HttpError(403, 'Payment status cannot be edited here. It is updated only by verified payments.');
   }
 
-  const competition = await loadCompetitionWithCategories(prisma, existing.competitionId);
+  if (body.expectedCompetitionId !== undefined && body.expectedCompetitionId !== existing.competitionId) {
+    throw new HttpError(409, 'This registration has already moved. Refresh attendance and try again.');
+  }
+  const competitionId = body.competitionId === undefined ? existing.competitionId : clean(body.competitionId);
+  if (!competitionId) throw new HttpError(400, 'Select a destination competition.');
+  const moving = competitionId !== existing.competitionId;
+  const competition = await loadCompetitionWithCategories(prisma, competitionId);
+  if ((moving || body.verified === true) && competition.isCompleted) {
+    throw new HttpError(409, 'Select a competition that is still active.');
+  }
   const data = {};
+  if (moving) data.competitionId = competitionId;
 
   if (body.participantName !== undefined) {
     const v = clean(body.participantName);
@@ -296,21 +357,23 @@ export async function updateParticipantDetails(registrationId, body = {}) {
   }
 
   // Category & group (moving a participant to the correct category)
-  let categoryId = body.categoryId !== undefined ? clean(body.categoryId) : existing.categoryId;
-  let category = competition.categories.find((c) => c.id === categoryId);
-  if (!category) throw new HttpError(400, 'Selected category does not belong to this competition.');
   const measuredWeight = data.weightKg !== undefined ? data.weightKg : existing.weightKg;
   const measuredHeight = data.heightCm !== undefined ? data.heightCm : existing.heightCm;
   const gender = data.gender !== undefined ? data.gender : existing.gender;
+  const requestedCategoryId = clean(body.categoryId);
+  let category = moving
+    ? transferCategory(competition, requestedCategoryId, measuredWeight, measuredHeight, gender)
+    : competition.categories.find((c) => c.id === (body.categoryId === undefined ? existing.categoryId : requestedCategoryId));
+  if (!category) throw new HttpError(400, 'Selected category does not belong to this competition.');
   if (!categoryMatchesMeasurements(category, measuredWeight, measuredHeight) || !categoryMatchesGender(category, gender)) {
     const match = matchingCategory(competition.categories, category, measuredWeight, measuredHeight, gender);
     if (!match) throw new HttpError(400, `Measurements do not fit ${category.name}. Choose a matching category or correct the measurements.`);
     category = match;
-    categoryId = match.id;
   }
+  const categoryId = category.id;
   if (categoryId !== existing.categoryId) data.categoryId = categoryId;
   if (categoryId !== existing.categoryId || body.groupId !== undefined) {
-    let groupId = body.groupId !== undefined ? clean(body.groupId) || null : existing.groupId;
+    let groupId = body.groupId !== undefined ? clean(body.groupId) || null : moving ? null : existing.groupId;
     let group = groupId ? category.groups.find((g) => g.id === groupId) : null;
     if (groupId && !group) {
       if (body.groupId !== undefined) {
@@ -331,15 +394,21 @@ export async function updateParticipantDetails(registrationId, body = {}) {
     data.registrationStatus = v;
   }
 
+  if (moving || body.verified === true) {
+    const ageCheck = checkAgeEligibility(competition.ageEligibility, data.age ?? existing.age, competition.competitionType);
+    if (!ageCheck.eligible) throw new HttpError(400, ageCheck.message);
+    if ((competition.genderEligibility === 'MALE_ONLY' && gender !== 'MALE') ||
+        (competition.genderEligibility === 'FEMALE_ONLY' && gender !== 'FEMALE')) {
+      throw new HttpError(400, 'The athlete does not meet the competition’s gender eligibility.');
+    }
+    if (category.categoryType === 'HEIGHT' && measuredHeight == null) throw new HttpError(400, 'Enter the participant’s height.');
+    if (category.categoryType === 'WEIGHT' && measuredWeight == null) throw new HttpError(400, 'Enter the participant’s weight.');
+  }
   if (body.verified !== undefined) {
     if (typeof body.verified !== 'boolean') throw new HttpError(400, 'Attendance must be present or absent.');
-    if (body.verified) {
-      const ageCheck = checkAgeEligibility(competition.ageEligibility, data.age ?? existing.age, competition.competitionType);
-      if (!ageCheck.eligible) throw new HttpError(400, ageCheck.message);
-      if (category.categoryType === 'HEIGHT' && measuredHeight == null) throw new HttpError(400, 'Enter the participant’s height.');
-      if (category.categoryType === 'WEIGHT' && measuredWeight == null) throw new HttpError(400, 'Enter the participant’s weight.');
-    }
-    data.verifiedAt = body.verified ? existing.verifiedAt || new Date() : null;
+    data.verifiedAt = body.verified ? (!moving && existing.verifiedAt) || new Date() : null;
+  } else if (moving) {
+    data.verifiedAt = null;
   }
 
   let trunkChange = false;
@@ -380,12 +449,34 @@ export async function updateParticipantDetails(registrationId, body = {}) {
 
   try {
     const updated = await prisma.$transaction(async (tx) => {
-      try {
+      if (moving) {
+        let destination;
+        for (const id of [existing.competitionId, competitionId].sort()) {
+          const locked = await lockCheckoutCompetition(tx, id);
+          if (id === competitionId) destination = locked;
+        }
+        if (destination.isCompleted) throw new HttpError(409, 'Select a competition that is still active.');
+        const latest = await loadCompetitionWithCategories(tx, competitionId);
+        if (latest.updatedAt.getTime() !== competition.updatedAt.getTime() ||
+            transferCategory(latest, requestedCategoryId, measuredWeight, measuredHeight, gender).id !== categoryId) {
+          throw new HttpError(409, 'The destination competition changed. Review its categories and try again.');
+        }
+        await assertCheckoutCapacity(tx, destination);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`live:${existing.competitionId}`}))`;
+        await assertRegistrationCanTransfer(tx, existing);
+      } else if (body.verified === true) {
+        const locked = await lockCheckoutCompetition(tx, competitionId);
+        if (locked.isCompleted) throw new HttpError(409, 'This competition is completed.');
+      } else {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${existing.competitionId}))`;
-      } catch {
-        /* ignore */
       }
-      if (body.verified === true) {
+      if (body.expectedCompetitionId !== undefined || moving) {
+        const current = await tx.registration.findUnique({ where: { id: registrationId }, select: { competitionId: true, updatedAt: true } });
+        if (current?.competitionId !== existing.competitionId || current.updatedAt.getTime() !== existing.updatedAt.getTime()) {
+          throw new HttpError(409, 'This registration changed while you were editing. Refresh attendance and try again.');
+        }
+      }
+      if (moving || body.verified === true) {
         const eligible = await tx.registration.findFirst({
           where: { id: registrationId, ...CONFIRMED_PAID_WHERE },
           select: { id: true },
@@ -394,23 +485,24 @@ export async function updateParticipantDetails(registrationId, body = {}) {
           throw new HttpError(409, 'Check-in requires a confirmed registration with verified payment.');
         }
       }
-      if (trunkChange && data.trunkNumber != null) {
+      const trunkNumber = data.trunkNumber === undefined ? existing.trunkNumber : data.trunkNumber;
+      if ((moving || trunkChange) && trunkNumber != null) {
         const duplicate = await tx.registration.findFirst({
-          where: { competitionId: existing.competitionId, trunkNumber: data.trunkNumber, NOT: { id: registrationId } },
+          where: { competitionId, trunkNumber, NOT: { id: registrationId } },
           select: { participantName: true, registrationCode: true },
         });
         if (duplicate) {
           throw new HttpError(
             409,
-            `Trunk number ${data.trunkNumber} is already assigned to ${duplicate.participantName} (${duplicate.registrationCode}).`
+            `Trunk number ${trunkNumber} is already assigned to ${duplicate.participantName} (${duplicate.registrationCode}) in ${competition.name}.`
           );
         }
         await tx.competition.updateMany({
-          where: { id: existing.competitionId, trunkNumbersAssignedAt: null },
+          where: { id: competitionId, trunkNumbersAssignedAt: null },
           data: { trunkNumbersAssignedAt: new Date() },
         });
       }
-      const identityChanged = ['participantName', 'mobileNumber', 'categoryId', 'groupId']
+      const identityChanged = ['competitionId', 'participantName', 'mobileNumber', 'categoryId', 'groupId']
         .some((field) => Object.hasOwn(data, field) && data[field] !== existing[field]);
       if (identityChanged && existing.paymentStatus === 'PAID') {
         const details = { ...existing, ...data };

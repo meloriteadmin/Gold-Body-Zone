@@ -361,6 +361,7 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
                   {group.participants.map((p) => {
                     const isBusy = busyId === p.id;
                     const isPaid = p.paymentStatus === 'PAID' && p.registrationStatus === 'CONFIRMED';
+                    const checkedIn = Boolean(p.verifiedAt && p.trunkNumber != null);
                     return (
                       <div key={p.id} className="flex min-w-0 flex-wrap items-start gap-3 rounded-2xl border border-white/10 bg-[#1a1a1a] p-4">
                         <TrunkBadge value={p.trunkNumber} />
@@ -388,15 +389,15 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
                               Verify Payment Done
                             </button>
                           )}
-                          {isPaid && (!p.verifiedAt || p.trunkNumber == null) && (
+                          {isPaid && (
                             <button
                               type="button"
                               disabled={isBusy}
                               onClick={() => setCheckingIn(p)}
-                              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#F15A24] px-3 py-1.5 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50"
+                              className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 ${checkedIn ? 'border border-white/10 bg-[#2c2c2e] hover:border-[#F15A24]' : 'bg-[#F15A24] hover:brightness-110'}`}
                             >
                               <Hash className="h-3.5 w-3.5" aria-hidden="true" />
-                              {p.verifiedAt ? 'Assign trunk number' : 'Present + Give Trunk Number'}
+                              {checkedIn ? 'Edit attendance' : p.verifiedAt ? 'Assign trunk number' : 'Present + Give Trunk Number'}
                             </button>
                           )}
                           {isPaid && p.verifiedAt && (
@@ -415,7 +416,7 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
                             onClick={() => setEditing(p)}
                             className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 bg-[#2c2c2e] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-[#F15A24] hover:text-white"
                           >
-                            <Pencil className="h-3.5 w-3.5" /> Edit
+                            <Pencil className="h-3.5 w-3.5" /> Edit profile
                           </button>
                           {p.registrationStatus !== 'CANCELLED' && (
                             <button
@@ -452,10 +453,13 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
         <ParticipantCheckInDialog
           participant={checkingIn}
           category={categories.find((category) => category.id === checkingIn.categoryId)}
+          allowCompetitionChange
           onClose={() => setCheckingIn(null)}
           onSaved={(updated) => {
             setCheckingIn(null);
-            notifySaved(`${updated.participantName} is present · Trunk #${updated.trunkNumber}.`);
+            notifySaved(updated.competitionId === competition.id
+              ? `${updated.participantName} is present · Trunk #${updated.trunkNumber}.`
+              : `${updated.participantName} moved to ${updated.competition?.name} · ${updated.category?.name} · Trunk #${updated.trunkNumber}.`);
           }}
         />
       )}

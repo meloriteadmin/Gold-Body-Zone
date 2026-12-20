@@ -702,6 +702,7 @@ export const apiClient = {
     ),
 
   // Participant verification & category board (admin)
+  fetchAttendanceCompetitions: () => request('/admin/attendance/competitions'),
   searchAttendanceParticipants: (q, cursor) =>
     request(`/admin/attendance/participants?${new URLSearchParams({ q, ...(cursor && { cursor }) })}`),
   searchCompetitionParticipants: (competitionId, q) =>
