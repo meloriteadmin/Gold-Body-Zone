@@ -31,7 +31,6 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
   const [competitionId, setCompetitionId] = useState(defaultCompetitionId || '');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
   const [city, setCity] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -49,7 +48,6 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
       const res = await apiClient.createAdminJudge(null, {
         name: name.trim(),
         phone: phone.trim() || null,
-        email: email.trim() || null,
         city: city.trim() || null,
         isActive: true,
         ...(isAllSelected
@@ -93,10 +91,10 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
             </div>
           )}
           <div>
-            <label className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
+            <label htmlFor="create-judge-competition" className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
               Competition <span className="text-[#F15A24]">*</span>
             </label>
-            <select value={competitionId} onChange={(e) => setCompetitionId(e.target.value)} className={inputCls}>
+            <select id="create-judge-competition" value={competitionId} onChange={(e) => setCompetitionId(e.target.value)} className={inputCls}>
               <option value="">— Select competition —</option>
               <option value="__ALL__">All ({assignableCompetitions.length} active competitions)</option>
               {assignableCompetitions.map((c) => (
@@ -106,24 +104,20 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
             <p className="mt-1 text-[11px] text-zinc-400">Choose &ldquo;All&rdquo; to assign this judge to every active competition and all of its categories.</p>
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
+            <label htmlFor="create-judge-name" className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
               Full Name <span className="text-[#F15A24]">*</span>
             </label>
-            <input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} placeholder="e.g. Vikram Shinde" autoFocus />
+            <input id="create-judge-name" value={name} onChange={(e) => setName(e.target.value)} className={inputCls} placeholder="e.g. Vikram Shinde" autoFocus />
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">Phone</label>
-              <input value={phone} onChange={(e) => setPhone(e.target.value)} className={inputCls} placeholder="For WhatsApp link" />
+              <label htmlFor="create-judge-phone" className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">Phone</label>
+              <input id="create-judge-phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} className={inputCls} placeholder="For WhatsApp link" />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">Email</label>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} />
+              <label htmlFor="create-judge-city" className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">City</label>
+              <input id="create-judge-city" value={city} onChange={(e) => setCity(e.target.value)} className={inputCls} />
             </div>
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">City</label>
-            <input value={city} onChange={(e) => setCity(e.target.value)} className={inputCls} />
           </div>
         </div>
         <div className="flex justify-end gap-2 border-t border-white/[0.08] p-4">

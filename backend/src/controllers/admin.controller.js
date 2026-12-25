@@ -7,6 +7,7 @@ import {
   uploadImageToBucket,
 } from '../services/storage.service.js';
 import {
+  computeCompetitionStatus,
   computeRegistrationStatus,
   isPastEvent,
   makeUniqueSlug,
@@ -50,38 +51,78 @@ export const ADMIN_COMPETITION_INCLUDE = {
 export async function getDashboardOverview(req, res, next) {
   try {
     const prisma = getPrismaClient();
+    const verifiedPaid = { status: 'PAID', ...VERIFIED_PAYMENT_WHERE };
+    const activeCompetition = { isCompleted: false };
     const [
-      totalCompetitions,
-      publishedCompetitions,
-      completedCompetitions,
       competitions,
-    ] = await Promise.all([
-      prisma.competition.count(),
-      prisma.competition.count({
-        where: { isPublished: true, isCompleted: false },
-      }),
-      prisma.competition.count({ where: { isCompleted: true } }),
+      recentRegistrations,
+      pendingCheckouts,
+      collections,
+      partialRefunds,
+      activeJudges,
+      openHeats,
+    ] = await prisma.$transaction([
       prisma.competition.findMany({
-        where: { isCompleted: false },
-        include: ADMIN_COMPETITION_INCLUDE,
-        orderBy: [{ createdAt: 'asc' }],
+        select: {
+          id: true, name: true, venue: true, competitionType: true, eventDate: true,
+          registrationDeadline: true, maxParticipants: true, isPublished: true,
+          publishedAt: true, isCompleted: true, isRegistrationClosed: true,
+          _count: {
+            select: { registrations: { where: CONFIRMED_PAID_WHERE } },
+          },
+        },
+        orderBy: [{ isCompleted: 'asc' }, { eventDate: 'asc' }, { name: 'asc' }, { id: 'asc' }],
       }),
-    ]);
+      prisma.registration.findMany({
+        where: CONFIRMED_PAID_WHERE,
+        select: {
+          id: true, participantName: true, registrationCode: true, createdAt: true,
+          competition: { select: { id: true, name: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { registrationCode: 'asc' }],
+        take: 5,
+      }),
+      prisma.checkoutSession.count(),
+      prisma.payment.aggregate({ where: verifiedPaid, _sum: { amount: true } }),
+      prisma.refund.aggregate({
+        where: { status: 'SUCCESS', payment: { is: verifiedPaid } },
+        _sum: { amount: true },
+      }),
+      prisma.judge.count({
+        where: {
+          isActive: true,
+          assignments: { some: { competition: activeCompetition } },
+        },
+      }),
+      prisma.liveHeat.count({ where: { status: 'OPEN', competition: activeCompetition } }),
+    ], { isolationLevel: 'RepeatableRead' });
 
-    const draftCompetitions = Math.max(
-      0,
-      totalCompetitions - publishedCompetitions - completedCompetitions
-    );
+    const overview = competitions.map(({ _count, ...competition }) => ({
+      ...competition,
+      status: computeCompetitionStatus(competition),
+      registrationStatus: computeRegistrationStatus(competition),
+      confirmedRegistrations: _count.registrations,
+    }));
+    const completedCompetitions = overview.filter((event) => event.isCompleted).length;
+    const publishedCompetitions = overview.filter((event) => event.isPublished && !event.isCompleted).length;
+    const netCollections = collections._sum.amount?.minus(partialRefunds._sum.amount ?? 0) ?? 0;
 
     res.status(200).json({
       admin: serializeAdminProfile(req.admin),
       stats: {
-        totalCompetitions,
+        totalCompetitions: overview.length,
         publishedCompetitions,
         completedCompetitions,
-        draftCompetitions,
+        draftCompetitions: overview.length - publishedCompetitions - completedCompetitions,
+        acceptingRegistrations: overview.filter((event) => event.registrationStatus !== 'CLOSED').length,
+        confirmedRegistrations: overview.reduce((total, event) => total + event.confirmedRegistrations, 0),
+        pendingCheckouts,
+        netCollections: Math.max(0, Number(netCollections)),
+        activeJudges,
+        openHeats,
       },
-      competitions: competitions.map(serializeCompetition),
+      competitions: overview,
+      recentRegistrations,
     });
   } catch (err) {
     next(err);

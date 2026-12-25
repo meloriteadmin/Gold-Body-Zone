@@ -1553,7 +1553,6 @@ export function AdminCompetitionDetailPage() {
         <ParticipantEditModal
           participant={catEditing}
           categories={competition.categories || []}
-          competitionId={competition.id}
           onClose={() => setCatEditing(null)}
           onSaved={(updated) => {
             setCatEditing(updated);

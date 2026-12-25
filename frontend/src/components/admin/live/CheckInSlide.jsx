@@ -14,12 +14,20 @@ import {
 import { apiClient } from '../../../lib/apiClient.js';
 import { ManualRegistrationModal } from '../ManualRegistrationModal.jsx';
 import { ParticipantEditModal } from '../ParticipantEditModal.jsx';
+import { ParticipantCheckInDialog } from './ParticipantCheckInDialog.jsx';
 import {
   Banner,
   IosNavBar,
   IosSegmentedControl,
   TrunkBadge,
 } from './liveUi.jsx';
+
+const emptyMessages = {
+  VERIFIED: 'No verified (present) participants yet.',
+  WAITING: 'Everyone who paid is already checked in.',
+  UNPAID: 'No pending or failed payments.',
+  ALL: 'No participants in this category.',
+};
 
 function statusBadge(p) {
   if (p.registrationStatus === 'CANCELLED') {
@@ -43,9 +51,10 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [selectedCatId, setSelectedCatId] = useState(initialCategoryId || '');
-  const [attendanceFilter, setAttendanceFilter] = useState(initialCategoryId ? 'VERIFIED' : 'WAITING');
+  const [attendanceFilter, setAttendanceFilter] = useState(initialCategoryId ? 'VERIFIED' : 'ALL');
   const [showCancelled, setShowCancelled] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [checkingIn, setCheckingIn] = useState(null);
   const [busyId, setBusyId] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
   const [manualCompetition, setManualCompetition] = useState(null);
@@ -85,6 +94,7 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
     const id = ++searchReqId.current;
     if (!term) {
       setSearchResults([]);
+      setSearching(false);
       return;
     }
     setSearching(true);
@@ -120,7 +130,7 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
     const list = [];
     categories.forEach((cat) => {
       (cat.participants || []).forEach((p) => {
-        list.push({ ...p, categoryName: cat.name, trunkStart: cat.trunkStart, trunkEnd: cat.trunkEnd });
+        list.push({ ...p, categoryName: cat.name });
       });
     });
     (board.uncategorized || []).forEach((p) => list.push({ ...p, categoryName: 'No category' }));
@@ -142,7 +152,6 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
 
   const visibleList = useMemo(() => {
     if (query.trim()) return searchResults;
-    if (!selectedCatId) return [];
     if (attendanceFilter === 'VERIFIED') {
       return scopedParticipants.filter((p) => p.registrationStatus === 'CONFIRMED' && p.paymentStatus === 'PAID' && p.verifiedAt);
     }
@@ -153,7 +162,24 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
       return scopedParticipants.filter((p) => p.registrationStatus !== 'CANCELLED' && p.paymentStatus !== 'PAID');
     }
     return scopedParticipants;
-  }, [query, searchResults, selectedCatId, attendanceFilter, scopedParticipants]);
+  }, [query, searchResults, attendanceFilter, scopedParticipants]);
+
+  const selectedCategory = categories.find((category) => category.id === selectedCatId);
+  const showAllCategories = !query.trim() && !selectedCategory;
+  const participantGroups = [];
+  if (showAllCategories) {
+    const byCategory = new Map(categories.map((category) => [category.id, []]));
+    const uncategorized = [];
+    for (const participant of visibleList) {
+      (byCategory.get(participant.categoryId) ?? uncategorized).push(participant);
+    }
+    for (const category of categories) {
+      participantGroups.push({ id: category.id, title: category.name, participants: byCategory.get(category.id) });
+    }
+    if (uncategorized.length) participantGroups.push({ id: 'uncategorized', title: 'No category', participants: uncategorized });
+  } else {
+    participantGroups.push({ id: selectedCatId, title: query.trim() ? 'Search results' : selectedCategory.name, participants: visibleList });
+  }
 
   const quickVerifyPayment = async (person) => {
     setBusyId(person.id);
@@ -164,27 +190,6 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
       await notifySaved(`${updated.participantName} payment verified. Assign trunk number and mark Present.`);
     } catch (err) {
       setError(err.message || 'Could not verify payment.');
-    } finally {
-      setBusyId('');
-    }
-  };
-
-  const quickMarkPresent = async (person, { assignTrunk = false } = {}) => {
-    setBusyId(person.id);
-    setError('');
-    try {
-      const payload = { verified: true };
-      if (assignTrunk && person.trunkNumber == null) {
-        const res = await apiClient.fetchNextTrunkNumber(competition.id, person.categoryId);
-        payload.trunkNumber = res.nextTrunkNumber;
-      }
-      const res = await apiClient.updateParticipant(person.id, payload);
-      const updated = res.registration;
-      await notifySaved(
-        `${updated.participantName} marked present${updated.trunkNumber != null ? ` · Trunk #${updated.trunkNumber}` : ''}.`
-      );
-    } catch (err) {
-      setError(err.message || 'Could not mark participant present.');
     } finally {
       setBusyId('');
     }
@@ -228,8 +233,7 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
 
   const handleSelectCategoryChip = (catId) => {
     setSelectedCatId(catId);
-    // Requirement 1: clicking a category defaults to Verified (Attendance) view!
-    if (catId) setAttendanceFilter('VERIFIED');
+    setAttendanceFilter(catId ? 'VERIFIED' : 'ALL');
   };
 
   return (
@@ -257,6 +261,8 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-4 h-5 w-5 -translate-y-1/2 text-zinc-500" />
         <input
+          type="search"
+          aria-label="Search participants"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search name, phone, code, trunk #, gym…"
@@ -278,6 +284,7 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
             <button
               type="button"
               onClick={() => handleSelectCategoryChip('')}
+              aria-pressed={!selectedCatId}
               className={`min-h-9 rounded-full border px-3.5 text-xs font-bold transition-all ${
                 !selectedCatId ? 'border-[#F15A24] bg-[#F15A24] text-white' : 'border-white/10 bg-[#1c1c1e] text-zinc-300 hover:border-white/25'
               }`}
@@ -291,6 +298,7 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
                   key={cat.id}
                   type="button"
                   onClick={() => handleSelectCategoryChip(cat.id)}
+                  aria-pressed={active}
                   className={`min-h-9 rounded-full border px-3.5 text-xs font-bold transition-all ${
                     active ? 'border-[#F15A24] bg-[#F15A24] text-white' : 'border-white/10 bg-[#1c1c1e] text-zinc-300 hover:border-white/25'
                   }`}
@@ -304,19 +312,16 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
             })}
           </div>
 
-          {/* iOS Segmented Control (only shown when a category is selected) */}
-          {selectedCatId && (
-            <IosSegmentedControl
-              value={attendanceFilter}
-              onChange={setAttendanceFilter}
-              options={[
-                { value: 'VERIFIED', label: 'Verified (Present)', count: counts.VERIFIED },
-                { value: 'WAITING', label: 'Waiting Check-in', count: counts.WAITING },
-                { value: 'UNPAID', label: 'Need Payment', count: counts.UNPAID },
-                { value: 'ALL', label: 'All', count: counts.ALL },
-              ]}
-            />
-          )}
+          <IosSegmentedControl
+            value={attendanceFilter}
+            onChange={setAttendanceFilter}
+            options={[
+              { value: 'VERIFIED', label: 'Verified (Present)', count: counts.VERIFIED },
+              { value: 'WAITING', label: 'Waiting Check-in', count: counts.WAITING },
+              { value: 'UNPAID', label: 'Need Payment', count: counts.UNPAID },
+              { value: 'ALL', label: 'All', count: counts.ALL },
+            ]}
+          />
         </div>
       )}
 
@@ -325,25 +330,13 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
         <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-[#1c1c1e] py-16">
           <Loader2 className="h-6 w-6 animate-spin text-[#F15A24]" />
         </div>
-      ) : !query.trim() && !selectedCatId ? (
-        <div className="rounded-2xl border border-dashed border-white/15 bg-[#1c1c1e] p-8 text-center">
-          <UserCheck className="mx-auto h-9 w-9 text-zinc-500" />
-          <p className="mt-2.5 text-sm font-bold text-white">Select a category above or search by name / phone / trunk #</p>
-          <p className="mt-1 text-xs text-zinc-400">No participants are shown under &ldquo;All Categories&rdquo;. Tap a category to see its verified (present) athletes.</p>
-        </div>
-      ) : visibleList.length === 0 ? (
+      ) : !participantGroups.length || (!showAllCategories && !visibleList.length) ? (
         <div className="rounded-2xl border border-dashed border-white/15 bg-[#1c1c1e] p-8 text-center">
           <UserCheck className="mx-auto h-9 w-9 text-zinc-500" />
           <p className="mt-2.5 text-sm font-bold text-white">
             {query.trim()
               ? `No participant matches "${query.trim()}".`
-              : attendanceFilter === 'VERIFIED'
-                ? 'No verified (present) participants yet.'
-                : attendanceFilter === 'WAITING'
-                  ? 'Everyone who paid is already checked in.'
-                  : attendanceFilter === 'UNPAID'
-                    ? 'No pending or failed payments.'
-                    : 'No participants in this category.'}
+              : showAllCategories ? 'No competition categories yet.' : emptyMessages[attendanceFilter]}
           </p>
           {!query.trim() && attendanceFilter === 'VERIFIED' && counts.WAITING > 0 && (
             <button
@@ -356,95 +349,96 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
           )}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#1c1c1e] divide-y divide-white/[0.06]">
-          {visibleList.map((p) => {
-            const isBusy = busyId === p.id;
-            const cat = categories.find((c) => c.id === p.categoryId);
-            const hasRange = cat?.trunkStart != null && cat?.trunkEnd != null;
-            const isPaid = p.paymentStatus === 'PAID' && p.registrationStatus === 'CONFIRMED';
-            return (
-              <div key={p.id} className="flex flex-wrap items-center gap-3 px-4 py-3.5 hover:bg-white/[0.02]">
-                <TrunkBadge value={p.trunkNumber} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-sm font-bold text-white">{p.participantName}</p>
-                    {statusBadge(p)}
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-zinc-400">
-                    <span className="font-mono text-[#F15A24]">{p.registrationCode}</span>
-                    {' · '}{p.categoryName || p.category?.name || 'No category'}
-                    {' · '}{p.weightKg ?? '—'} kg · {p.heightCm ?? '—'} cm
-                    {' · '}{p.mobileNumber}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {p.registrationStatus !== 'CANCELLED' && p.paymentStatus !== 'PAID' && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => quickVerifyPayment(p)}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
-                    >
-                      {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                      Verify Payment Done
-                    </button>
-                  )}
-                  {isPaid && !p.verifiedAt && (
-                    p.trunkNumber == null && hasRange ? (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => quickMarkPresent(p, { assignTrunk: true })}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#F15A24] px-3 py-1.5 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50"
-                      >
-                        {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Hash className="h-3.5 w-3.5" />}
-                        Present + Give Trunk
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => quickMarkPresent(p)}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-500 disabled:opacity-50"
-                      >
-                        {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
-                        Mark Present
-                      </button>
-                    )
-                  )}
-                  {isPaid && p.verifiedAt && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => quickUndoPresent(p)}
-                      title="Remove attendance verification"
-                      className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" /> Present ✓
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setEditing(p)}
-                    className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 bg-[#2c2c2e] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-[#F15A24] hover:text-white"
-                  >
-                    <Pencil className="h-3.5 w-3.5" /> Edit
-                  </button>
-                  {p.registrationStatus !== 'CANCELLED' && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => removeParticipant(p)}
-                      aria-label={`Remove ${p.participantName}`}
-                      className="inline-flex min-h-9 items-center rounded-xl border border-red-500/25 bg-red-500/10 px-2.5 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
+        <div className="space-y-6">
+          {participantGroups.map((group) => (
+            <section key={group.id || 'search'} aria-label={group.title} className="space-y-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-white/10 pb-2">
+                <h3 className="font-display text-2xl font-bold text-white">{group.title}</h3>
+                <p className="text-xs text-zinc-400 tabular-nums">{group.participants.length} shown</p>
               </div>
-            );
-          })}
+              {group.participants.length ? (
+                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  {group.participants.map((p) => {
+                    const isBusy = busyId === p.id;
+                    const isPaid = p.paymentStatus === 'PAID' && p.registrationStatus === 'CONFIRMED';
+                    const checkedIn = Boolean(p.verifiedAt && p.trunkNumber != null);
+                    return (
+                      <div key={p.id} className="flex min-w-0 flex-wrap items-start gap-3 rounded-2xl border border-white/10 bg-[#1a1a1a] p-4">
+                        <TrunkBadge value={p.trunkNumber} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="truncate text-sm font-bold text-white">{p.participantName}</p>
+                            {statusBadge(p)}
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+                            <span className="font-mono text-[#F15A24]">{p.registrationCode}</span>
+                            {' · '}{p.categoryName || p.category?.name || 'No category'}
+                            {' · '}{p.weightKg ?? '—'} kg · {p.heightCm ?? '—'} cm
+                            {' · '}{p.mobileNumber}
+                          </p>
+                        </div>
+                        <div className="flex basis-full flex-wrap items-center gap-1.5 border-t border-white/10 pt-3">
+                          {p.registrationStatus !== 'CANCELLED' && p.paymentStatus !== 'PAID' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => quickVerifyPayment(p)}
+                              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                            >
+                              {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                              Verify Payment Done
+                            </button>
+                          )}
+                          {isPaid && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setCheckingIn(p)}
+                              className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 ${checkedIn ? 'border border-white/10 bg-[#2c2c2e] hover:border-[#F15A24]' : 'bg-[#F15A24] hover:brightness-110'}`}
+                            >
+                              <Hash className="h-3.5 w-3.5" aria-hidden="true" />
+                              {checkedIn ? 'Edit attendance' : p.verifiedAt ? 'Assign trunk number' : 'Present + Give Trunk Number'}
+                            </button>
+                          )}
+                          {isPaid && p.verifiedAt && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => quickUndoPresent(p)}
+                              title="Remove attendance verification"
+                              className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5" /> Present ✓
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setEditing(p)}
+                            className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 bg-[#2c2c2e] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-[#F15A24] hover:text-white"
+                          >
+                            <Pencil className="h-3.5 w-3.5" /> Edit profile
+                          </button>
+                          {p.registrationStatus !== 'CANCELLED' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => removeParticipant(p)}
+                              aria-label={`Remove ${p.participantName}`}
+                              className="inline-flex min-h-9 items-center rounded-xl border border-red-500/25 bg-red-500/10 px-2.5 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="rounded-xl border border-dashed border-white/10 p-4 text-sm text-zinc-400">No participants match this filter.</p>
+              )}
+            </section>
+          ))}
         </div>
       )}
 
@@ -455,11 +449,25 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
         </label>
       )}
 
+      {checkingIn && (
+        <ParticipantCheckInDialog
+          participant={checkingIn}
+          category={categories.find((category) => category.id === checkingIn.categoryId)}
+          allowCompetitionChange
+          onClose={() => setCheckingIn(null)}
+          onSaved={(updated) => {
+            setCheckingIn(null);
+            notifySaved(updated.competitionId === competition.id
+              ? `${updated.participantName} is present · Trunk #${updated.trunkNumber}.`
+              : `${updated.participantName} moved to ${updated.competition?.name} · ${updated.category?.name} · Trunk #${updated.trunkNumber}.`);
+          }}
+        />
+      )}
+
       {editing && (
         <ParticipantEditModal
           participant={editing}
           categories={categories}
-          competitionId={competition.id}
           onClose={() => setEditing(null)}
           onSaved={async (updated, opts) => {
             if (!opts?.keepOpen) setEditing(null);

@@ -33,7 +33,7 @@ function toForm(p) {
  * record, so changes appear everywhere: registrations, exports, category lists,
  * trunk numbers and live judging.
  */
-export function ParticipantEditModal({ participant, categories = [], competitionId, onClose, onSaved }) {
+export function ParticipantEditModal({ participant, categories = [], onClose, onSaved }) {
   const [currentParticipant, setCurrentParticipant] = useState(participant);
   const [form, setForm] = useState(() => toForm(participant));
   const [saving, setSaving] = useState(false);
@@ -41,7 +41,6 @@ export function ParticipantEditModal({ participant, categories = [], competition
   const [saved, setSaved] = useState(false);
   const [autoMovedNote, setAutoMovedNote] = useState('');
   const [paymentConfirmedMsg, setPaymentConfirmedMsg] = useState('');
-  const [loadingNext, setLoadingNext] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
   const [paymentNote, setPaymentNote] = useState('');
   const [onlineResult, setOnlineResult] = useState(null);
@@ -82,9 +81,6 @@ export function ParticipantEditModal({ participant, categories = [], competition
       if (key === 'categoryId') {
         const cat = categories.find((c) => c.id === value);
         if (!cat?.groups?.some((g) => g.id === prev.groupId)) next.groupId = '';
-        if (prev.trunkNumber !== '' && cat?.trunkStart != null && (Number(prev.trunkNumber) < cat.trunkStart || Number(prev.trunkNumber) > cat.trunkEnd)) {
-          next.trunkNumber = '';
-        }
         setAutoMovedNote('');
       }
       if (key === 'weightKg' || key === 'heightCm' || key === 'gender') {
@@ -92,12 +88,7 @@ export function ParticipantEditModal({ participant, categories = [], competition
         if (nextMatch && nextMatch.id !== next.categoryId) {
           next.categoryId = nextMatch.id;
           if (!nextMatch.groups?.some((g) => g.id === next.groupId)) next.groupId = '';
-          const trunkNum = Number(next.trunkNumber);
-          const clearedTrunk = next.trunkNumber !== '' && (nextMatch.trunkStart == null || trunkNum < nextMatch.trunkStart || trunkNum > nextMatch.trunkEnd);
-          if (clearedTrunk) next.trunkNumber = '';
-          setAutoMovedNote(
-            `Automatically matched to ${nextMatch.name}${clearedTrunk ? '. Previous trunk number cleared—assign a new one from this category’s range.' : '.'}`
-          );
+          setAutoMovedNote(`Automatically matched to ${nextMatch.name}.`);
         } else {
           setAutoMovedNote('');
         }
@@ -143,20 +134,6 @@ export function ParticipantEditModal({ participant, categories = [], competition
       setError(err.message || 'Failed to save participant.');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const fillNextTrunk = async () => {
-    if (!competitionId) return;
-    setLoadingNext(true);
-    try {
-      const res = await apiClient.fetchNextTrunkNumber(competitionId, form.categoryId);
-      setForm((prev) => ({ ...prev, trunkNumber: res.nextTrunkNumber }));
-      setSaved(false);
-    } catch (err) {
-      setError(err.message || 'Could not get next trunk number.');
-    } finally {
-      setLoadingNext(false);
     }
   };
 
@@ -271,29 +248,20 @@ export function ParticipantEditModal({ participant, categories = [], competition
           <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#F15A24]/30 bg-[#F15A24]/5 p-4 sm:grid-cols-2">
             <div>
               <label className={labelCls}>Trunk Number (assigned by admin)</label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Hash className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#F15A24]" />
-                  <input
-                    type="number"
-                    min="1"
-                    inputMode="numeric"
-                    value={form.trunkNumber}
-                    onChange={set('trunkNumber')}
-                    placeholder="Not assigned"
-                    className={`${inputCls} pl-9 font-display text-lg font-bold`}
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={fillNextTrunk}
-                  disabled={loadingNext}
-                  className="shrink-0 rounded-xl border border-white/10 bg-[#222222] px-3 text-[11px] font-bold text-zinc-200 hover:border-[#F15A24] hover:text-white disabled:opacity-50"
-                >
-                  {loadingNext ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Next free'}
-                </button>
+              <div className="relative">
+                <Hash className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#F15A24]" />
+                <input
+                  type="number"
+                  min="1"
+                  max="99999"
+                  inputMode="numeric"
+                  value={form.trunkNumber}
+                  onChange={set('trunkNumber')}
+                  placeholder="Not assigned"
+                  className={`${inputCls} pl-9 font-display text-lg font-bold`}
+                />
               </div>
-              <p className="mt-1 text-xs text-zinc-400">{selectedCategory?.trunkStart != null ? `Use ${selectedCategory.trunkStart}–${selectedCategory.trunkEnd} for ${selectedCategory.name}.` : 'Set this category’s trunk range before assigning a number.'} Numbers stay unique across the competition. Leave empty to remove.</p>
+              <p className="mt-1 text-xs text-zinc-400">Numbers stay unique across the competition. Leave empty to remove.</p>
             </div>
             <div className="flex flex-col justify-center">
               <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-[#222222] px-3 py-2.5">

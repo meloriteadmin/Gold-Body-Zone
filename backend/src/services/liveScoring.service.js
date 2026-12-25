@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import { getPrismaClient } from '../config/prisma.js';
 import { HttpError } from '../utils/httpError.js';
 import { categoryMatchesMeasurements, categoryMatchesGender } from './categoryRules.js';
-import { assertTrunkInCategoryRange } from './trunkRange.service.js';
 
 /**
  * LIVE ROUND-BASED SCORING
@@ -582,6 +581,7 @@ export async function listLiveCompetitions() {
       where: { isCompleted: false },
       include: {
         categories: { select: { id: true } },
+        _count: { select: { registrations: { where: CONFIRMED_PAID_WHERE } } },
         registrations: {
           select: { id: true, registrationStatus: true, paymentStatus: true, trunkNumber: true, verifiedAt: true },
         },
@@ -615,6 +615,8 @@ export async function listLiveCompetitions() {
         venue: c.venue,
         eventDate: toIso(c.eventDate),
         posterUrl: c.posterUrl,
+        registrationFee: c.registrationFee == null ? null : Number(c.registrationFee),
+        registrationStats: { total: c._count.registrations },
         isPublished: c.isPublished,
         isRegistrationClosed: c.isRegistrationClosed,
         categoriesCount: c.categories.length,
@@ -1000,7 +1002,6 @@ export async function openHeat(competitionId, body = {}) {
 }
 
 async function eligibleIdsForDivision(tx, competitionId, category, groupId) {
-  assertTrunkInCategoryRange(category, category.trunkStart);
   const regs = await tx.registration.findMany({
     where: {
       competitionId,
@@ -1013,8 +1014,6 @@ async function eligibleIdsForDivision(tx, competitionId, category, groupId) {
   });
   const invalid = regs.filter((reg) => !categoryMatchesMeasurements(category, reg.weightKg, reg.heightCm) || !categoryMatchesGender(category, reg.gender));
   if (invalid.length) throw new HttpError(400, `${invalid.length} verified participant(s) have measurements outside ${category.name}. Correct their category in Check-in before judging.`);
-  const outOfRange = regs.find((reg) => reg.trunkNumber != null && (reg.trunkNumber < category.trunkStart || reg.trunkNumber > category.trunkEnd));
-  if (outOfRange) throw new HttpError(400, `Trunk #${outOfRange.trunkNumber} is outside ${category.name}'s ${category.trunkStart}–${category.trunkEnd} range. Correct it before judging.`);
   return regs;
 }
 

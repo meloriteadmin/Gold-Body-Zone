@@ -48,7 +48,7 @@ export function JudgeFormModal({
       await onSave({
         name: name.trim(),
         phone: phone.trim() || null,
-        email: email.trim() || null,
+        ...(judge && { email: email.trim() || null }),
         city: city.trim() || null,
         isActive,
       });
@@ -117,8 +117,7 @@ export function JudgeFormModal({
             </p>
           </div>
 
-          {/* Phone & Email */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className={judge ? 'grid grid-cols-1 gap-4 sm:grid-cols-2' : ''}>
             <div>
               <label className="block text-xs font-semibold text-zinc-300">
                 Phone Number
@@ -131,7 +130,7 @@ export function JudgeFormModal({
                 className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-[#222222] px-3.5 text-xs text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none"
               />
             </div>
-            <div>
+            {judge && <div>
               <label className="block text-xs font-semibold text-zinc-300">
                 Email Address
               </label>
@@ -142,7 +141,7 @@ export function JudgeFormModal({
                 placeholder="e.g. judge@example.com"
                 className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-[#222222] px-3.5 text-xs text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none"
               />
-            </div>
+            </div>}
           </div>
 
           {/* Judge's City / District */}

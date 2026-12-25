@@ -1,25 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Calendar,
-  ChevronRight,
   Gavel,
   Loader2,
-  MapPin,
   RefreshCw,
   Search,
   Trophy,
   UserPlus,
 } from 'lucide-react';
+import { CompetitionCard } from '../components/admin/CompetitionCard.jsx';
 import { CreateJudgeModal } from '../components/admin/live/LiveJudgesPanel.jsx';
 import { LiveScoringWorkspace } from '../components/admin/live/LiveScoringWorkspace.jsx';
 import { Banner, IosNavBar } from '../components/admin/live/liveUi.jsx';
 import { apiClient } from '../lib/apiClient.js';
-import { getCompetitionPoster } from '../utils/competitionHelpers.js';
-import { formatDate } from '../utils/formatters.js';
 import { AdminJudgeManagementPage } from './AdminJudgeManagementPage.jsx';
 
-function CompetitionPicker({ competitions, loading, onPick }) {
+function CompetitionPicker({ competitions, loading, competitionHref }) {
   const [q, setQ] = useState('');
   const list = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -40,9 +36,11 @@ function CompetitionPicker({ competitions, loading, onPick }) {
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-zinc-500" />
         <input
+          type="search"
+          aria-label="Search competitions"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search competitions…"
+          placeholder="Search competitions by name, type, or venue"
           className="h-11 w-full rounded-2xl border border-white/10 bg-[#1c1c1e] pr-4 pl-11 text-sm text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none"
         />
       </div>
@@ -50,59 +48,19 @@ function CompetitionPicker({ competitions, loading, onPick }) {
       {list.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-white/15 bg-[#1c1c1e] p-12 text-center">
           <Trophy className="mx-auto h-10 w-10 text-zinc-600" />
-          <p className="mt-3 text-sm font-semibold text-white">No active competitions.</p>
-          <p className="mt-1 text-xs text-zinc-500">Completed competitions are in History.</p>
+          <p className="mt-3 text-sm font-semibold text-white">{q.trim() ? 'No matching competitions.' : 'No active competitions.'}</p>
+          {!q.trim() && <p className="mt-1 text-xs text-zinc-400">Completed competitions are in History.</p>}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {list.map((c) => (
-            <button
-              type="button"
-              key={c.id}
-              onClick={() => onPick(c.id)}
-              className="group overflow-hidden rounded-2xl border border-white/[0.08] bg-[#1c1c1e] text-left shadow-lg transition-all hover:-translate-y-0.5 hover:border-[#F15A24]/60 active:scale-[0.99]"
-            >
-              <div className="relative aspect-[16/8] overflow-hidden bg-[#121212]">
-                <img src={getCompetitionPoster(c)} alt="" className="h-full w-full object-cover opacity-80 transition-transform group-hover:scale-105" />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
-                <div className="absolute top-3 right-3 left-3 flex justify-between gap-2">
-                  <span className="rounded-md bg-black/60 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#F15A24] uppercase">{c.competitionType}</span>
-                  {c.hasOpenHeat ? (
-                    <span className="rounded-md bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-black uppercase">Form Live</span>
-                  ) : !c.isPublished ? (
-                    <span className="rounded-md bg-white/20 px-2 py-0.5 text-[10px] font-bold text-white uppercase">Draft</span>
-                  ) : null}
-                </div>
-                <p className="absolute right-3 bottom-2 left-3 font-display text-xl font-extrabold text-white uppercase">{c.name}</p>
-              </div>
-              <div className="space-y-3 p-4">
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-zinc-400">
-                  <span className="inline-flex items-center gap-1"><Calendar className="h-3.5 w-3.5 text-[#F15A24]" />{formatDate(c.eventDate)}</span>
-                  <span className="inline-flex items-center gap-1"><MapPin className="h-3.5 w-3.5 text-[#F15A24]" />{c.venue || 'Venue not set'}</span>
-                </div>
-                <div className="grid grid-cols-4 gap-2 text-center">
-                  <div className="rounded-xl bg-white/[0.04] py-2">
-                    <p className="font-display text-lg font-bold text-white">{c.categoriesCount}</p>
-                    <p className="text-[9px] text-zinc-500 uppercase">Categories</p>
-                  </div>
-                  <div className="rounded-xl bg-white/[0.04] py-2">
-                    <p className="font-display text-lg font-bold text-emerald-400">{c.verifiedCount ?? 0}</p>
-                    <p className="text-[9px] text-zinc-500 uppercase">Verified</p>
-                  </div>
-                  <div className="rounded-xl bg-white/[0.04] py-2">
-                    <p className="font-display text-lg font-bold text-[#F15A24]">{c.withTrunkCount ?? 0}</p>
-                    <p className="text-[9px] text-zinc-500 uppercase">Trunk No.</p>
-                  </div>
-                  <div className="rounded-xl bg-white/[0.04] py-2">
-                    <p className={`font-display text-lg font-bold ${(c.judgesCount || 0) === 0 ? 'text-amber-400' : 'text-blue-400'}`}>{c.judgesCount ?? 0}</p>
-                    <p className="text-[9px] text-zinc-500 uppercase">Judges</p>
-                  </div>
-                </div>
-                <p className="flex items-center justify-end gap-1 text-xs font-bold text-[#F15A24]">
-                  Open Competition <ChevronRight className="h-4 w-4" />
-                </p>
-              </div>
-            </button>
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+          {list.map((competition) => (
+            <CompetitionCard
+              key={competition.id}
+              competition={competition}
+              to={competitionHref(competition.id)}
+              actionLabel="Open Judging"
+              live={competition.hasOpenHeat}
+            />
           ))}
         </div>
       )}
@@ -157,18 +115,19 @@ export function AdminJudgeHubPage() {
     return () => window.clearInterval(timer);
   }, [tab, competitionId, loadCompetitions]);
 
-  const pick = (id) => {
+  const competitionParams = (id) => {
     const next = new URLSearchParams(params);
     if (id) next.set('c', id);
     else next.delete('c');
     next.delete('tab');
-    setParams(next);
+    return next;
   };
+  const backToCompetitions = () => setParams(competitionParams(''));
 
   if (competitionId && tab === 'classic') {
     return (
       <div className="mx-auto max-w-6xl space-y-4">
-        <IosNavBar backLabel="All Competitions" onBack={() => pick('')} title="Judge Directory" />
+        <IosNavBar backLabel="All Competitions" onBack={backToCompetitions} title="Judge Directory" />
         <AdminJudgeManagementPage />
       </div>
     );
@@ -180,21 +139,21 @@ export function AdminJudgeHubPage() {
         key={competitionId}
         competitionId={competitionId}
         competitions={competitions}
-        onBack={() => pick('')}
+        onBack={backToCompetitions}
       />
     );
   }
 
   return (
-    <div className="ios-slide-enter mx-auto max-w-6xl space-y-5">
+    <div className="ios-slide-enter mx-auto max-w-7xl space-y-6">
       <div className="flex flex-col justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#1c1c1e] p-5 sm:flex-row sm:items-center">
         <div className="flex items-center gap-3.5">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#F15A24]/20 to-[#E94B16]/10 text-[#F15A24] ring-1 ring-[#F15A24]/30">
             <Gavel className="h-6 w-6" />
           </div>
           <div>
-            <h2 className="font-display text-2xl font-extrabold tracking-wide text-white uppercase">Judging Control Room</h2>
-            <p className="mt-0.5 text-xs text-zinc-400">Create judges, then tap a competition to check in participants and run rounds.</p>
+            <h2 className="font-display text-2xl font-extrabold tracking-wide text-white uppercase">Choose a competition</h2>
+            <p className="mt-0.5 text-xs text-zinc-400">Manage check-in, judges, and scoring for each event.</p>
           </div>
         </div>
         <div className="flex gap-2">
@@ -218,7 +177,11 @@ export function AdminJudgeHubPage() {
       {flash && <Banner tone="success" onClose={() => setFlash('')}>{flash}</Banner>}
       {error && <Banner tone="error" onClose={() => setError('')}>{error}</Banner>}
 
-      <CompetitionPicker competitions={competitions} loading={loading} onPick={pick} />
+      <CompetitionPicker
+        competitions={competitions}
+        loading={loading}
+        competitionHref={(id) => ({ search: `?${competitionParams(id)}` })}
+      />
 
       {createOpen && (
         <CreateJudgeModal

@@ -62,16 +62,18 @@
 @keyframes ios-slide-in {
   from {
     opacity: 0;
-    transform: translateX(24px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: translateY(0);
   }
 }
 
-.ios-slide-enter {
-  animation: ios-slide-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+@media (prefers-reduced-motion: no-preference) {
+  .ios-slide-enter {
+    animation: ios-slide-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 
 /* Live scoring: print only the final results sheet, in black on white */

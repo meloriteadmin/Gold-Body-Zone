@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { env } from '../config/env.js';
 import { categoryMatchesGender, categoryMatchesMeasurements } from './categoryRules.js';
-import { assertTrunkInCategoryRange } from './trunkRange.service.js';
 import { checkAgeEligibility } from '../utils/ageEligibility.js';
 import { HttpError } from '../utils/httpError.js';
 import { generateRegistrationCode, validatePublicRegistration } from '../utils/registrationValidation.js';
@@ -133,17 +132,11 @@ async function settleCheckout(tx, session, evidence, source, transactions) {
   const time = new Date();
   const { legacyCode, legacyCreatedAt, legacyPaymentId, requestedTrunk, ...details } = session.details;
   let trunkNumber;
-  if (requestedTrunk != null) {
-    try {
-      assertTrunkInCategoryRange(session.category, requestedTrunk);
-      const taken = await tx.registration.findFirst({
-        where: { competitionId: session.competitionId, trunkNumber: requestedTrunk }, select: { id: true },
-      });
-      if (!taken) trunkNumber = requestedTrunk;
-    } catch (error) {
-      if (!(error instanceof HttpError)) throw error;
-      // A changed category range cannot invalidate a payment already received.
-    }
+  if (Number.isInteger(requestedTrunk) && requestedTrunk >= 1 && requestedTrunk <= 99999) {
+    const taken = await tx.registration.findFirst({
+      where: { competitionId: session.competitionId, trunkNumber: requestedTrunk }, select: { id: true },
+    });
+    if (!taken) trunkNumber = requestedTrunk;
   }
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'cashfree:' + evidence.id}))`;
   const owner = await tx.payment.findUnique({ where: { cashfreePaymentId: evidence.id } });
@@ -324,7 +317,6 @@ export async function startCheckoutSession(prisma, {
 
     assertCheckoutOpen(competition, Boolean(adminId));
     if (details.requestedTrunk != null) {
-      assertTrunkInCategoryRange(category, details.requestedTrunk);
       const taken = await tx.registration.findFirst({
         where: { competitionId: competition.id, trunkNumber: details.requestedTrunk }, select: { id: true },
       });

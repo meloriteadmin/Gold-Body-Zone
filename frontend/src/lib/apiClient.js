@@ -702,18 +702,15 @@ export const apiClient = {
     ),
 
   // Participant verification & category board (admin)
+  fetchAttendanceCompetitions: () => request('/admin/attendance/competitions'),
+  searchAttendanceParticipants: (q, cursor) =>
+    request(`/admin/attendance/participants?${new URLSearchParams({ q, ...(cursor && { cursor }) })}`),
   searchCompetitionParticipants: (competitionId, q) =>
     request(
       `/admin/live/competitions/${encodeURIComponent(competitionId)}/participants/search?q=${encodeURIComponent(q)}`
     ),
   fetchCategoryBoard: (competitionId) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-board`),
-  fetchNextTrunkNumber: (competitionId, categoryId) =>
-    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/next-trunk-number?categoryId=${encodeURIComponent(categoryId || '')}`),
-  setCategoryTrunkRange: (competitionId, categoryId, start, end) =>
-    request(`/admin/competitions/${encodeURIComponent(competitionId)}/categories/${encodeURIComponent(categoryId)}/trunk-range`, {
-      method: 'PUT', body: { start, end },
-    }),
   updateParticipant: (registrationId, payload) =>
     request(`/admin/live/registrations/${encodeURIComponent(registrationId)}`, {
       method: 'PATCH',

@@ -3,27 +3,24 @@ import { getPrismaClient } from '../src/config/prisma.js';
 import { replaceWithDummyData } from '../src/services/dummyData.service.js';
 
 async function main() {
-  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
     console.log('Usage: npm run prisma:seed:dummy');
-    console.log('Replaces all competition data in the local development database with Bodybuilding and 25 registrations per category. Admin accounts are kept.');
+    console.log('Replaces event data with three sample competitions and 20 registrations per category. Keeps admin accounts.');
     return;
   }
-  if (process.argv.length > 2) throw new Error('Unknown argument. Use --help to see the dummy seed command.');
-  if (!env.isDatabaseConfigured) {
-    throw new Error('DATABASE_URL is not configured in backend/.env.');
-  }
-  if (env.nodeEnv === 'production') {
-    throw new Error('Dummy data reset is disabled when NODE_ENV=production.');
+  if (args.length) throw new Error('Unknown argument. Use --help to see the dummy seed command.');
+  if (!env.isDatabaseConfigured) throw new Error('DATABASE_URL is not configured in backend/.env.');
+
+  const { hostname } = new URL(env.databaseUrl);
+  if (env.nodeEnv !== 'development' || !['localhost', '127.0.0.1', '[::1]'].includes(hostname)) {
+    throw new Error('Dummy data reset requires a local development database.');
   }
 
   const prisma = getPrismaClient();
   try {
-    const result = await replaceWithDummyData(prisma);
-    console.log(
-      `[dummy-seed] Removed ${result.removed} competitions and created ${result.competitions} Bodybuilding competition, ` +
-      `${result.registrations} registrations, and ${result.judges} judges.`
-    );
-    console.log('[dummy-seed] Admin accounts were preserved.');
+    const { removed, competitions, registrations } = await replaceWithDummyData(prisma);
+    console.log(`[dummy-seed] Replaced ${removed} competitions with ${competitions} sample competitions and ${registrations} registrations.`);
   } finally {
     await prisma.$disconnect();
   }
