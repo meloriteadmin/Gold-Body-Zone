@@ -2,11 +2,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   History,
-  Loader2,
+  RefreshCw,
   RotateCcw,
   Search,
+  X,
 } from 'lucide-react';
-import { AdminConfirmDialog, humanizeError } from '../components/admin/AdminUi.jsx';
+import {
+  AdminButton,
+  AdminConfirmDialog,
+  AdminSkeletonCard,
+  AdminToast,
+  humanizeError,
+} from '../components/admin/AdminUi.jsx';
 import { CompetitionCard } from '../components/admin/CompetitionCard.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
@@ -40,7 +47,7 @@ export function HistoryPage() {
       });
       setCompetitions(res.competitions || []);
     } catch (err) {
-      if (!silent) setError(err.message || 'Failed to load completed competitions.');
+      if (!silent) setError(humanizeError(err.message, 'Failed to load completed competitions.'));
     } finally {
       if (!silent) setLoading(false);
     }
@@ -138,7 +145,7 @@ export function HistoryPage() {
       setSuccess(`${images.length} photo(s) added to ${competition.name}.`);
       await loadHistory();
     } catch (err) {
-      setError(err.message || 'Could not upload photos.');
+      setError(humanizeError(err.message, 'Could not upload photos.'));
     } finally {
       setUploadingId('');
     }
@@ -149,18 +156,14 @@ export function HistoryPage() {
       {/* Header Bar */}
       <div className="flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#222222] p-5 sm:flex-row sm:items-center">
         <div>
-          <h2 className="font-display text-2xl font-extrabold tracking-wide text-white uppercase">
-            Competition History
-          </h2>
-          <p className="mt-0.5 text-xs text-[#A1A1AA]">
-            Archive of concluded and completed bodybuilding events. Click on any
-            card to view details, registrations, and event photos.
+          <p className="text-xs text-[#A1A1AA]">
+            Archive of concluded and completed events. Click any card to view details, registrations, and event photos.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-bold text-emerald-400">
-            {competitions.length} Completed Event(s)
+          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-bold text-emerald-400 tabular-nums">
+            {competitions.length} Completed Event{competitions.length === 1 ? '' : 's'}
           </span>
         </div>
       </div>
@@ -168,34 +171,52 @@ export function HistoryPage() {
       {error && (
         <div
           role="alert"
-          className="flex items-center gap-2.5 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-200"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-200"
         >
-          <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
-          <span>{error}</span>
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+          <AdminButton variant="secondary" onClick={() => loadHistory()}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </AdminButton>
         </div>
       )}
-      {success && <div role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-300">{success}</div>}
+      <AdminToast message={success} onClose={() => setSuccess('')} />
 
       {/* Filter Toolbar */}
       <div className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#1a1a1a] p-4">
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
           {/* Search Box */}
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#A1A1AA]" />
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#A1A1AA]" aria-hidden="true" />
             <input
-              type="text"
+              type="search"
+              aria-label="Search completed competitions"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search by name or venue..."
-              className="h-10 w-full rounded-xl border border-white/10 bg-[#222222] pr-4 pl-10 text-xs text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none"
+              className="h-11 w-full rounded-xl border border-white/10 bg-[#222222] pr-11 pl-10 text-xs text-white placeholder-zinc-400 focus:border-[#F15A24] focus:outline-none [&::-webkit-search-cancel-button]:hidden"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear history search"
+                className="absolute top-1/2 right-1 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           {/* Event Type Filter */}
           <select
+            aria-label="Filter by event type"
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
-            className="h-10 rounded-xl border border-white/10 bg-[#222222] px-3 text-xs font-semibold text-white focus:border-[#F15A24] focus:outline-none"
+            className="h-11 rounded-xl border border-white/10 bg-[#222222] px-3 text-xs font-semibold text-white focus:border-[#F15A24] focus:outline-none"
           >
             <option value="ALL">All Event Types</option>
             <option value="Bodybuilding">Bodybuilding</option>
@@ -205,55 +226,60 @@ export function HistoryPage() {
           </select>
 
           {/* Reset Filters */}
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#222222] px-4 text-xs font-semibold text-zinc-300 transition-colors hover:text-white"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
+          <AdminButton variant="secondary" onClick={resetFilters}>
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             Reset Filters
-          </button>
+          </AdminButton>
         </div>
 
         {/* Custom Date Range Row */}
         <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-3 text-xs text-[#A1A1AA]">
-          <span className="font-semibold uppercase tracking-wider text-[11px] text-zinc-300">
+          <span className="text-[11px] font-semibold tracking-wider text-zinc-300 uppercase">
             Date Range:
           </span>
           <div className="flex items-center gap-2">
-            <span className="text-[11px]">From</span>
+            <label htmlFor="history-date-from" className="text-[11px]">From</label>
             <input
+              id="history-date-from"
               type="date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
-              className="h-9 rounded-lg border border-white/10 bg-[#222222] px-2.5 text-xs text-white focus:border-[#F15A24] focus:outline-none"
+              className="h-11 rounded-xl border border-white/10 bg-[#222222] px-2.5 text-xs text-white focus:border-[#F15A24] focus:outline-none"
             />
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-[11px]">To</span>
+            <label htmlFor="history-date-to" className="text-[11px]">To</label>
             <input
+              id="history-date-to"
               type="date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
-              className="h-9 rounded-lg border border-white/10 bg-[#222222] px-2.5 text-xs text-white focus:border-[#F15A24] focus:outline-none"
+              className="h-11 rounded-xl border border-white/10 bg-[#222222] px-2.5 text-xs text-white focus:border-[#F15A24] focus:outline-none"
             />
           </div>
         </div>
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-20">
-          <Loader2 className="h-8 w-8 animate-spin text-[#F15A24]" />
+        <div aria-busy="true" aria-label="Loading history" className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3].map((n) => <AdminSkeletonCard key={n} rows={3} />)}
         </div>
       ) : filteredCompetitions.length === 0 ? (
-        <div className="rounded-2xl border border-white/[0.08] bg-[#1a1a1a] p-12 text-center">
-          <History className="mx-auto h-10 w-10 text-zinc-600" />
+        <div className="rounded-2xl border border-dashed border-white/15 bg-[#1a1a1a] p-12 text-center">
+          <History className="mx-auto h-10 w-10 text-zinc-500" aria-hidden="true" />
           <h3 className="font-display mt-3 text-lg font-bold text-white uppercase">
-            No Completed Competitions
+            {competitions.length > 0 ? 'No Matching Competitions' : 'No Completed Competitions'}
           </h3>
-          <p className="mt-1 text-sm text-[#A1A1AA]">
-            Only competitions explicitly marked as Completed by an administrator appear in History.
+          <p className="mt-1 text-xs text-[#A1A1AA]">
+            {competitions.length > 0
+              ? 'Try changing your search or date filters to see more events.'
+              : 'Only competitions explicitly marked as Completed by an administrator appear in History.'}
           </p>
+          {competitions.length > 0 && (
+            <AdminButton variant="secondary" onClick={resetFilters} className="mt-4">
+              Reset Filters
+            </AdminButton>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">

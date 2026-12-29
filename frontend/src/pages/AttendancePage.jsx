@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, CalendarDays, ClipboardCheck, Hash, Loader2, Pencil, Search, Trophy, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, CalendarDays, ClipboardCheck, Hash, Loader2, Pencil, RefreshCw, Search, Trophy, X } from 'lucide-react';
+import { AdminButton, AdminToast, humanizeError } from '../components/admin/AdminUi.jsx';
 import { ParticipantCheckInDialog } from '../components/admin/live/ParticipantCheckInDialog.jsx';
-import { Banner, GhostButton, PrimaryButton, TrunkBadge } from '../components/admin/live/liveUi.jsx';
+import { GhostButton, PrimaryButton, TrunkBadge } from '../components/admin/live/liveUi.jsx';
+import { HighlightedText } from '../components/common/HighlightedText.jsx';
 import { StatusBadge } from '../components/common/StatusBadge.jsx';
 import { apiClient } from '../lib/apiClient.js';
 import { formatDate } from '../utils/formatters.js';
@@ -10,9 +12,9 @@ import { formatDate } from '../utils/formatters.js';
 const categoryLabels = { HEIGHT: 'Height-based', WEIGHT: 'Weight-based', OPEN: 'Open category' };
 const paymentLabels = { PENDING: 'Payment pending', FAILED: 'Payment failed', REFUNDED: 'Refunded' };
 
-function AttendanceCard({ participant, onOpen }) {
+function AttendanceCard({ participant, query, onOpen }) {
   const { age, canCheckIn, category, groupName, heightCm, participantName, paymentStatus, registrationCode,
-    registrationStatus, trunkNumber, verifiedAt, weightKg } = participant;
+    registrationStatus, trunkNumber, verifiedAt, weightKg, matchMeta } = participant;
   const checkedIn = Boolean(verifiedAt && trunkNumber != null);
   const measurements = [
     age != null && `Age ${age}`,
@@ -25,7 +27,14 @@ function AttendanceCard({ participant, onOpen }) {
       <div className="flex items-start gap-3">
         <TrunkBadge value={trunkNumber} />
         <div className="min-w-0">
-          <h3 className="break-words text-base font-bold text-white">{participantName}</h3>
+          <h3 className="flex flex-wrap items-center gap-2 break-words text-base font-bold text-white">
+            <span><HighlightedText text={participantName} query={query} /></span>
+            {matchMeta?.isFuzzy && (
+              <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-amber-200 uppercase">
+                Similar name
+              </span>
+            )}
+          </h3>
           <p className="mt-1 break-all font-mono text-xs text-[#fb784b]">{registrationCode}</p>
         </div>
       </div>
@@ -70,9 +79,9 @@ export function AttendancePage() {
         const data = await apiClient.searchAttendanceParticipants(query, cursor);
         if (active) setResult({ key: searchKey, ...data });
       } catch (error) {
-        if (active) setResult({ key: searchKey, error: error.message || 'Could not search for participants.' });
+        if (active) setResult({ key: searchKey, error: humanizeError(error.message, 'Could not search for participants.') });
       }
-    }, 250);
+    }, 300);
     return () => { active = false; window.clearTimeout(timer); };
   }, [query, cursor, searchKey]);
 
@@ -113,23 +122,58 @@ export function AttendancePage() {
           <input id="attendance-search" type="search" maxLength={120} autoComplete="off" value={input}
             onChange={(event) => changeSearch(event.target.value)} placeholder="Name, registration code, or phone number"
             className="h-13 w-full rounded-xl border border-white/15 bg-[#111] pr-11 pl-12 text-base text-white placeholder:text-zinc-400 focus-visible:border-[#fb784b] focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden" />
-          {input && <button type="button" onClick={() => changeSearch('')} aria-label="Clear participant search" className="absolute top-1/2 right-3 -translate-y-1/2 rounded-lg p-2 text-zinc-400 hover:bg-white/10 hover:text-white">
+          {input && <button type="button" onClick={() => changeSearch('')} aria-label="Clear participant search" className="absolute top-1/2 right-1.5 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70">
             <X className="size-4" aria-hidden="true" />
           </button>}
         </div>
       </section>
 
-      {notice && <Banner tone="success" onClose={() => setNotice('')}>{notice}</Banner>}
+      <AdminToast message={notice} onClose={() => setNotice('')} />
+
+      {!query && (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#171717] px-6 py-14 text-center">
+          <Search className="size-7 text-[#fb784b]" aria-hidden="true" />
+          <p className="mt-3 text-base font-semibold text-white">Search to check in an athlete</p>
+          <p className="mt-1 max-w-sm text-xs text-zinc-400">
+            Enter a name, registration code, or phone number above to mark attendance or assign a trunk number.
+          </p>
+        </div>
+      )}
 
       {query && !current && (
         <p role="status" className="flex items-center justify-center gap-2 py-10 text-sm text-zinc-300">
           <Loader2 className="size-5 animate-spin text-[#fb784b]" aria-hidden="true" /> Searching competitions…
         </p>
       )}
-      {current?.error && <Banner tone="error">{current.error} <button type="button" onClick={() => setRevision((value) => value + 1)} className="ml-2 font-bold underline">Retry</button></Banner>}
+      {current?.error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-200">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="size-4 shrink-0 text-red-400" aria-hidden="true" />
+            {current.error}
+          </span>
+          <AdminButton variant="secondary" onClick={() => setRevision((value) => value + 1)}>
+            <RefreshCw className="size-3.5" aria-hidden="true" /> Retry
+          </AdminButton>
+        </div>
+      )}
       {current?.participants && (
         <div className="space-y-6">
-          {groups.size === 0 && <p role="status" className="rounded-2xl border border-dashed border-white/15 bg-[#171717] p-8 text-center text-sm text-zinc-300">No registrations in current competitions match “{query}”.</p>}
+          {groups.size === 0 && (
+            <div role="status" className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#171717] px-6 py-12 text-center">
+              <p className="text-base font-semibold text-white">No registrations match &ldquo;{query}&rdquo;</p>
+              <p className="mt-1 max-w-sm text-xs text-zinc-400">
+                Check the spelling, or search by registration code or the last 4 digits of a phone number.
+              </p>
+              <AdminButton variant="secondary" onClick={() => changeSearch('')} className="mt-4">
+                Clear search
+              </AdminButton>
+            </div>
+          )}
+          {groups.size > 0 && current.searchMeta?.fuzzyOnly && (
+            <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs font-medium text-amber-200">
+              No exact match for &ldquo;{query}&rdquo;. Showing similar names.
+            </p>
+          )}
           {[...groups].map(([id, { competition, participants }]) => (
             <section key={id} aria-label={competition.name} className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-white/10 pb-3">
@@ -141,15 +185,15 @@ export function AttendancePage() {
                 {competition.eventDate && <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400"><CalendarDays className="size-4" aria-hidden="true" />{formatDate(competition.eventDate)}</span>}
               </div>
               <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
-                {participants.map((participant) => <AttendanceCard key={participant.id} participant={participant} onOpen={() => setSelection(participant)} />)}
+                {participants.map((participant) => <AttendanceCard key={participant.id} participant={participant} query={query} onOpen={() => setSelection(participant)} />)}
               </div>
             </section>
           ))}
           {(cursors.length > 1 || current.nextCursor) && (
             <nav aria-label="Attendance results pages" className="flex flex-wrap items-center justify-center gap-3">
-              <GhostButton disabled={cursors.length === 1} onClick={() => setCursors((values) => values.slice(0, -1))}><ArrowLeft className="size-4" aria-hidden="true" /> Previous</GhostButton>
-              <span className="text-xs text-zinc-400">Page {cursors.length}</span>
-              <GhostButton disabled={!current.nextCursor} onClick={() => setCursors((values) => [...values, current.nextCursor])}>Next <ArrowRight className="size-4" aria-hidden="true" /></GhostButton>
+              <AdminButton variant="secondary" disabled={cursors.length === 1} onClick={() => setCursors((values) => values.slice(0, -1))}><ArrowLeft className="size-4" aria-hidden="true" /> Previous</AdminButton>
+              <span className="text-xs text-zinc-400 tabular-nums">Page {cursors.length}</span>
+              <AdminButton variant="secondary" disabled={!current.nextCursor} onClick={() => setCursors((values) => [...values, current.nextCursor])}>Next <ArrowRight className="size-4" aria-hidden="true" /></AdminButton>
             </nav>
           )}
         </div>

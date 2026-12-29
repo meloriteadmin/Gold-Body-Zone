@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity, AlertCircle, ArrowRight, ArrowUpRight, CalendarDays,
-  ChevronRight, ClipboardList, Gavel, HardDrive, Images, IndianRupee, Loader2,
+  ChevronRight, ClipboardList, Gavel, HardDrive, Images, IndianRupee,
   Plus, RefreshCw, Trophy, Users,
 } from 'lucide-react';
+import { AdminButton, AdminSkeletonCard, humanizeError } from '../components/admin/AdminUi.jsx';
 import { StatusBadge } from '../components/common/StatusBadge.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
@@ -82,7 +83,7 @@ function CompetitionOverview({ competitions }) {
           <button
             type="button" key={value} aria-pressed={filter === value}
             onClick={() => { setFilter(value); setExpanded(false); }}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${filter === value ? 'bg-white/10 text-white' : 'text-zinc-400 hover:text-white'}`}
+            className={`min-h-[44px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 ${filter === value ? 'bg-white/10 text-white' : 'text-zinc-400 hover:text-white'}`}
           >
             {label}
           </button>
@@ -127,7 +128,7 @@ function CompetitionOverview({ competitions }) {
         </ul>
       ) : <p className="px-5 py-8 text-sm text-zinc-400">No competitions in this view.</p>}
       {filtered.length > 6 && (
-        <button type="button" onClick={() => setExpanded(!expanded)} className="mx-5 my-3 text-xs font-semibold text-[#fb784b] hover:underline">
+        <button type="button" onClick={() => setExpanded(!expanded)} className="mx-5 my-2 min-h-[44px] text-xs font-semibold text-[#fb784b] hover:underline">
           {expanded ? 'Show fewer competitions' : `Show all ${number.format(filtered.length)} competitions`}
         </button>
       )}
@@ -207,7 +208,7 @@ export function DashboardOverviewPage() {
     try {
       setDashboard(await apiClient.fetchAdminDashboard(accessToken));
     } catch (err) {
-      setError(err.message || 'Dashboard data is unavailable.');
+      setError(humanizeError(err.message, 'Dashboard data is unavailable.'));
     } finally {
       setLoading(false);
     }
@@ -249,18 +250,37 @@ export function DashboardOverviewPage() {
           {name && <p className="mt-2 text-sm text-zinc-400">Welcome back, {name}.</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" disabled={loading} onClick={() => { loadDashboard(); loadStorage(); }}
-            className="inline-flex items-center gap-2 rounded-lg border border-white/12 px-3 py-2.5 text-xs font-semibold text-zinc-200 hover:bg-white/10 disabled:opacity-50">
+          <AdminButton variant="secondary" disabled={loading} onClick={() => { loadDashboard(); loadStorage(); }}>
             <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
-          </button>
-          <Link to="/admin/competitions?add=1" className="inline-flex items-center gap-2 rounded-lg bg-[#f46b3a] px-3.5 py-2.5 text-xs font-extrabold text-[#190b05] hover:bg-[#ff865b]">
+          </AdminButton>
+          <Link to="/admin/competitions?add=1" className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-4 py-2 text-xs font-bold text-white shadow-lg shadow-[#F15A24]/20 hover:brightness-110">
             <Plus className="size-4" aria-hidden="true" /> Add competition
           </Link>
         </div>
       </section>
 
-      {error && <p role="alert" className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200"><AlertCircle className="size-4 shrink-0" aria-hidden="true" />{error}</p>}
-      {loading && !dashboard && <p role="status" className="flex items-center justify-center gap-2 py-20 text-sm text-zinc-300"><Loader2 className="size-5 animate-spin text-[#fb784b]" aria-hidden="true" /> Loading dashboard</p>}
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/35 bg-red-500/10 p-4 text-sm text-red-200">
+          <p className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0 text-red-400" aria-hidden="true" />
+            <span>{error}</span>
+          </p>
+          <AdminButton variant="secondary" onClick={() => { loadDashboard(); loadStorage(); }}>
+            <RefreshCw className="size-3.5" aria-hidden="true" /> Retry
+          </AdminButton>
+        </div>
+      )}
+      {loading && !dashboard && (
+        <div aria-busy="true" aria-label="Loading dashboard" className="space-y-5">
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            {[1, 2, 3, 4].map((n) => <AdminSkeletonCard key={n} rows={1} />)}
+          </div>
+          <div className="grid gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
+            <AdminSkeletonCard rows={4} />
+            <AdminSkeletonCard rows={3} />
+          </div>
+        </div>
+      )}
 
       {stats && (
         <>

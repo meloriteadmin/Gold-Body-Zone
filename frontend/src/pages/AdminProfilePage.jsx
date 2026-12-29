@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
-  CheckCircle2,
   KeyRound,
   Loader2,
   Mail,
@@ -12,6 +11,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { AdminButton, AdminToast, humanizeError } from '../components/admin/AdminUi.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
 import { formatDateTime } from '../utils/formatters.js';
@@ -73,7 +73,7 @@ export function AdminProfilePage() {
       setSuccessMessage('Profile updated successfully.');
       setIsEditingProfile(false);
     } catch (err) {
-      setError(err.message || 'Failed to update admin profile.');
+      setError(humanizeError(err.message, 'Failed to update admin profile.'));
     } finally {
       setSaving(false);
     }
@@ -97,7 +97,7 @@ export function AdminProfilePage() {
       setAdminProfile(res.profile);
       setSuccessMessage('Profile image updated.');
     } catch (err) {
-      setError(err.message || 'Failed to upload profile image.');
+      setError(humanizeError(err.message, 'Failed to upload profile image.'));
     } finally {
       setUploadingAvatar(false);
     }
@@ -115,7 +115,7 @@ export function AdminProfilePage() {
       await changePassword(currentPassword, newPassword);
       navigate('/admin/login', { replace: true });
     } catch (err) {
-      setPasswordError(err.message || 'Could not change password.');
+      setPasswordError(humanizeError(err.message, 'Could not change password.'));
     } finally {
       setChangingPassword(false);
     }
@@ -149,11 +149,11 @@ export function AdminProfilePage() {
                 {adminProfile?.email || 'Not Provided'}
               </p>
 
-              <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-[#171717] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:border-[#F15A24]/50">
+              <label className="mt-3 inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-[#171717] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#F15A24]/50">
                 {uploadingAvatar ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F15A24]" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F15A24]" aria-hidden="true" />
                 ) : (
-                  <Upload className="h-3.5 w-3.5 text-[#F15A24]" />
+                  <Upload className="h-3.5 w-3.5 text-[#F15A24]" aria-hidden="true" />
                 )}
                 {uploadingAvatar ? 'Uploading...' : 'Update Profile Image'}
                 <input
@@ -168,14 +168,10 @@ export function AdminProfilePage() {
           </div>
 
           {!isEditingProfile && (
-            <button
-              type="button"
-              onClick={handleStartEditing}
-              className="inline-flex self-start sm:self-auto items-center gap-2 rounded-xl border border-white/15 bg-[#171717] px-4 py-2 text-xs font-bold tracking-wider text-white uppercase hover:border-[#F15A24] hover:text-[#F15A24]"
-            >
-              <Pencil className="h-3.5 w-3.5 text-[#F15A24]" />
+            <AdminButton variant="secondary" onClick={handleStartEditing} className="self-start sm:self-auto">
+              <Pencil className="h-3.5 w-3.5 text-[#F15A24]" aria-hidden="true" />
               Edit Profile
-            </button>
+            </AdminButton>
           )}
         </div>
 
@@ -184,17 +180,12 @@ export function AdminProfilePage() {
             role="alert"
             className="mt-5 flex items-center gap-2.5 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-200"
           >
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
             <span>{error}</span>
           </div>
         )}
 
-        {successMessage && (
-          <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-200">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span>{successMessage}</span>
-          </div>
-        )}
+        <AdminToast message={successMessage} onClose={() => setSuccessMessage('')} />
 
         {/* Profile Details — Read-Only Mode or Editing Form */}
         {!isEditingProfile ? (
@@ -222,28 +213,19 @@ export function AdminProfilePage() {
                 value={fullNameDraft}
                 onChange={(e) => setFullNameDraft(e.target.value)}
                 placeholder="Enter admin full name"
-                className="w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white placeholder-zinc-400 focus:border-[#F15A24] focus:outline-none"
               />
             </div>
 
             <div className="flex items-center justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleCancelEditing}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-[#A1A1AA] hover:bg-white/5 hover:text-white disabled:opacity-50"
-              >
-                <X className="h-3.5 w-3.5" />
+              <AdminButton variant="secondary" disabled={saving} onClick={handleCancelEditing}>
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
                 Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-5 py-2.5 text-xs font-bold tracking-wider text-white uppercase shadow-lg shadow-[#F15A24]/25 transition-all hover:brightness-110 disabled:opacity-60"
-              >
-                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              </AdminButton>
+              <AdminButton type="submit" disabled={saving}>
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                 Save Changes
-              </button>
+              </AdminButton>
             </div>
           </form>
         )}

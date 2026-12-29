@@ -146,7 +146,7 @@ export function AdminLoginPage() {
                     }
                   }}
                   placeholder="admin@domain.com"
-                  className="w-full rounded-xl border border-white/10 bg-[#222222] py-3 pr-4 pl-10 text-sm text-white placeholder-zinc-500 transition-colors focus:border-[#F15A24] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#222222] py-3 pr-4 pl-10 text-sm text-white placeholder-zinc-400 transition-colors focus:border-[#F15A24] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
                 />
               </div>
               {fieldErrors.email && (
@@ -177,12 +177,12 @@ export function AdminLoginPage() {
                     }
                   }}
                   placeholder="Enter your password"
-                  className="w-full rounded-xl border border-white/10 bg-[#222222] py-3 pr-11 pl-10 text-sm text-white placeholder-zinc-500 transition-colors focus:border-[#F15A24] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#222222] py-3 pr-12 pl-10 text-sm text-white placeholder-zinc-400 transition-colors focus:border-[#F15A24] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute top-1/2 right-3 -translate-y-1/2 rounded-md p-1 text-[#A1A1AA] transition-colors hover:text-white"
+                  className="absolute top-1/2 right-1 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-[#A1A1AA] transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? (
