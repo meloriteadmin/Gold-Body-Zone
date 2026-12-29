@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Loader2, Pencil, Search, ShieldCheck, UserSearch } from 'lucide-react';
 import { apiClient } from '../../../lib/apiClient.js';
+import { HighlightedText } from '../../common/HighlightedText.jsx';
 import { ParticipantEditModal } from '../ParticipantEditModal.jsx';
 import { Banner, GhostButton, SectionCard, TrunkBadge } from './liveUi.jsx';
 
@@ -11,6 +12,7 @@ import { Banner, GhostButton, SectionCard, TrunkBadge } from './liveUi.jsx';
 export function VerificationDesk({ competition, onBack, embedded = false, onManual, onSaved }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
+  const [fuzzyOnly, setFuzzyOnly] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState('');
   const [error, setError] = useState('');
@@ -52,6 +54,7 @@ export function VerificationDesk({ competition, onBack, embedded = false, onManu
         const data = await apiClient.searchCompetitionParticipants(competition.id, term);
         if (id !== requestId.current) return;
         setResults(data.participants || []);
+        setFuzzyOnly(Boolean(data.searchMeta?.fuzzyOnly));
         setSearched(term);
         setError('');
       } catch (err) {
@@ -119,6 +122,11 @@ export function VerificationDesk({ competition, onBack, embedded = false, onManu
             </div>
           ) : (
             <div className="space-y-2">
+              {fuzzyOnly && (
+                <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs font-medium text-amber-200">
+                  No exact match for &ldquo;{searched}&rdquo;. Showing similar names.
+                </p>
+              )}
               {results.map((p) => (
                 <button
                   type="button"
@@ -128,8 +136,13 @@ export function VerificationDesk({ competition, onBack, embedded = false, onManu
                 >
                   <TrunkBadge value={p.trunkNumber} />
                   <div className="min-w-0 flex-1">
-                    <p className="flex items-center gap-1.5 text-sm font-bold text-white">
-                      {p.participantName}
+                    <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-white">
+                      <span><HighlightedText text={p.participantName} query={searched} /></span>
+                      {p.matchMeta?.isFuzzy && (
+                        <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-amber-200 uppercase">
+                          Similar name
+                        </span>
+                      )}
                       {p.verifiedAt && <ShieldCheck className="h-4 w-4 text-blue-400" />}
                     </p>
                     <p className="text-[11px] text-zinc-400">

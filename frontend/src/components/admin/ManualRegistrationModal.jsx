@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { Z_INDEX } from '../../constants/zIndex.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -486,12 +488,12 @@ export function ManualRegistrationModal({
 
   if (!isOpen) return null;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="manual-reg-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className={`fixed inset-0 ${Z_INDEX.MODAL_OVERLAY} flex items-center justify-center p-4`}
     >
       <div
         onClick={onClose}
@@ -1227,6 +1229,7 @@ export function ManualRegistrationModal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -6,6 +6,7 @@ import { HttpError } from '../utils/httpError.js';
 import { REGISTRATION_INCLUDE, serializeRegistration } from '../utils/serializers.js';
 import { categoryMatchesMeasurements, categoryMatchesGender, matchingCategory } from './categoryRules.js';
 import { assertTrunkInCategoryRange } from './trunkRange.service.js';
+import { queryRankedParticipantSearch } from './adminSearch.service.js';
 
 /**
  * Admin participant verification & category board.
@@ -58,67 +59,64 @@ export async function searchCompetitionParticipants(competitionId, rawQuery) {
   const prisma = getPrismaClient();
   await loadCompetitionWithCategories(prisma, competitionId);
   const q = clean(rawQuery);
-  if (!q) return { participants: [], query: '' };
+  if (!q) return { participants: [], query: '', searchMeta: { fuzzyOnly: false, query: '' } };
 
-  const or = [
-    { participantName: { contains: q, mode: 'insensitive' } },
-    { email: { contains: q, mode: 'insensitive' } },
-    { mobileNumber: { contains: q } },
-    { registrationCode: { contains: q, mode: 'insensitive' } },
-    { gymName: { contains: q, mode: 'insensitive' } },
-    { district: { contains: q, mode: 'insensitive' } },
-  ];
-  const digits = q.replace(/\D/g, '');
-  // Phone numbers typed with spaces/dashes (e.g. "98765 43210")
-  if (digits.length >= 4 && /^[\d\s+\-()]+$/.test(q)) {
-    or.push({ mobileNumber: { contains: digits } });
-  }
-  if (/^#?\d{1,6}$/.test(q)) {
-    or.push({ trunkNumber: Number(digits) });
-  }
-  if (/^\d{4}$/.test(q)) {
-    or.push({ aadhaarLast4: q });
-  }
-  // Multi-word names in any order: every word must match the name
-  const words = q.split(' ').filter((w) => w.length > 1);
-  if (words.length > 1) {
-    or.push(participantNameMatches(words.join(' ')));
+  const searchResult = await queryRankedParticipantSearch(prisma, {
+    rawQuery: q,
+    requireConfirmedPaid: true,
+    competitionId,
+    includeTrunkMatch: true,
+    page: 1,
+    limit: 50,
+  });
+
+  if (searchResult.ids.length === 0) {
+    return { participants: [], query: q, searchMeta: { fuzzyOnly: false, query: q } };
   }
 
-  const registrations = await prisma.registration.findMany({
-    where: { competitionId, ...CONFIRMED_PAID_WHERE, OR: or },
+  const rows = await prisma.registration.findMany({
+    where: { id: { in: searchResult.ids } },
     include: REGISTRATION_INCLUDE,
-    orderBy: [{ trunkNumber: 'asc' }, { participantName: 'asc' }],
-    take: 50,
   });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const ordered = searchResult.ids.map((id) => byId.get(id)).filter(Boolean);
 
-  // Exact trunk-number matches first
-  const exactTrunk = /^#?\d{1,6}$/.test(q) ? Number(digits) : null;
-  registrations.sort((a, b) => {
-    const ae = exactTrunk != null && a.trunkNumber === exactTrunk ? 0 : 1;
-    const be = exactTrunk != null && b.trunkNumber === exactTrunk ? 0 : 1;
-    return ae - be;
-  });
-
-  return { participants: registrations.map(serializeWithVerification), query: q };
+  return {
+    participants: ordered.map((reg) => ({
+      ...serializeWithVerification(reg),
+      matchMeta: searchResult.metaById.get(reg.id) || null,
+    })),
+    query: q,
+    searchMeta: { fuzzyOnly: searchResult.fuzzyOnly, query: q },
+  };
 }
 
 export async function searchAttendanceParticipants(rawQuery, rawCursor) {
   const query = clean(rawQuery);
   const cursor = clean(rawCursor);
-  if (!query) return { participants: [], nextCursor: null };
+  if (!query) return { participants: [], nextCursor: null, searchMeta: { fuzzyOnly: false, query: '' } };
   if (query.length > 120 || cursor.length > 80) throw new HttpError(400, 'Invalid attendance search.');
 
-  const matches = [
-    participantNameMatches(query),
-    { registrationCode: { contains: query, mode: 'insensitive' } },
-  ];
-  if (/^[\d\s+()-]+$/.test(query) && /\d/.test(query)) {
-    matches.push({ mobileNumber: { contains: query.replace(/\D/g, '') } });
+  const offset = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
+  const prisma = getPrismaClient();
+  const searchResult = await queryRankedParticipantSearch(prisma, {
+    rawQuery: query,
+    requireConfirmedPaid: false,
+    includeUncompletedOnly: true,
+    limit: ATTENDANCE_PAGE_SIZE,
+    offset,
+  });
+
+  if (searchResult.ids.length === 0) {
+    return {
+      participants: [],
+      nextCursor: null,
+      searchMeta: { fuzzyOnly: false, query },
+    };
   }
 
-  const registrations = await getPrismaClient().registration.findMany({
-    where: { competition: { isCompleted: false }, OR: matches },
+  const registrations = await prisma.registration.findMany({
+    where: { id: { in: searchResult.ids } },
     select: {
       id: true, participantName: true, registrationCode: true, competitionId: true,
       age: true, heightCm: true, weightKg: true, trunkNumber: true, verifiedAt: true,
@@ -129,13 +127,13 @@ export async function searchAttendanceParticipants(rawQuery, rawCursor) {
         select: { status: true, cashfreeConfirmedAt: true, cashfreeOrderId: true, cashfreePaymentId: true, manualConfirmation: true, verificationSource: true },
       },
     },
-    orderBy: [{ participantName: 'asc' }, { id: 'asc' }],
-    ...(cursor && { cursor: { id: cursor }, skip: 1 }),
-    take: ATTENDANCE_PAGE_SIZE + 1,
   });
-  const page = registrations.slice(0, ATTENDANCE_PAGE_SIZE);
+  const byId = new Map(registrations.map((row) => [row.id, row]));
+  const ordered = searchResult.ids.map((id) => byId.get(id)).filter(Boolean);
+  const nextOffset = offset + ordered.length;
+
   return {
-    participants: page.map(({ payment, ...entry }) => {
+    participants: ordered.map(({ payment, ...entry }) => {
       const paymentStatus = publicPaymentStatus({ ...entry, payment });
       return {
         ...entry,
@@ -143,9 +141,11 @@ export async function searchAttendanceParticipants(rawQuery, rawCursor) {
         weightKg: entry.weightKg == null ? null : Number(entry.weightKg),
         paymentStatus,
         canCheckIn: entry.registrationStatus === 'CONFIRMED' && payment?.status === 'PAID' && paymentStatus === 'PAID',
+        matchMeta: searchResult.metaById.get(entry.id) || null,
       };
     }),
-    nextCursor: registrations.length > ATTENDANCE_PAGE_SIZE ? page.at(-1).id : null,
+    nextCursor: nextOffset < searchResult.total ? String(nextOffset) : null,
+    searchMeta: { fuzzyOnly: searchResult.fuzzyOnly, query },
   };
 }
 

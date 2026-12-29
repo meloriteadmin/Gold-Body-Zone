@@ -34,10 +34,16 @@ import {
   confirmOnSitePayment,
 } from '../controllers/adminRegistrations.controller.js';
 import {
+  assignParticipantTrunkHandler,
   assignTrunkNumbersHandler,
   editTrunkNumberHandler,
   exportTrunkNumbersExcelHandler,
   getCompetitionTrunkNumbersHandler,
+  getNextFreeTrunkNumberHandler,
+  listCompetitionParticipantsHandler,
+  listTrunkRangesHandler,
+  saveCompetitionTrunkRangesHandler,
+  searchTrunkParticipantsHandler,
   setCategoryTrunkRangeHandler,
 } from '../controllers/adminTrunkNumbers.controller.js';
 import {
@@ -163,6 +169,13 @@ router.delete(
   adminSensitiveLimiter,
   deleteCompetitionPhoto
 );
+
+router.get('/trunk-ranges', listTrunkRangesHandler);
+router.put('/competitions/:id/trunk-ranges', adminSensitiveLimiter, saveCompetitionTrunkRangesHandler);
+router.get('/competitions/:id/participants', listCompetitionParticipantsHandler);
+router.get('/trunk-numbers/participants', searchTrunkParticipantsHandler);
+router.get('/trunk-numbers/next-free', getNextFreeTrunkNumberHandler);
+router.patch('/trunk-numbers/participants/:registrationId', adminSensitiveLimiter, assignParticipantTrunkHandler);
 
 router.get(
   '/competitions/:id/trunk-numbers',

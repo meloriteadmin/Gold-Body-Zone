@@ -8,6 +8,8 @@ import { AdminLoginPage } from '../pages/AdminLoginPage.jsx';
 import { AdminProfilePage } from '../pages/AdminProfilePage.jsx';
 import { AdminCompetitionDetailPage } from '../pages/AdminCompetitionDetailPage.jsx';
 import { AttendancePage } from '../pages/AttendancePage.jsx';
+import { PaymentVerificationPage } from '../pages/PaymentVerificationPage.jsx';
+import { AssignTrunkNumberPage } from '../pages/AssignTrunkNumberPage.jsx';
 import { CompetitionDetailsPage } from '../pages/CompetitionDetailsPage.jsx';
 import { CompetitionsListPage } from '../pages/CompetitionsListPage.jsx';
 import { ContactPage } from '../pages/ContactPage.jsx';
@@ -79,6 +81,8 @@ export function AppRouter() {
               <Route path="competitions" element={<ManageCompetitionsPage />} />
               <Route path="competitions/:id" element={<AdminCompetitionDetailPage />} />
               <Route path="attendance" element={<AttendancePage />} />
+              <Route path="payment-verification" element={<PaymentVerificationPage />} />
+              <Route path="trunk-numbers" element={<AssignTrunkNumberPage />} />
               <Route path="registrations" element={<LegacyRegistrationsRedirect />} />
               <Route path="history" element={<HistoryPage />} />
               <Route path="judge" element={<AdminJudgeHubPage />} />
