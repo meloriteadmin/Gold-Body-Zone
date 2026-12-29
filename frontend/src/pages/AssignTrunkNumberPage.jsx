@@ -1,20 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CalendarDays,
   CheckCircle2,
-  Hash,
   Loader2,
+  MoreHorizontal,
   Pencil,
+  RefreshCw,
   Save,
   Search,
   Users,
   X,
 } from 'lucide-react';
 import { Z_INDEX } from '../constants/zIndex.js';
-import { humanizeError } from '../components/admin/AdminUi.jsx';
-import { Banner } from '../components/admin/live/liveUi.jsx';
+import {
+  AdminButton,
+  AdminConfirmDialog,
+  AdminSkeletonCard,
+  AdminToast,
+  humanizeError,
+} from '../components/admin/AdminUi.jsx';
 import { CompetitionParticipantsPanel } from '../components/admin/CompetitionParticipantsPanel.jsx';
 import { HighlightedText } from '../components/common/HighlightedText.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -199,11 +205,7 @@ function CardsSkeleton() {
   return (
     <div className="grid gap-4 xl:grid-cols-2" aria-busy="true" aria-label="Loading competitions">
       {[1, 2, 3, 4].map((n) => (
-        <div key={n} className="rounded-xl border border-white/10 bg-[#1a1a1a] p-4">
-          <div className="h-5 w-44 animate-pulse rounded bg-white/10" />
-          <div className="mt-4 h-10 w-full animate-pulse rounded bg-white/10" />
-          <div className="mt-3 h-8 w-full animate-pulse rounded bg-white/10" />
-        </div>
+        <AdminSkeletonCard key={n} rows={3} />
       ))}
     </div>
   );
@@ -224,6 +226,27 @@ function CompetitionRangeCard({
   onChangeCategory,
   onSave,
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const handleOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [menuOpen]);
+
   const dirty = useMemo(() => isDraftDirty(competition, draft), [competition, draft]);
   const analysis = useMemo(
     () => validateCard(competition, draft, allCompetitions, allDrafts),
@@ -283,31 +306,72 @@ function CompetitionRangeCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            disabled={!canOpenPanel}
-            title={!canOpenPanel ? 'Save or cancel your changes before viewing participants.' : undefined}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (canOpenPanel) onOpenParticipants();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1.5 text-xs font-semibold text-zinc-200 hover:border-[#fb784b]/60 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            View participants
-          </button>
-          {!isEditing && (
-            <button
-              type="button"
-              title="Edit ranges"
-              aria-label={`Edit ranges for ${competition.name}`}
+          {saved && (
+            <AdminButton
+              variant="secondary"
+              disabled={!canOpenPanel}
+              title={!canOpenPanel ? 'Save or cancel your changes before viewing participants.' : undefined}
               onClick={(e) => {
                 e.stopPropagation();
-                onStartEdit();
+                if (canOpenPanel) onOpenParticipants();
               }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/[0.05] text-zinc-200 hover:border-[#fb784b]/60 hover:bg-white/10 hover:text-[#fb784b]"
+              className="px-3.5"
             >
-              <Pencil className="size-3.5" aria-hidden="true" />
-            </button>
+              View participants
+            </AdminButton>
+          )}
+          {!isEditing && (
+            <div ref={menuRef} className="relative">
+              <button
+                type="button"
+                aria-label={`More actions for ${competition.name}`}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen((prev) => !prev);
+                }}
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/[0.05] text-zinc-200 transition-colors hover:border-[#fb784b]/60 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+              >
+                <MoreHorizontal className="size-4" aria-hidden="true" />
+              </button>
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 z-20 mt-1.5 w-48 overflow-hidden rounded-xl border border-white/15 bg-[#161616] p-1 shadow-2xl"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMenuOpen(false);
+                      onStartEdit();
+                    }}
+                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+                  >
+                    <Pencil className="size-3.5 text-[#fb784b]" aria-hidden="true" />
+                    {saved ? 'Edit ranges' : 'Set up range'}
+                  </button>
+                  {!saved && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!canOpenPanel}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMenuOpen(false);
+                        if (canOpenPanel) onOpenParticipants();
+                      }}
+                      className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Users className="size-3.5 text-[#fb784b]" aria-hidden="true" />
+                      View participants
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -319,13 +383,9 @@ function CompetitionRangeCard({
           <p className="mt-1 max-w-xs text-xs text-zinc-400">
             Set a trunk number range to start numbering paid participants in this competition.
           </p>
-          <button
-            type="button"
-            onClick={onStartEdit}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-4 py-2 text-xs font-semibold text-white hover:opacity-95"
-          >
+          <AdminButton onClick={onStartEdit} className="mt-4 px-5">
             Set up range
-          </button>
+          </AdminButton>
         </div>
       ) : (
         <div className="flex flex-1 flex-col pt-3">
@@ -341,7 +401,7 @@ function CompetitionRangeCard({
                     value={draft.start}
                     onChange={(e) => onChangeMain('start', e.target.value)}
                     placeholder="From"
-                    className="h-8 w-20 rounded-md border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                    className="h-11 w-24 rounded-lg border border-white/15 bg-[#0f0f0f] px-2.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
                   />
                   <span className="text-xs text-zinc-500">to</span>
                   <input
@@ -351,7 +411,7 @@ function CompetitionRangeCard({
                     value={draft.end}
                     onChange={(e) => onChangeMain('end', e.target.value)}
                     placeholder="To"
-                    className="h-8 w-20 rounded-md border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                    className="h-11 w-24 rounded-lg border border-white/15 bg-[#0f0f0f] px-2.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
                   />
                 </div>
               </div>
@@ -414,7 +474,7 @@ function CompetitionRangeCard({
                           value={catDraft.start}
                           onChange={(e) => onChangeCategory(cat.id, 'start', e.target.value)}
                           placeholder="From"
-                          className="h-7 w-16 rounded border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                          className="h-11 w-20 rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
                         />
                         <span className="text-zinc-500">–</span>
                         <input
@@ -424,7 +484,7 @@ function CompetitionRangeCard({
                           value={catDraft.end}
                           onChange={(e) => onChangeCategory(cat.id, 'end', e.target.value)}
                           placeholder="To"
-                          className="h-7 w-16 rounded border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                          className="h-11 w-20 rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
                         />
                       </div>
                     ) : (
@@ -490,22 +550,12 @@ function CompetitionRangeCard({
       )}
 
       {isEditing && (
-        <div className="mt-3 flex flex-col items-end gap-1 border-t border-white/[0.08] pt-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={onCancelEdit}
-              className="rounded-lg border border-white/15 bg-white/[0.05] px-3.5 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/10 disabled:opacity-50"
-            >
+        <div className="mt-3 flex flex-col items-end gap-1.5 border-t border-white/[0.08] pt-3">
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
+            <AdminButton variant="secondary" disabled={saving} onClick={onCancelEdit}>
               Cancel
-            </button>
-            <button
-              type="button"
-              disabled={saving || Boolean(saveReason)}
-              onClick={onSave}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-4 py-1.5 text-xs font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45"
-            >
+            </AdminButton>
+            <AdminButton disabled={saving || Boolean(saveReason)} onClick={onSave}>
               {saving ? (
                 <>
                   <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
@@ -517,7 +567,7 @@ function CompetitionRangeCard({
                   Save
                 </>
               )}
-            </button>
+            </AdminButton>
           </div>
           {!saving && saveReason && (
             <p className="text-[11px] text-zinc-400">{saveReason}</p>
@@ -552,6 +602,51 @@ function AssignParticipantModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [confirmNoTrunk, setConfirmNoTrunk] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const trunkInputRef = useRef(null);
+
+  const initialTrunk = participant.trunkNumber != null ? String(participant.trunkNumber) : '';
+  const initialAge = participant.age != null ? String(participant.age) : '';
+  const initialWeight = participant.weightKg != null ? String(participant.weightKg) : '';
+  const initialHeight = participant.heightCm != null ? String(participant.heightCm) : '';
+
+  const isDirty =
+    competitionId !== participant.competitionId ||
+    categoryId !== participant.categoryId ||
+    trunkNumber !== initialTrunk ||
+    age !== initialAge ||
+    weightKg !== initialWeight ||
+    heightCm !== initialHeight;
+
+  const requestClose = useCallback(() => {
+    if (saving) return;
+    if (isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  }, [saving, isDirty, onClose]);
+
+  useEffect(() => {
+    if (participant.trunkNumber == null) {
+      trunkInputRef.current?.focus();
+    }
+  }, [participant.trunkNumber]);
+
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !confirmDiscard) {
+        requestClose();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [confirmDiscard, requestClose]);
 
   const sourceComp = competitions.find((c) => c.id === participant.competitionId);
   const selectedComp = competitions.find((c) => c.id === competitionId) || participant.competition;
@@ -633,187 +728,208 @@ function AssignParticipantModal({
   };
 
   return createPortal(
-    <div
-      className={`fixed inset-0 ${Z_INDEX.NESTED_MODAL_OVERLAY} flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs`}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Assign trunk number for ${participant.participantName}`}
-    >
-      <div className={`relative ${Z_INDEX.NESTED_MODAL} w-full max-w-lg rounded-2xl border border-white/10 bg-[#1a1a1a] p-5 text-white shadow-2xl`}>
-        <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
-          <div>
-            <h3 className="font-display text-2xl font-bold text-white uppercase">
-              {participant.participantName}
-            </h3>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              <span className="font-mono text-[#fb784b]">{participant.registrationCode}</span>
-              {' · '}
-              {participant.mobileNumber}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-          >
-            <X className="size-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3.5 text-sm">
-          {/* Competition selector */}
-          <label className="block">
-            <span className="text-xs font-semibold text-zinc-300">Competition</span>
-            <select
-              value={competitionId}
-              onChange={(e) => handleCompetitionChange(e.target.value)}
-              className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none"
-            >
-              {competitions.map((comp) => {
-                const sameFee = comp.id === participant.competitionId || comp.registrationFee === sourceFee;
-                const feeText = comp.registrationFee != null ? formatFee(comp.registrationFee) : 'No fee';
-                return (
-                  <option key={comp.id} value={comp.id}>
-                    {comp.name} ({feeText}){sameFee ? '' : ' — Fee differs. Change not allowed here.'}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
-
-          {/* Category selector */}
-          <label className="block">
-            <span className="text-xs font-semibold text-zinc-300">Category</span>
-            <select
-              value={categoryId}
-              onChange={(e) => handleCategoryChange(e.target.value)}
-              className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none"
-            >
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                  {cat.trunkStart != null && cat.trunkEnd != null
-                    ? ` (${cat.trunkStart}–${cat.trunkEnd})`
-                    : ' (no range)'}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {/* Eligibility fields */}
-          <div className="grid grid-cols-2 gap-3">
-            {showWeight && (
-              <label className="block">
-                <span className="text-xs font-semibold text-zinc-300">Weight (kg)</span>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={weightKg}
-                  onChange={(e) => setWeightKg(e.target.value)}
-                  className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
-                />
-              </label>
-            )}
-            {showHeight && (
-              <label className="block">
-                <span className="text-xs font-semibold text-zinc-300">Height (cm)</span>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={heightCm}
-                  onChange={(e) => setHeightCm(e.target.value)}
-                  className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
-                />
-              </label>
-            )}
-            <label className="block">
-              <span className="text-xs font-semibold text-zinc-300">Age</span>
-              <input
-                type="number"
-                step="1"
-                value={age}
-                onChange={(e) => setAge(e.target.value)}
-                className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
-              />
-            </label>
-          </div>
-
-          {/* Trunk number */}
-          <div>
-            <div className="flex items-center justify-between">
-              <label htmlFor="modal-trunk-number" className="text-xs font-semibold text-zinc-300">
-                Trunk number
-              </label>
-              <span className="text-[11px] text-zinc-400">
-                {loadingSuggestion
-                  ? 'Checking next free…'
-                  : suggestion?.nextNumber != null
-                    ? `Suggested: #${suggestion.nextNumber}`
-                    : suggestion?.reason || ''}
-              </span>
-            </div>
-            <input
-              id="modal-trunk-number"
-              type="text"
-              inputMode="numeric"
-              value={trunkNumber}
-              onChange={(e) => {
-                setTrunkNumber(e.target.value);
-                if (confirmNoTrunk) setConfirmNoTrunk(false);
-              }}
-              placeholder="Enter trunk number"
-              className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 font-mono text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
-            />
-            {moving && participant.trunkNumber != null && (
-              <p className="mt-1 text-[11px] text-amber-300">
-                Moving clears previous trunk #{participant.trunkNumber}.
+    <>
+      <div
+        className={`fixed inset-0 ${Z_INDEX.NESTED_MODAL_OVERLAY} flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Assign trunk number for ${participant.participantName}`}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) requestClose();
+        }}
+      >
+        <div className={`relative ${Z_INDEX.NESTED_MODAL} max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/10 bg-[#1a1a1a] p-5 text-white shadow-2xl`}>
+          <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+            <div>
+              <h3 className="font-display text-2xl font-bold text-white uppercase">
+                {participant.participantName}
+              </h3>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                <span className="font-mono text-[#fb784b]">{participant.registrationCode}</span>
+                {' · '}
+                {participant.mobileNumber}
               </p>
-            )}
-          </div>
-
-          {confirmNoTrunk && (
-            <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <span>No trunk number is assigned. Click <strong>Save anyway</strong> to save without one.</span>
             </div>
-          )}
-
-          {error && (
-            <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
-              {error}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-3">
             <button
               type="button"
-              onClick={onClose}
-              className="rounded-lg border border-white/15 bg-white/[0.05] px-4 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/10"
+              onClick={requestClose}
+              aria-label="Close modal"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-4 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50"
-            >
-              {saving ? (
-                <>
-                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                  Saving…
-                </>
-              ) : (
-                <>
-                  <Save className="size-3.5" aria-hidden="true" />
-                  {confirmNoTrunk ? 'Save anyway' : 'Save'}
-                </>
-              )}
+              <X className="size-4" aria-hidden="true" />
             </button>
           </div>
-        </form>
+
+          <form onSubmit={handleSubmit} className="mt-4 space-y-3.5 text-sm">
+            {/* Competition selector */}
+            <label className="block">
+              <span className="text-xs font-semibold text-zinc-300">Competition</span>
+              <select
+                value={competitionId}
+                onChange={(e) => handleCompetitionChange(e.target.value)}
+                className="mt-1 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none"
+              >
+                {competitions.map((comp) => {
+                  const sameFee = comp.id === participant.competitionId || comp.registrationFee === sourceFee;
+                  const feeText = comp.registrationFee != null ? formatFee(comp.registrationFee) : 'No fee';
+                  return (
+                    <option key={comp.id} value={comp.id}>
+                      {comp.name} ({feeText}){sameFee ? '' : ' — Fee differs. Change not allowed here.'}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+
+            {/* Category selector */}
+            <label className="block">
+              <span className="text-xs font-semibold text-zinc-300">Category</span>
+              <select
+                value={categoryId}
+                onChange={(e) => handleCategoryChange(e.target.value)}
+                className="mt-1 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none"
+              >
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                    {cat.trunkStart != null && cat.trunkEnd != null
+                      ? ` (${cat.trunkStart}–${cat.trunkEnd})`
+                      : ' (no range)'}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Eligibility fields */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {showWeight && (
+                <label className="block">
+                  <span className="text-xs font-semibold text-zinc-300">Weight (kg)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={weightKg}
+                    onChange={(e) => setWeightKg(e.target.value)}
+                    className="mt-1 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                  />
+                </label>
+              )}
+              {showHeight && (
+                <label className="block">
+                  <span className="text-xs font-semibold text-zinc-300">Height (cm)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={heightCm}
+                    onChange={(e) => setHeightCm(e.target.value)}
+                    className="mt-1 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                  />
+                </label>
+              )}
+              <label className="block">
+                <span className="text-xs font-semibold text-zinc-300">Age</span>
+                <input
+                  type="number"
+                  step="1"
+                  value={age}
+                  onChange={(e) => setAge(e.target.value)}
+                  className="mt-1 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                />
+              </label>
+            </div>
+
+            {/* Trunk number */}
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="modal-trunk-number" className="text-xs font-semibold text-zinc-300">
+                  Trunk number
+                </label>
+                {loadingSuggestion ? (
+                  <span className="text-[11px] text-zinc-400">Checking next free…</span>
+                ) : suggestion?.nextNumber != null ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrunkNumber(String(suggestion.nextNumber));
+                      if (confirmNoTrunk) setConfirmNoTrunk(false);
+                      trunkInputRef.current?.focus();
+                    }}
+                    className="rounded-full border border-[#F15A24]/45 bg-[#F15A24]/15 px-2.5 py-1 text-[11px] font-semibold text-[#fb9f7e] transition-colors hover:bg-[#F15A24]/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 tabular-nums"
+                  >
+                    Use #{suggestion.nextNumber}
+                  </button>
+                ) : suggestion?.reason ? (
+                  <span className="text-[11px] text-zinc-400">{suggestion.reason}</span>
+                ) : null}
+              </div>
+              <input
+                ref={trunkInputRef}
+                id="modal-trunk-number"
+                type="text"
+                inputMode="numeric"
+                value={trunkNumber}
+                onChange={(e) => {
+                  setTrunkNumber(e.target.value);
+                  if (confirmNoTrunk) setConfirmNoTrunk(false);
+                }}
+                placeholder="Enter trunk number"
+                className="mt-1.5 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 font-mono text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+              />
+              {moving && participant.trunkNumber != null && (
+                <p className="mt-1 text-[11px] text-amber-300">
+                  Moving clears previous trunk #{participant.trunkNumber}.
+                </p>
+              )}
+            </div>
+
+            {confirmNoTrunk && (
+              <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>No trunk number is assigned. Click <strong>Save anyway</strong> to save without one.</span>
+              </div>
+            )}
+
+            {error && (
+              <div role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2.5 text-xs text-red-200">
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-3">
+              <AdminButton variant="secondary" onClick={requestClose} disabled={saving}>
+                Cancel
+              </AdminButton>
+              <AdminButton type="submit" disabled={saving}>
+                {saving ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                    Saving…
+                  </>
+                ) : (
+                  <>
+                    <Save className="size-3.5" aria-hidden="true" />
+                    {confirmNoTrunk ? 'Save anyway' : 'Save'}
+                  </>
+                )}
+              </AdminButton>
+            </div>
+          </form>
+        </div>
       </div>
-    </div>,
+
+      <AdminConfirmDialog
+        isOpen={confirmDiscard}
+        title="Discard changes?"
+        message="You have unsaved changes for this participant. Leaving now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          onClose();
+        }}
+        onCancel={() => setConfirmDiscard(false)}
+      />
+    </>,
     document.body
   );
 }
@@ -832,6 +948,7 @@ export function AssignTrunkNumberPage() {
   // Participant search state
   const [searchInput, setSearchInput] = useState('');
   const [searchState, setSearchState] = useState(null);
+  const [searchRetryKey, setSearchRetryKey] = useState(0);
   const [selectedParticipant, setSelectedParticipant] = useState(null);
   const [panelCompetitionId, setPanelCompetitionId] = useState(null);
   const [panelRefreshKey, setPanelRefreshKey] = useState(0);
@@ -893,7 +1010,7 @@ export function AssignTrunkNumberPage() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [accessToken, query]);
+  }, [accessToken, query, searchRetryKey]);
 
   const activeSearch = query && searchState?.query === query ? searchState : null;
   const searching = Boolean(query && !activeSearch);
@@ -1014,7 +1131,7 @@ export function AssignTrunkNumberPage() {
                 type="button"
                 onClick={() => setSearchInput('')}
                 aria-label="Clear participant search"
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                className="absolute top-1/2 right-1 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
               >
                 <X className="size-4" aria-hidden="true" />
               </button>
@@ -1041,22 +1158,45 @@ export function AssignTrunkNumberPage() {
         {searching && (
           <p role="status" className="flex items-center gap-2 text-xs text-zinc-300">
             <Loader2 className="size-4 animate-spin text-[#fb784b]" aria-hidden="true" />
-            Searching…
+            Searching paid participants…
           </p>
         )}
 
         {activeSearch?.error && (
-          <p role="alert" className="text-xs text-red-300">
-            {activeSearch.error}
-          </p>
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200"
+          >
+            <span>{activeSearch.error}</span>
+            <AdminButton
+              variant="secondary"
+              onClick={() => {
+                setSearchState(null);
+                setSearchRetryKey((v) => v + 1);
+              }}
+            >
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              Retry search
+            </AdminButton>
+          </div>
         )}
 
         {activeSearch?.participants && (
           <div className="space-y-2">
             {activeSearch.participants.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-white/15 bg-[#171717] px-4 py-3 text-xs text-zinc-400">
-                No confirmed, paid participants found for &ldquo;{query}&rdquo;.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-white/15 bg-[#171717] px-4 py-4">
+                <div>
+                  <p className="text-sm font-semibold text-white">
+                    No participants found for &ldquo;{query}&rdquo;
+                  </p>
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    Check the spelling, or try a registration code or the last 4 digits of a phone number.
+                  </p>
+                </div>
+                <AdminButton variant="secondary" onClick={() => setSearchInput('')}>
+                  Clear search
+                </AdminButton>
+              </div>
             ) : (
               <>
                 {activeSearch.searchMeta?.fuzzyOnly && (
@@ -1107,23 +1247,40 @@ export function AssignTrunkNumberPage() {
         )}
       </section>
 
-      {notice && <Banner tone="success" onClose={() => setNotice('')}>{notice}</Banner>}
+      <AdminToast message={notice} onClose={() => setNotice('')} />
 
       {loading && <CardsSkeleton />}
 
       {!loading && loadError && (
-        <Banner tone="error">
-          {loadError}{' '}
-          <button type="button" onClick={() => loadRanges()} className="ml-2 font-bold underline">
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-red-500/40 bg-red-500/10 p-5 text-sm text-red-200"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-red-400" aria-hidden="true" />
+            <div>
+              <p className="font-semibold text-white">Couldn&apos;t load trunk ranges</p>
+              <p className="mt-0.5 text-xs text-red-200/90">{loadError}</p>
+            </div>
+          </div>
+          <AdminButton variant="secondary" onClick={() => loadRanges()}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
             Retry
-          </button>
-        </Banner>
+          </AdminButton>
+        </div>
       )}
 
       {!loading && !loadError && competitions.length === 0 && (
-        <p role="status" className="rounded-2xl border border-dashed border-white/15 bg-[#171717] p-8 text-center text-sm text-zinc-300">
-          No active competitions found.
-        </p>
+        <div role="status" className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#171717] px-6 py-12 text-center">
+          <p className="text-base font-semibold text-white">No active competitions</p>
+          <p className="mt-1.5 max-w-sm text-xs text-zinc-400">
+            Active competitions will appear here once they are published or open for registration.
+          </p>
+          <AdminButton variant="secondary" onClick={() => loadRanges()} className="mt-4">
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            Refresh
+          </AdminButton>
+        </div>
       )}
 
       {!loading && !loadError && competitions.length > 0 && (
