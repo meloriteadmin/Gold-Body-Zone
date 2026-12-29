@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, MapPin } from 'lucide-react';
+import { Calendar, Image as ImageIcon, MapPin } from 'lucide-react';
 import { StatusBadge } from '../common/StatusBadge.jsx';
 import { getCompetitionPoster } from '../../utils/competitionHelpers.js';
 import { formatDate, formatFee } from '../../utils/formatters.js';
@@ -11,6 +12,7 @@ export function CompetitionCard({
   live = false,
 }) {
   const posterSrc = getCompetitionPoster(competition);
+  const [imgError, setImgError] = useState(false);
 
   const statusVariant = competition.isCompleted
     ? 'completed'
@@ -31,12 +33,21 @@ export function CompetitionCard({
     >
       {/* Poster Container */}
       <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#121212]">
-        <img
-          src={posterSrc}
-          alt={`${competition.name} poster`}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+        {imgError || !posterSrc ? (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-zinc-400">
+            <ImageIcon className="h-6 w-6 opacity-60" aria-hidden="true" />
+            <span className="text-xs font-medium">No poster</span>
+          </div>
+        ) : (
+          <img
+            src={posterSrc}
+            alt={`${competition.name} poster`}
+            loading="lazy"
+            onError={() => setImgError(true)}
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+          />
+        )}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
 
         {/* Top Badges Overlay */}
         <div className="absolute top-3 right-3 left-3 flex items-center justify-between gap-2">

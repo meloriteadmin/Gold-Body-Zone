@@ -1,0 +1,1176 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  AlertTriangle,
+  CalendarDays,
+  CheckCircle2,
+  Hash,
+  Loader2,
+  Pencil,
+  Save,
+  Search,
+  Users,
+  X,
+} from 'lucide-react';
+import { Z_INDEX } from '../constants/zIndex.js';
+import { humanizeError } from '../components/admin/AdminUi.jsx';
+import { Banner } from '../components/admin/live/liveUi.jsx';
+import { CompetitionParticipantsPanel } from '../components/admin/CompetitionParticipantsPanel.jsx';
+import { HighlightedText } from '../components/common/HighlightedText.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
+import { apiClient } from '../lib/apiClient.js';
+import { formatDate, formatFee } from '../utils/formatters.js';
+
+const TRUNK_MIN = 1;
+const TRUNK_MAX = 99999;
+
+function toInputValue(value) {
+  return value === null || value === undefined ? '' : String(value);
+}
+
+function buildDraft(competition) {
+  return {
+    start: toInputValue(competition.trunkStart),
+    end: toInputValue(competition.trunkEnd),
+    categories: Object.fromEntries(
+      (competition.categories || []).map((cat) => [
+        cat.id,
+        {
+          start: toInputValue(cat.trunkStart),
+          end: toInputValue(cat.trunkEnd),
+        },
+      ])
+    ),
+  };
+}
+
+function hasSavedRange(competition) {
+  if (competition.trunkStart != null && competition.trunkEnd != null) return true;
+  return (competition.categories || []).some((c) => c.trunkStart != null && c.trunkEnd != null);
+}
+
+function parseDraftRange(rawStart, rawEnd, label) {
+  const s = String(rawStart ?? '').trim();
+  const e = String(rawEnd ?? '').trim();
+  if (!s && !e) return { valid: true, start: null, end: null, size: null };
+  if (!s || !e) {
+    return { valid: false, error: `${label}: enter both From and To values, or leave both empty.` };
+  }
+  if (!/^\d+$/.test(s) || !/^\d+$/.test(e)) {
+    return { valid: false, error: `${label}: enter whole numbers only (minimum ${TRUNK_MIN}).` };
+  }
+  const start = Number(s);
+  const end = Number(e);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < TRUNK_MIN || end < TRUNK_MIN) {
+    return { valid: false, error: `${label}: minimum trunk number is ${TRUNK_MIN}.` };
+  }
+  if (end > TRUNK_MAX) {
+    return { valid: false, error: `${label}: maximum trunk number is ${TRUNK_MAX}.` };
+  }
+  if (start > end) {
+    return { valid: false, error: `${label}: From (${start}) cannot be greater than To (${end}).` };
+  }
+  return { valid: true, start, end, size: end - start + 1 };
+}
+
+function rangesOverlap(aStart, aEnd, bStart, bEnd) {
+  return aStart <= bEnd && aEnd >= bStart;
+}
+
+function validateCard(competition, draft, allCompetitions, allDrafts) {
+  const errors = [];
+  const main = parseDraftRange(draft.start, draft.end, competition.name);
+  if (!main.valid) errors.push(main.error);
+
+  if (main.valid && main.start !== null) {
+    for (const other of allCompetitions) {
+      if (other.id === competition.id) continue;
+      const otherDraft = allDrafts[other.id];
+      const otherParsed = otherDraft
+        ? parseDraftRange(otherDraft.start, otherDraft.end, other.name)
+        : { valid: true, start: other.trunkStart, end: other.trunkEnd };
+      if (otherParsed.valid && otherParsed.start !== null) {
+        if (rangesOverlap(main.start, main.end, otherParsed.start, otherParsed.end)) {
+          errors.push(
+            `${main.start}-${main.end} overlaps with ${other.name} (${otherParsed.start}-${otherParsed.end})`
+          );
+        }
+      }
+    }
+  }
+
+  const parsedCategories = [];
+  let allocatedCount = 0;
+
+  for (const cat of competition.categories || []) {
+    const catDraft = draft.categories[cat.id] || { start: '', end: '' };
+    const parsed = parseDraftRange(catDraft.start, catDraft.end, cat.name);
+    if (!parsed.valid) {
+      errors.push(parsed.error);
+      parsedCategories.push({ cat, parsed: null });
+      continue;
+    }
+    if (parsed.start !== null) {
+      allocatedCount += parsed.size;
+      if (main.valid && main.start === null) {
+        errors.push(`Set a trunk number range for ${competition.name} before setting category ranges.`);
+      } else if (main.valid && main.start !== null) {
+        if (parsed.start < main.start || parsed.end > main.end) {
+          errors.push(
+            `${cat.name} (${parsed.start}-${parsed.end}) must be inside ${competition.name} (${main.start}-${main.end}).`
+          );
+        }
+      }
+    }
+    parsedCategories.push({ cat, parsed });
+  }
+
+  const setCats = parsedCategories.filter((item) => item.parsed?.start !== null && item.parsed !== null);
+  for (let i = 0; i < setCats.length; i++) {
+    for (let j = i + 1; j < setCats.length; j++) {
+      const a = setCats[i];
+      const b = setCats[j];
+      if (rangesOverlap(a.parsed.start, a.parsed.end, b.parsed.start, b.parsed.end)) {
+        errors.push(
+          `${b.parsed.start}-${b.parsed.end} overlaps with ${a.cat.name} (${a.parsed.start}-${a.parsed.end})`
+        );
+      }
+    }
+  }
+
+  const warnings = [];
+  if (main.valid && main.size !== null && main.size < competition.paidCount) {
+    warnings.push(`${competition.name}: ${main.size} numbers for ${competition.paidCount} paid.`);
+  }
+  for (const item of parsedCategories) {
+    if (item.parsed?.size != null && item.parsed.size < item.cat.paidCount) {
+      warnings.push(`${item.cat.name}: ${item.parsed.size} numbers for ${item.cat.paidCount} paid.`);
+    }
+  }
+
+  return {
+    main,
+    parsedCategories,
+    allocatedCount,
+    unallocatedCount: main.valid && main.size !== null ? main.size - allocatedCount : null,
+    errors: [...new Set(errors)],
+    warnings,
+  };
+}
+
+function isDraftDirty(competition, draft) {
+  if (!draft) return false;
+  if (draft.start !== toInputValue(competition.trunkStart)) return true;
+  if (draft.end !== toInputValue(competition.trunkEnd)) return true;
+  for (const cat of competition.categories || []) {
+    const c = draft.categories[cat.id];
+    if (!c) continue;
+    if (c.start !== toInputValue(cat.trunkStart)) return true;
+    if (c.end !== toInputValue(cat.trunkEnd)) return true;
+  }
+  return false;
+}
+
+function needsAgeField(competition) {
+  return Boolean(competition?.ageEligibility || competition?.competitionType === 'Masters');
+}
+
+function getCardStatus(competition) {
+  const hasMain = competition.trunkStart != null && competition.trunkEnd != null;
+  if (!hasMain) return { label: 'Not set up', className: 'border-white/15 bg-white/[0.06] text-zinc-300' };
+  const rangeSize = competition.trunkEnd - competition.trunkStart + 1;
+  const assigned = competition.assignedCount || 0;
+  if (assigned >= rangeSize || competition.capacityWarning) {
+    return { label: 'Range full', className: 'border-amber-500/40 bg-amber-500/15 text-amber-200' };
+  }
+  return { label: 'Ready', className: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300' };
+}
+
+function getSaveDisabledReason(draft, analysis, dirty) {
+  if (!dirty) return 'Make a change to save';
+  const s = String(draft.start ?? '').trim();
+  const e = String(draft.end ?? '').trim();
+  if ((s && !e) || (!s && e)) return 'Enter both From and To';
+  if (analysis.errors.length > 0) return analysis.errors[0];
+  return '';
+}
+
+function CardsSkeleton() {
+  return (
+    <div className="grid gap-4 xl:grid-cols-2" aria-busy="true" aria-label="Loading competitions">
+      {[1, 2, 3, 4].map((n) => (
+        <div key={n} className="rounded-xl border border-white/10 bg-[#1a1a1a] p-4">
+          <div className="h-5 w-44 animate-pulse rounded bg-white/10" />
+          <div className="mt-4 h-10 w-full animate-pulse rounded bg-white/10" />
+          <div className="mt-3 h-8 w-full animate-pulse rounded bg-white/10" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function CompetitionRangeCard({
+  competition,
+  draft,
+  isEditing,
+  allCompetitions,
+  allDrafts,
+  saving,
+  status,
+  onStartEdit,
+  onCancelEdit,
+  onOpenParticipants,
+  onChangeMain,
+  onChangeCategory,
+  onSave,
+}) {
+  const dirty = useMemo(() => isDraftDirty(competition, draft), [competition, draft]);
+  const analysis = useMemo(
+    () => validateCard(competition, draft, allCompetitions, allDrafts),
+    [competition, draft, allCompetitions, allDrafts]
+  );
+
+  const hasCategories = (competition.categories || []).length > 0;
+  const saved = hasSavedRange(competition);
+  const canOpenPanel = !(isEditing && dirty);
+  const badge = getCardStatus(competition);
+  const saveReason = getSaveDisabledReason(draft, analysis, dirty);
+
+  const mainSize = analysis.main.valid && analysis.main.size != null ? analysis.main.size : null;
+  const allocatedPct =
+    mainSize && mainSize > 0
+      ? Math.min(100, Math.round((analysis.allocatedCount / mainSize) * 100))
+      : 0;
+  const unallocated =
+    mainSize != null ? Math.max(0, mainSize - analysis.allocatedCount) : null;
+
+  return (
+    <article className="flex h-full min-w-0 flex-col rounded-xl border border-white/10 bg-[#1a1a1a] p-4">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div
+          role={canOpenPanel ? 'button' : undefined}
+          tabIndex={canOpenPanel ? 0 : undefined}
+          onClick={() => {
+            if (canOpenPanel) onOpenParticipants();
+          }}
+          onKeyDown={(e) => {
+            if (canOpenPanel && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onOpenParticipants();
+            }
+          }}
+          className={`min-w-0 flex-1 ${canOpenPanel ? 'cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-[#fb784b]' : 'cursor-default'}`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className={`font-display text-xl leading-none font-bold tracking-wide text-white uppercase ${canOpenPanel ? 'transition-colors hover:text-[#fb784b]' : ''}`}>
+              {competition.name}
+            </h3>
+            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}>
+              {badge.label}
+            </span>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-zinc-400">
+            <span className="inline-flex items-center gap-1">
+              <CalendarDays className="size-3 text-[#fb784b]" aria-hidden="true" />
+              {competition.eventDate ? formatDate(competition.eventDate) : 'Date not set'}
+            </span>
+            <span className="inline-flex items-center gap-1 tabular-nums">
+              <Users className="size-3 text-[#fb784b]" aria-hidden="true" />
+              {competition.paidCount} paid
+            </span>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={!canOpenPanel}
+            title={!canOpenPanel ? 'Save or cancel your changes before viewing participants.' : undefined}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (canOpenPanel) onOpenParticipants();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1.5 text-xs font-semibold text-zinc-200 hover:border-[#fb784b]/60 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            View participants
+          </button>
+          {!isEditing && (
+            <button
+              type="button"
+              title="Edit ranges"
+              aria-label={`Edit ranges for ${competition.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onStartEdit();
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/[0.05] text-zinc-200 hover:border-[#fb784b]/60 hover:bg-white/10 hover:text-[#fb784b]"
+            >
+              <Pencil className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Empty state for competitions without any range set yet */}
+      {!isEditing && !saved ? (
+        <div className="flex flex-1 flex-col items-center justify-center py-8 text-center">
+          <p className="text-sm font-semibold text-white">No range set yet</p>
+          <p className="mt-1 max-w-xs text-xs text-zinc-400">
+            Set a trunk number range to start numbering paid participants in this competition.
+          </p>
+          <button
+            type="button"
+            onClick={onStartEdit}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-4 py-2 text-xs font-semibold text-white hover:opacity-95"
+          >
+            Set up range
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-1 flex-col pt-3">
+          {isEditing ? (
+            <div className="space-y-1.5 rounded-lg border border-white/[0.08] bg-[#141414] px-3 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-300">Trunk range</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label={`${competition.name} From`}
+                    value={draft.start}
+                    onChange={(e) => onChangeMain('start', e.target.value)}
+                    placeholder="From"
+                    className="h-8 w-20 rounded-md border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                  />
+                  <span className="text-xs text-zinc-500">to</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label={`${competition.name} To`}
+                    value={draft.end}
+                    onChange={(e) => onChangeMain('end', e.target.value)}
+                    placeholder="To"
+                    className="h-8 w-20 rounded-md border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                  />
+                </div>
+              </div>
+              {mainSize != null && (
+                <p className="text-[11px] text-zinc-400 tabular-nums">
+                  {hasCategories
+                    ? `${analysis.allocatedCount} of ${mainSize} allocated · ${unallocated} unallocated`
+                    : `${mainSize} numbers in range`}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="pb-3">
+              <p className="font-display text-2xl leading-none font-extrabold tracking-tight text-white tabular-nums">
+                {competition.trunkStart} – {competition.trunkEnd}
+              </p>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-[#F15A24]"
+                  style={{ width: `${hasCategories ? allocatedPct : 100}%` }}
+                />
+              </div>
+              <p className="mt-1.5 text-[11px] text-zinc-400 tabular-nums">
+                {hasCategories
+                  ? `${analysis.allocatedCount} of ${mainSize} allocated · ${unallocated} unallocated`
+                  : `${mainSize} numbers in range · ${competition.assignedCount || 0} assigned`}
+              </p>
+            </div>
+          )}
+
+          {hasCategories && (
+            <div className="mt-2 flex-1 divide-y divide-white/[0.06] border-t border-white/[0.08]">
+              {analysis.parsedCategories.map(({ cat, parsed }) => {
+                const catDraft = draft.categories[cat.id] || { start: '', end: '' };
+                const size = parsed?.valid && parsed.size != null ? parsed.size : null;
+                const assigned = cat.assignedCount || 0;
+                const overCapacity = size != null && cat.paidCount > size;
+                const assignPct = size && size > 0 ? Math.min(100, Math.round((assigned / size) * 100)) : 0;
+
+                return (
+                  <div
+                    key={cat.id}
+                    className={`flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs transition-colors ${
+                      overCapacity ? 'rounded bg-amber-500/10 px-2' : 'hover:bg-white/[0.02]'
+                    }`}
+                  >
+                    <div className="min-w-[120px] flex-1">
+                      <span className="font-semibold text-white">{cat.name}</span>
+                      <span className={`ml-2 text-[11px] tabular-nums ${overCapacity ? 'text-amber-300' : 'text-zinc-400'}`}>
+                        {cat.paidCount} paid
+                      </span>
+                    </div>
+
+                    {isEditing ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={`${cat.name} From`}
+                          value={catDraft.start}
+                          onChange={(e) => onChangeCategory(cat.id, 'start', e.target.value)}
+                          placeholder="From"
+                          className="h-7 w-16 rounded border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                        />
+                        <span className="text-zinc-500">–</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={`${cat.name} To`}
+                          value={catDraft.end}
+                          onChange={(e) => onChangeCategory(cat.id, 'end', e.target.value)}
+                          placeholder="To"
+                          className="h-7 w-16 rounded border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                        />
+                      </div>
+                    ) : (
+                      <span className="font-mono text-xs font-semibold text-zinc-200 tabular-nums">
+                        {cat.trunkStart != null && cat.trunkEnd != null
+                          ? `${cat.trunkStart} – ${cat.trunkEnd}`
+                          : '—'}
+                      </span>
+                    )}
+
+                    <div className="w-[104px] text-right">
+                      {size != null ? (
+                        <>
+                          <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className={`h-full rounded-full ${overCapacity ? 'bg-amber-400' : 'bg-[#F15A24]'}`}
+                              style={{ width: `${assignPct}%` }}
+                            />
+                          </div>
+                          <p className="mt-1 text-[10px] text-zinc-400 tabular-nums">
+                            {assigned} / {size} assigned
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-[10px] text-zinc-500">Not set</p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {isEditing && analysis.warnings.length > 0 && (
+        <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <span>{analysis.warnings.join(' · ')}</span>
+        </div>
+      )}
+
+      {isEditing && analysis.errors.length > 0 && (
+        <div role="alert" className="mt-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-200">
+          <ul className="list-disc space-y-0.5 pl-4">
+            {analysis.errors.map((err) => (
+              <li key={err}>{err}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {status?.error && (
+        <div role="alert" className="mt-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-200">
+          {status.error}
+        </div>
+      )}
+      {status?.success && (
+        <div role="status" className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+          <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+          {status.success}
+        </div>
+      )}
+
+      {isEditing && (
+        <div className="mt-3 flex flex-col items-end gap-1 border-t border-white/[0.08] pt-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onCancelEdit}
+              className="rounded-lg border border-white/15 bg-white/[0.05] px-3.5 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/10 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving || Boolean(saveReason)}
+              onClick={onSave}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-4 py-1.5 text-xs font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {saving ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  Saving…
+                </>
+              ) : (
+                <>
+                  <Save className="size-3.5" aria-hidden="true" />
+                  Save
+                </>
+              )}
+            </button>
+          </div>
+          {!saving && saveReason && (
+            <p className="text-[11px] text-zinc-400">{saveReason}</p>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function AssignParticipantModal({
+  participant,
+  competitions,
+  accessToken,
+  onClose,
+  onSaved,
+}) {
+  const [competitionId, setCompetitionId] = useState(participant.competitionId);
+  const [categoryId, setCategoryId] = useState(participant.categoryId);
+  const [trunkNumber, setTrunkNumber] = useState(
+    participant.trunkNumber != null ? String(participant.trunkNumber) : ''
+  );
+  const [age, setAge] = useState(participant.age != null ? String(participant.age) : '');
+  const [weightKg, setWeightKg] = useState(
+    participant.weightKg != null ? String(participant.weightKg) : ''
+  );
+  const [heightCm, setHeightCm] = useState(
+    participant.heightCm != null ? String(participant.heightCm) : ''
+  );
+  const [suggestion, setSuggestion] = useState(null);
+  const [loadingSuggestion, setLoadingSuggestion] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmNoTrunk, setConfirmNoTrunk] = useState(false);
+
+  const sourceComp = competitions.find((c) => c.id === participant.competitionId);
+  const selectedComp = competitions.find((c) => c.id === competitionId) || participant.competition;
+  const categories = selectedComp?.categories || [];
+  const selectedCat = categories.find((c) => c.id === categoryId) || null;
+  const moving = competitionId !== participant.competitionId || categoryId !== participant.categoryId;
+
+  const sourceFee = sourceComp?.registrationFee ?? participant.competition?.registrationFee ?? null;
+
+  useEffect(() => {
+    if (!accessToken || !competitionId || !categoryId) return undefined;
+    let active = true;
+    setLoadingSuggestion(true);
+    apiClient
+      .fetchNextFreeTrunkNumber(accessToken, competitionId, categoryId)
+      .then((res) => {
+        if (!active) return;
+        setSuggestion(res);
+      })
+      .catch(() => {
+        if (active) setSuggestion(null);
+      })
+      .finally(() => {
+        if (active) setLoadingSuggestion(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [accessToken, competitionId, categoryId, moving, participant.trunkNumber]);
+
+  const handleCompetitionChange = (nextCompId) => {
+    const nextComp = competitions.find((c) => c.id === nextCompId);
+    if (!nextComp) return;
+    if (nextComp.id !== participant.competitionId && nextComp.registrationFee !== sourceFee) {
+      setError('Fee differs. Change not allowed here.');
+      return;
+    }
+    setError('');
+    setCompetitionId(nextCompId);
+    const firstCat = nextComp.categories?.[0];
+    setCategoryId(firstCat?.id || '');
+    setTrunkNumber('');
+  };
+
+  const handleCategoryChange = (nextCatId) => {
+    setError('');
+    setCategoryId(nextCatId);
+    setTrunkNumber('');
+  };
+
+  const showWeight = selectedCat?.categoryType === 'WEIGHT';
+  const showHeight = selectedCat?.categoryType === 'HEIGHT';
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (trunkNumber.trim() === '' && !confirmNoTrunk) {
+      setError('');
+      setConfirmNoTrunk(true);
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setConfirmNoTrunk(false);
+    try {
+      const res = await apiClient.assignParticipantTrunk(accessToken, participant.id, {
+        competitionId,
+        categoryId,
+        trunkNumber: trunkNumber.trim() === '' ? null : trunkNumber.trim(),
+        age,
+        weightKg: showWeight ? weightKg : undefined,
+        heightCm: showHeight ? heightCm : undefined,
+      });
+      onSaved(res.participant, res.message);
+    } catch (err) {
+      setError(humanizeError(err.message, 'Could not save trunk assignment.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      className={`fixed inset-0 ${Z_INDEX.NESTED_MODAL_OVERLAY} flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Assign trunk number for ${participant.participantName}`}
+    >
+      <div className={`relative ${Z_INDEX.NESTED_MODAL} w-full max-w-lg rounded-2xl border border-white/10 bg-[#1a1a1a] p-5 text-white shadow-2xl`}>
+        <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+          <div>
+            <h3 className="font-display text-2xl font-bold text-white uppercase">
+              {participant.participantName}
+            </h3>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              <span className="font-mono text-[#fb784b]">{participant.registrationCode}</span>
+              {' · '}
+              {participant.mobileNumber}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-4 space-y-3.5 text-sm">
+          {/* Competition selector */}
+          <label className="block">
+            <span className="text-xs font-semibold text-zinc-300">Competition</span>
+            <select
+              value={competitionId}
+              onChange={(e) => handleCompetitionChange(e.target.value)}
+              className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none"
+            >
+              {competitions.map((comp) => {
+                const sameFee = comp.id === participant.competitionId || comp.registrationFee === sourceFee;
+                const feeText = comp.registrationFee != null ? formatFee(comp.registrationFee) : 'No fee';
+                return (
+                  <option key={comp.id} value={comp.id}>
+                    {comp.name} ({feeText}){sameFee ? '' : ' — Fee differs. Change not allowed here.'}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+
+          {/* Category selector */}
+          <label className="block">
+            <span className="text-xs font-semibold text-zinc-300">Category</span>
+            <select
+              value={categoryId}
+              onChange={(e) => handleCategoryChange(e.target.value)}
+              className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none"
+            >
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                  {cat.trunkStart != null && cat.trunkEnd != null
+                    ? ` (${cat.trunkStart}–${cat.trunkEnd})`
+                    : ' (no range)'}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Eligibility fields */}
+          <div className="grid grid-cols-2 gap-3">
+            {showWeight && (
+              <label className="block">
+                <span className="text-xs font-semibold text-zinc-300">Weight (kg)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={weightKg}
+                  onChange={(e) => setWeightKg(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                />
+              </label>
+            )}
+            {showHeight && (
+              <label className="block">
+                <span className="text-xs font-semibold text-zinc-300">Height (cm)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={heightCm}
+                  onChange={(e) => setHeightCm(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                />
+              </label>
+            )}
+            <label className="block">
+              <span className="text-xs font-semibold text-zinc-300">Age</span>
+              <input
+                type="number"
+                step="1"
+                value={age}
+                onChange={(e) => setAge(e.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+              />
+            </label>
+          </div>
+
+          {/* Trunk number */}
+          <div>
+            <div className="flex items-center justify-between">
+              <label htmlFor="modal-trunk-number" className="text-xs font-semibold text-zinc-300">
+                Trunk number
+              </label>
+              <span className="text-[11px] text-zinc-400">
+                {loadingSuggestion
+                  ? 'Checking next free…'
+                  : suggestion?.nextNumber != null
+                    ? `Suggested: #${suggestion.nextNumber}`
+                    : suggestion?.reason || ''}
+              </span>
+            </div>
+            <input
+              id="modal-trunk-number"
+              type="text"
+              inputMode="numeric"
+              value={trunkNumber}
+              onChange={(e) => {
+                setTrunkNumber(e.target.value);
+                if (confirmNoTrunk) setConfirmNoTrunk(false);
+              }}
+              placeholder="Enter trunk number"
+              className="mt-1 h-10 w-full rounded-lg border border-white/15 bg-[#111] px-3 font-mono text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+            />
+            {moving && participant.trunkNumber != null && (
+              <p className="mt-1 text-[11px] text-amber-300">
+                Moving clears previous trunk #{participant.trunkNumber}.
+              </p>
+            )}
+          </div>
+
+          {confirmNoTrunk && (
+            <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>No trunk number is assigned. Click <strong>Save anyway</strong> to save without one.</span>
+            </div>
+          )}
+
+          {error && (
+            <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              {error}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-white/15 bg-white/[0.05] px-4 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/10"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-4 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50"
+            >
+              {saving ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  Saving…
+                </>
+              ) : (
+                <>
+                  <Save className="size-3.5" aria-hidden="true" />
+                  {confirmNoTrunk ? 'Save anyway' : 'Save'}
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+export function AssignTrunkNumberPage() {
+  const { accessToken } = useAuth();
+  const [competitions, setCompetitions] = useState([]);
+  const [drafts, setDrafts] = useState({});
+  const [editingById, setEditingById] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [savingById, setSavingById] = useState({});
+  const [statusById, setStatusById] = useState({});
+  const [notice, setNotice] = useState('');
+
+  // Participant search state
+  const [searchInput, setSearchInput] = useState('');
+  const [searchState, setSearchState] = useState(null);
+  const [selectedParticipant, setSelectedParticipant] = useState(null);
+  const [panelCompetitionId, setPanelCompetitionId] = useState(null);
+  const [panelRefreshKey, setPanelRefreshKey] = useState(0);
+
+  const query = searchInput.trim().replace(/\s+/g, ' ');
+
+  const loadRanges = useCallback(async ({ silent = false } = {}) => {
+    if (!accessToken) return;
+    if (!silent) {
+      setLoading(true);
+      setLoadError('');
+    }
+    try {
+      const data = await apiClient.fetchTrunkRanges(accessToken);
+      const list = data.competitions || [];
+      setCompetitions(list);
+      setDrafts(Object.fromEntries(list.map((comp) => [comp.id, buildDraft(comp)])));
+      if (!silent) {
+        setEditingById(
+          Object.fromEntries(list.map((comp) => [comp.id, !hasSavedRange(comp)]))
+        );
+      }
+    } catch (err) {
+      if (!silent) {
+        setLoadError(humanizeError(err.message, 'Could not load active competition trunk ranges.'));
+      }
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    loadRanges();
+  }, [loadRanges]);
+
+  useEffect(() => {
+    if (!accessToken || !query) return undefined;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const data = await apiClient.searchTrunkParticipants(accessToken, query);
+        if (active) {
+          setSearchState({
+            query,
+            participants: data.participants || [],
+            searchMeta: data.searchMeta || { fuzzyOnly: false, query },
+          });
+        }
+      } catch (err) {
+        if (active) {
+          setSearchState({
+            query,
+            error: humanizeError(err.message, 'Could not search participants.'),
+          });
+        }
+      }
+    }, 300);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [accessToken, query]);
+
+  const activeSearch = query && searchState?.query === query ? searchState : null;
+  const searching = Boolean(query && !activeSearch);
+
+  const handleMainChange = (competitionId, field, value) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [competitionId]: { ...prev[competitionId], [field]: value },
+    }));
+    setStatusById((prev) => ({ ...prev, [competitionId]: null }));
+  };
+
+  const handleCategoryChange = (competitionId, categoryId, field, value) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [competitionId]: {
+        ...prev[competitionId],
+        categories: {
+          ...prev[competitionId]?.categories,
+          [categoryId]: {
+            ...prev[competitionId]?.categories?.[categoryId],
+            [field]: value,
+          },
+        },
+      },
+    }));
+    setStatusById((prev) => ({ ...prev, [competitionId]: null }));
+  };
+
+  const handleCancelEdit = (competition) => {
+    setDrafts((prev) => ({ ...prev, [competition.id]: buildDraft(competition) }));
+    setStatusById((prev) => ({ ...prev, [competition.id]: null }));
+    setEditingById((prev) => ({ ...prev, [competition.id]: false }));
+  };
+
+  const handleSave = async (competition) => {
+    const draft = drafts[competition.id];
+    if (!draft) return;
+
+    setSavingById((prev) => ({ ...prev, [competition.id]: true }));
+    setStatusById((prev) => ({ ...prev, [competition.id]: null }));
+
+    try {
+      const payload = {
+        start: draft.start.trim() === '' ? null : Number(draft.start.trim()),
+        end: draft.end.trim() === '' ? null : Number(draft.end.trim()),
+        categories: (competition.categories || []).map((cat) => {
+          const catDraft = draft.categories[cat.id] || { start: '', end: '' };
+          return {
+            categoryId: cat.id,
+            start: catDraft.start.trim() === '' ? null : Number(catDraft.start.trim()),
+            end: catDraft.end.trim() === '' ? null : Number(catDraft.end.trim()),
+          };
+        }),
+      };
+
+      const res = await apiClient.saveCompetitionTrunkRanges(accessToken, competition.id, payload);
+      const updatedComp = res.competition;
+      setCompetitions((prev) => prev.map((c) => (c.id === updatedComp.id ? updatedComp : c)));
+      setDrafts((prev) => ({ ...prev, [updatedComp.id]: buildDraft(updatedComp) }));
+      setEditingById((prev) => ({ ...prev, [updatedComp.id]: false }));
+      setStatusById((prev) => ({
+        ...prev,
+        [competition.id]: { success: res.message || 'Saved.' },
+      }));
+    } catch (err) {
+      setStatusById((prev) => ({
+        ...prev,
+        [competition.id]: { error: humanizeError(err.message, 'Could not save trunk number ranges.') },
+      }));
+    } finally {
+      setSavingById((prev) => ({ ...prev, [competition.id]: false }));
+    }
+  };
+
+  const handleParticipantSaved = (updated, message) => {
+    setSelectedParticipant(null);
+    setNotice(message || `Saved ${updated.participantName}.`);
+    setSearchState((prev) => {
+      if (!prev?.participants) return prev;
+      return {
+        ...prev,
+        participants: prev.participants.map((p) => (p.id === updated.id ? { ...p, ...updated } : p)),
+      };
+    });
+    setPanelRefreshKey((v) => v + 1);
+    loadRanges({ silent: true });
+  };
+
+  const panelCompetition = panelCompetitionId
+    ? competitions.find((c) => c.id === panelCompetitionId) || null
+    : null;
+
+  const totalPaid = competitions.reduce((sum, c) => sum + (c.paidCount || 0), 0);
+  const totalAssigned = competitions.reduce((sum, c) => sum + (c.assignedCount || 0), 0);
+
+  return (
+    <div className="space-y-5">
+      {/* Compact top bar: search left + 3 real-data stat chips right */}
+      <section className="space-y-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative w-full max-w-[560px]">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#fb784b]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              maxLength={120}
+              autoComplete="off"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search participant by name, phone or registration code"
+              className="h-11 w-full rounded-xl border border-white/15 bg-[#171717] pr-10 pl-10 text-sm text-white placeholder:text-zinc-400 focus-visible:border-[#fb784b] focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => setSearchInput('')}
+                aria-label="Clear participant search"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          {!loading && !loadError && (
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium tabular-nums">
+              <span className="rounded-full border border-white/10 bg-[#171717] px-3 py-1.5 text-zinc-300">
+                <strong className="font-semibold text-white">{competitions.length}</strong>{' '}
+                competition{competitions.length === 1 ? '' : 's'}
+              </span>
+              <span className="rounded-full border border-white/10 bg-[#171717] px-3 py-1.5 text-zinc-300">
+                <strong className="font-semibold text-white">{totalPaid}</strong> paid
+              </span>
+              <span className="rounded-full border border-white/10 bg-[#171717] px-3 py-1.5 text-zinc-300">
+                <strong className="font-semibold text-[#fb784b]">{totalAssigned}</strong>{' '}
+                number{totalAssigned === 1 ? '' : 's'} assigned
+              </span>
+            </div>
+          )}
+        </div>
+
+        {searching && (
+          <p role="status" className="flex items-center gap-2 text-xs text-zinc-300">
+            <Loader2 className="size-4 animate-spin text-[#fb784b]" aria-hidden="true" />
+            Searching…
+          </p>
+        )}
+
+        {activeSearch?.error && (
+          <p role="alert" className="text-xs text-red-300">
+            {activeSearch.error}
+          </p>
+        )}
+
+        {activeSearch?.participants && (
+          <div className="space-y-2">
+            {activeSearch.participants.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-white/15 bg-[#171717] px-4 py-3 text-xs text-zinc-400">
+                No confirmed, paid participants found for &ldquo;{query}&rdquo;.
+              </p>
+            ) : (
+              <>
+                {activeSearch.searchMeta?.fuzzyOnly && (
+                  <p role="status" className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+                    No exact match for &ldquo;{query}&rdquo;. Showing similar names.
+                  </p>
+                )}
+                <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/10 bg-[#171717]">
+                  {activeSearch.participants.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setSelectedParticipant(p)}
+                      className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left text-xs transition-colors hover:bg-white/[0.04]"
+                    >
+                      <div className="min-w-0">
+                        <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">
+                          <span><HighlightedText text={p.participantName} query={query} /></span>
+                          {p.matchMeta?.isFuzzy && (
+                            <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 uppercase">
+                              Similar name
+                            </span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 text-zinc-400">
+                          <span className="font-mono text-[#fb784b]">{p.registrationCode}</span>
+                          {' · '}
+                          {p.mobileNumber}
+                          {' · '}
+                          {p.competition?.name} — {p.category?.name}
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-bold tabular-nums ${
+                          p.trunkNumber != null
+                            ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                            : 'border-white/15 bg-white/[0.05] text-zinc-400'
+                        }`}
+                      >
+                        {p.trunkNumber != null ? `#${p.trunkNumber}` : 'Not assigned'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </section>
+
+      {notice && <Banner tone="success" onClose={() => setNotice('')}>{notice}</Banner>}
+
+      {loading && <CardsSkeleton />}
+
+      {!loading && loadError && (
+        <Banner tone="error">
+          {loadError}{' '}
+          <button type="button" onClick={() => loadRanges()} className="ml-2 font-bold underline">
+            Retry
+          </button>
+        </Banner>
+      )}
+
+      {!loading && !loadError && competitions.length === 0 && (
+        <p role="status" className="rounded-2xl border border-dashed border-white/15 bg-[#171717] p-8 text-center text-sm text-zinc-300">
+          No active competitions found.
+        </p>
+      )}
+
+      {!loading && !loadError && competitions.length > 0 && (
+        <div className="grid items-stretch gap-4 xl:grid-cols-2">
+          {competitions.map((comp) => (
+            <CompetitionRangeCard
+              key={comp.id}
+              competition={comp}
+              draft={drafts[comp.id] || buildDraft(comp)}
+              isEditing={Boolean(editingById[comp.id])}
+              allCompetitions={competitions}
+              allDrafts={drafts}
+              saving={Boolean(savingById[comp.id])}
+              status={statusById[comp.id]}
+              onStartEdit={() => setEditingById((prev) => ({ ...prev, [comp.id]: true }))}
+              onCancelEdit={() => handleCancelEdit(comp)}
+              onOpenParticipants={() => setPanelCompetitionId(comp.id)}
+              onChangeMain={(field, value) => handleMainChange(comp.id, field, value)}
+              onChangeCategory={(catId, field, value) =>
+                handleCategoryChange(comp.id, catId, field, value)
+              }
+              onSave={() => handleSave(comp)}
+            />
+          ))}
+        </div>
+      )}
+
+      {panelCompetition && (
+        <CompetitionParticipantsPanel
+          competition={panelCompetition}
+          accessToken={accessToken}
+          refreshKey={panelRefreshKey}
+          paused={Boolean(selectedParticipant)}
+          onClose={() => setPanelCompetitionId(null)}
+          onSelectParticipant={(p) => setSelectedParticipant(p)}
+        />
+      )}
+
+      {selectedParticipant && (
+        <AssignParticipantModal
+          participant={selectedParticipant}
+          competitions={competitions}
+          accessToken={accessToken}
+          onClose={() => setSelectedParticipant(null)}
+          onSaved={handleParticipantSaved}
+        />
+      )}
+    </div>
+  );
+}

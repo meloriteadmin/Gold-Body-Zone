@@ -46,8 +46,6 @@ export function AdminLoginPage() {
 
     if (!password) {
       errors.password = 'Password is required.';
-    } else if (password.length < 6) {
-      errors.password = 'Password must be at least 6 characters.';
     }
 
     setFieldErrors(errors);
@@ -81,7 +79,7 @@ export function AdminLoginPage() {
   const displayedError = submitError || authError;
 
   return (
-    <div className="relative flex min-h-screen flex-col justify-center overflow-hidden bg-[#101010] px-4 py-12 text-white">
+    <div className="admin-shell relative flex min-h-screen flex-col justify-center overflow-hidden bg-[#101010] px-4 py-12 text-white">
       {/* Subtle Orange/Red Radial Glow */}
       <div className="pointer-events-none absolute inset-x-0 -top-40 h-96 bg-[radial-gradient(ellipse_at_top,_rgba(241,90,36,0.22),_transparent_65%)]" />
 

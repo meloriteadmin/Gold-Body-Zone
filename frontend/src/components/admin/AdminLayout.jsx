@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  BadgeCheck,
   ClipboardCheck,
   Dumbbell,
   Gavel,
+  Hash,
   History,
   LayoutDashboard,
   LogOut,
@@ -25,6 +27,8 @@ const NAV_ITEMS = [
     end: false,
   },
   { to: '/admin/attendance', label: 'Attendance', icon: ClipboardCheck, end: true },
+  { to: '/admin/payment-verification', label: 'Payment Verification', icon: BadgeCheck, end: true },
+  { to: '/admin/trunk-numbers', label: 'Assign Trunk Number', icon: Hash, end: true },
   {
     to: '/admin/history',
     label: 'History',
@@ -44,6 +48,8 @@ const ROUTE_TITLES = {
   '/admin': 'Dashboard',
   '/admin/competitions': 'Competitions',
   '/admin/attendance': 'Attendance',
+  '/admin/payment-verification': 'Payment Verification',
+  '/admin/trunk-numbers': 'Assign Trunk Number',
   '/admin/history': 'Competition History',
   '/admin/judge': 'Judging Control Room',
   '/admin/profile': 'Admin Profile',
@@ -68,7 +74,7 @@ export function AdminLayout() {
   };
 
   return (
-    <div className="min-h-screen bg-[#101010] text-white lg:flex">
+    <div className="admin-shell min-h-screen bg-[#101010] text-white lg:flex">
       <AdminSessionWarningModal
         isOpen={isWarningOpen}
         secondsRemaining={secondsRemaining}
@@ -77,13 +83,13 @@ export function AdminLayout() {
       />
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-[35] bg-black/75 backdrop-blur-xs lg:hidden"
           onClick={() => setMobileOpen(false)}
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-white/[0.08] bg-[#171717] transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-white/[0.08] bg-[#171717] transition-transform duration-200 lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -126,17 +132,23 @@ export function AdminLayout() {
                 end={item.end}
                 onClick={() => setMobileOpen(false)}
                 className={({ isActive }) =>
-                  `flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition-all duration-150 ${
+                  `relative flex min-h-[44px] w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all duration-150 ${
                     isActive
-                      ? 'bg-gradient-to-r from-[#F15A24]/20 to-[#E94B16]/10 text-white ring-1 ring-[#F15A24]/50'
+                      ? 'bg-[#F15A24]/15 text-white ring-1 ring-[#F15A24]/50'
                       : 'text-[#A1A1AA] hover:bg-[#222222] hover:text-white'
                   }`
                 }
               >
                 {({ isActive }) => (
                   <>
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-[#F15A24]"
+                      />
+                    )}
                     <Icon
-                      className={`h-4 w-4 ${
+                      className={`h-4 w-4 shrink-0 ${
                         isActive ? 'text-[#F15A24]' : 'text-[#A1A1AA]'
                       }`}
                     />
@@ -166,7 +178,7 @@ export function AdminLayout() {
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="rounded-lg border border-white/10 bg-[#222222] p-2 text-white lg:hidden"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 bg-[#222222] text-white lg:hidden"
               aria-label="Open navigation"
             >
               <Menu className="h-5 w-5" />

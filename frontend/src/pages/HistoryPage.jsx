@@ -6,6 +6,7 @@ import {
   RotateCcw,
   Search,
 } from 'lucide-react';
+import { AdminConfirmDialog, humanizeError } from '../components/admin/AdminUi.jsx';
 import { CompetitionCard } from '../components/admin/CompetitionCard.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
@@ -22,6 +23,8 @@ export function HistoryPage() {
   const [endDate, setEndDate] = useState('');
   const [uploadingId, setUploadingId] = useState('');
   const [success, setSuccess] = useState('');
+  const [restoreTarget, setRestoreTarget] = useState(null);
+  const [restoring, setRestoring] = useState(false);
   useEffect(() => {
     if (!success) return undefined;
     const timer = window.setTimeout(() => setSuccess(''), 3500);
@@ -103,12 +106,20 @@ export function HistoryPage() {
     setEndDate('');
   };
   const restoreCompetition = async (competition) => {
-    if (!window.confirm(`Bring "${competition.name}" back to active competitions?`)) return;
+    setRestoreTarget(competition);
+  };
+  const confirmRestoreCompetition = async () => {
+    if (!restoreTarget) return;
+    setRestoring(true);
     try {
-      await apiClient.toggleCompetitionCompletion(accessToken, competition.id, false);
+      await apiClient.toggleCompetitionCompletion(accessToken, restoreTarget.id, false);
+      setSuccess(`Restored "${restoreTarget.name}" to active competitions.`);
+      setRestoreTarget(null);
       await loadHistory();
     } catch (err) {
-      setError(err.message || 'Could not restore competition.');
+      setError(humanizeError(err.message, 'Could not restore competition.'));
+    } finally {
+      setRestoring(false);
     }
   };
   const uploadHistoryPhotos = async (competition, files) => {
@@ -249,10 +260,10 @@ export function HistoryPage() {
           {filteredCompetitions.map((comp) => (
             <div key={comp.id} className="space-y-2">
               <CompetitionCard competition={comp} />
-              <button type="button" onClick={() => restoreCompetition(comp)} className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-bold text-white hover:border-[#F15A24]">
+              <button type="button" onClick={() => restoreCompetition(comp)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-bold text-white hover:border-[#F15A24]">
                 <RotateCcw className="h-4 w-4" /> Restore to active competitions
               </button>
-              <label className="ml-2 inline-flex cursor-pointer items-center rounded-lg border border-white/10 px-3 py-2 text-xs font-bold text-white hover:border-[#F15A24]">
+              <label className="ml-2 inline-flex min-h-[44px] cursor-pointer items-center rounded-lg border border-white/10 px-3 py-2 text-xs font-bold text-white hover:border-[#F15A24]">
                 {uploadingId === comp.id ? 'Uploading…' : 'Add event photos'}
                 <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only" disabled={Boolean(uploadingId)} onChange={(event) => { uploadHistoryPhotos(comp, event.target.files); event.target.value = ''; }} />
               </label>
@@ -260,6 +271,16 @@ export function HistoryPage() {
           ))}
         </div>
       )}
+      <AdminConfirmDialog
+        isOpen={Boolean(restoreTarget)}
+        title="Restore competition"
+        message={restoreTarget ? `Bring "${restoreTarget.name}" back to active competitions?` : ''}
+        confirmLabel="Restore"
+        tone="primary"
+        busy={restoring}
+        onConfirm={confirmRestoreCompetition}
+        onCancel={() => setRestoreTarget(null)}
+      />
     </div>
   );
 }

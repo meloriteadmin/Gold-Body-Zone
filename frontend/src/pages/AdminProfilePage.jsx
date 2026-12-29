@@ -299,7 +299,7 @@ export function AdminProfilePage() {
         </div>
 
         <p className="mt-4 text-xs leading-relaxed text-[#A1A1AA]">
-          Enter your current password to change it. If you cannot sign in, an authorized VPS administrator can recover your account locally.
+          Enter your current password to change it. Changing your password will sign you out of this session.
         </p>
 
         {passwordError && (
@@ -313,13 +313,13 @@ export function AdminProfilePage() {
         )}
 
         <form onSubmit={handleChangePassword} className="mt-5 space-y-3">
-          <input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} placeholder="Current password" aria-label="Current password" className="w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
-          <input type="password" autoComplete="new-password" required minLength={12} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="New password (12 or more characters)" aria-label="New password" className="w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
-          <input type="password" autoComplete="new-password" required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Confirm new password" aria-label="Confirm new password" className="w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
+          <input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} placeholder="Current password" aria-label="Current password" className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
+          <input type="password" autoComplete="new-password" required minLength={12} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="New password (12 or more characters)" aria-label="New password" className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
+          <input type="password" autoComplete="new-password" required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Confirm new password" aria-label="Confirm new password" className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
           <button
             type="submit"
             disabled={changingPassword}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-5 py-2.5 text-xs font-bold tracking-wider text-white uppercase shadow-lg shadow-[#F15A24]/25 transition-all hover:brightness-110 disabled:opacity-60"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-5 py-2.5 text-xs font-bold tracking-wider text-white uppercase shadow-lg shadow-[#F15A24]/25 transition-all hover:brightness-110 disabled:opacity-60"
           >
             {changingPassword ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

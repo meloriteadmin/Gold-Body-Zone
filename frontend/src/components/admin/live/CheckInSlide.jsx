@@ -14,6 +14,8 @@ import {
 import { apiClient } from '../../../lib/apiClient.js';
 import { ManualRegistrationModal } from '../ManualRegistrationModal.jsx';
 import { ParticipantEditModal } from '../ParticipantEditModal.jsx';
+import { AdminConfirmDialog, humanizeError } from '../AdminUi.jsx';
+import { HighlightedText } from '../../common/HighlightedText.jsx';
 import { ParticipantCheckInDialog } from './ParticipantCheckInDialog.jsx';
 import {
   Banner,
@@ -49,6 +51,7 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
   const [flash, setFlash] = useState('');
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
+  const [fuzzyOnly, setFuzzyOnly] = useState(false);
   const [searching, setSearching] = useState(false);
   const [selectedCatId, setSelectedCatId] = useState(initialCategoryId || '');
   const [attendanceFilter, setAttendanceFilter] = useState(initialCategoryId ? 'VERIFIED' : 'ALL');
@@ -56,6 +59,7 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
   const [editing, setEditing] = useState(null);
   const [checkingIn, setCheckingIn] = useState(null);
   const [busyId, setBusyId] = useState('');
+  const [removeTarget, setRemoveTarget] = useState(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualCompetition, setManualCompetition] = useState(null);
   const searchReqId = useRef(0);
@@ -102,6 +106,7 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
       const data = await apiClient.searchCompetitionParticipants(competition.id, term);
       if (id === searchReqId.current) {
         setSearchResults(data.participants || []);
+        setFuzzyOnly(Boolean(data.searchMeta?.fuzzyOnly));
         setError('');
       }
     } catch (err) {
@@ -112,7 +117,7 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
   }, [competition.id]);
 
   useEffect(() => {
-    const t = window.setTimeout(() => runSearch(query), 250);
+    const t = window.setTimeout(() => runSearch(query), 300);
     return () => window.clearTimeout(t);
   }, [query, runSearch]);
 
@@ -208,14 +213,20 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
     }
   };
 
-  const removeParticipant = async (person) => {
-    if (!window.confirm(`Remove ${person.participantName} from the active line-up? Payment records stay safe.`)) return;
+  const removeParticipant = (person) => {
+    setRemoveTarget(person);
+  };
+
+  const confirmRemoveParticipant = async () => {
+    if (!removeTarget) return;
+    const person = removeTarget;
     setBusyId(person.id);
     try {
       await apiClient.updateRegistrationStatus(null, person.id, 'CANCELLED');
+      setRemoveTarget(null);
       await notifySaved(`${person.participantName} removed from active line-up.`);
     } catch (err) {
-      setError(err.message || 'Could not remove participant.');
+      setError(humanizeError(err.message, 'Could not remove participant.'));
     } finally {
       setBusyId('');
     }
@@ -352,6 +363,11 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
         <div className="space-y-6">
           {participantGroups.map((group) => (
             <section key={group.id || 'search'} aria-label={group.title} className="space-y-3">
+              {query.trim() && fuzzyOnly && (
+                <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs font-medium text-amber-200">
+                  No exact match for &ldquo;{query.trim()}&rdquo;. Showing similar names.
+                </p>
+              )}
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-white/10 pb-2">
                 <h3 className="font-display text-2xl font-bold text-white">{group.title}</h3>
                 <p className="text-xs text-zinc-400 tabular-nums">{group.participants.length} shown</p>
@@ -367,7 +383,14 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
                         <TrunkBadge value={p.trunkNumber} />
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="truncate text-sm font-bold text-white">{p.participantName}</p>
+                            <p className="flex flex-wrap items-center gap-1.5 truncate text-sm font-bold text-white">
+                              <span><HighlightedText text={p.participantName} query={query} /></span>
+                              {query.trim() && p.matchMeta?.isFuzzy && (
+                                <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-amber-200 uppercase">
+                                  Similar name
+                                </span>
+                              )}
+                            </p>
                             {statusBadge(p)}
                           </div>
                           <p className="mt-1 text-xs leading-relaxed text-zinc-400">
@@ -492,6 +515,21 @@ export function CheckInSlide({ competition, initialCategoryId = '', onBack, onDa
           }}
         />
       )}
+
+      <AdminConfirmDialog
+        isOpen={Boolean(removeTarget)}
+        title="Remove participant"
+        message={
+          removeTarget
+            ? `Remove ${removeTarget.participantName}${removeTarget.trunkNumber != null ? ` (Trunk #${removeTarget.trunkNumber})` : ''} from the active line-up? Payment records stay safe.`
+            : ''
+        }
+        confirmLabel="Remove"
+        tone="danger"
+        busy={Boolean(removeTarget && busyId === removeTarget.id)}
+        onConfirm={confirmRemoveParticipant}
+        onCancel={() => setRemoveTarget(null)}
+      />
     </div>
   );
 }
