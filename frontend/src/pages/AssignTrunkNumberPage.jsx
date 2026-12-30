@@ -290,6 +290,16 @@ function CompetitionRangeCard({
   const firstError = status?.error || (isEditing ? analysis.errors[0] : '');
   const firstWarning = isEditing && !firstError ? analysis.warnings[0] : '';
 
+  const handleSaveAction = () => {
+    if (saving) return;
+    if (!dirty) {
+      onCancelEdit();
+      return;
+    }
+    if (analysis.errors.length > 0) return;
+    onSave();
+  };
+
   const handleEditKeyDown = (e) => {
     if (!isEditing) return;
     if (e.key === 'Escape') {
@@ -297,7 +307,7 @@ function CompetitionRangeCard({
       if (!saving) onCancelEdit();
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (!saving && !saveReason) onSave();
+      handleSaveAction();
     }
   };
 
@@ -374,15 +384,11 @@ function CompetitionRangeCard({
                 </button>
                 <button
                   type="button"
-                  disabled={saving || Boolean(saveReason)}
-                  onClick={onSave}
-                  title={saveReason || 'Save'}
-                  aria-label={saveReason || 'Save'}
-                  className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] border transition-colors after:absolute after:-inset-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed ${
-                    saving || saveReason
-                      ? 'border-white/15 bg-white/[0.05] text-zinc-500'
-                      : 'border-[#F15A24]/60 bg-[#F15A24]/20 text-[#fb784b] hover:bg-[#F15A24] hover:text-white'
-                  }`}
+                  disabled={saving}
+                  onClick={handleSaveAction}
+                  title="Save"
+                  aria-label="Save"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-[10px] border border-[#F15A24]/60 bg-[#F15A24]/20 text-[#fb784b] transition-colors after:absolute after:-inset-0.5 hover:bg-[#F15A24] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {saving ? (
                     <Loader2 className="size-4 animate-spin" aria-hidden="true" />
