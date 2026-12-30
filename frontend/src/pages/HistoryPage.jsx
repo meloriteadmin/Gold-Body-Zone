@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  CalendarDays,
   History,
   RefreshCw,
   RotateCcw,
@@ -108,6 +109,19 @@ export function HistoryPage() {
     });
   }, [competitions, typeFilter, startDate, endDate, searchQuery]);
 
+  const hasActiveFilters = Boolean(searchQuery.trim() || typeFilter !== 'ALL' || startDate || endDate);
+
+  const formatDisplayDate = (ymd) => {
+    if (!ymd) return '';
+    const dt = new Date(`${ymd}T00:00:00`);
+    if (Number.isNaN(dt.getTime())) return ymd;
+    return new Intl.DateTimeFormat('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(dt);
+  };
+
   const resetFilters = () => {
     setSearchQuery('');
     setTypeFilter('ALL');
@@ -174,61 +188,68 @@ export function HistoryPage() {
       )}
       <AdminToast message={success} onClose={() => setSuccess('')} />
 
-      {/* Search + Filters + Stat Chip Row */}
-      <div className="space-y-3">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <AdminSearchBar
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onClear={() => setSearchQuery('')}
-            ariaLabel="Search completed competitions"
-            placeholder="Search by name or venue"
-          />
+      {/* Search + Event Type + Date Range on one row */}
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <AdminSearchBar
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          onClear={() => setSearchQuery('')}
+          ariaLabel="Search completed competitions"
+          placeholder="Search by name or venue"
+        />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Filter by event type"
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="h-12 rounded-xl border border-white/15 bg-[#171717] px-3 text-xs font-semibold text-white focus:border-[#F15A24] focus:outline-none"
-            >
-              <option value="ALL">All event types</option>
-              <option value="Bodybuilding">Bodybuilding</option>
-              <option value="Men's Physique">Men's Physique</option>
-              <option value="Masters">Masters</option>
-              <option value="Women's Competition">Women's Competition</option>
-            </select>
-            <AdminButton variant="secondary" onClick={resetFilters} className="h-12">
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              Reset
-            </AdminButton>
-            <AdminStatChip value={competitions.length} label="completed" />
-          </div>
-        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter by event type"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="h-12 rounded-xl border border-white/15 bg-[#171717] px-3 text-xs font-semibold text-white focus:border-[#F15A24] focus:outline-none"
+          >
+            <option value="ALL">All event types</option>
+            <option value="Bodybuilding">Bodybuilding</option>
+            <option value="Men's Physique">Men's Physique</option>
+            <option value="Masters">Masters</option>
+            <option value="Women's Competition">Women's Competition</option>
+          </select>
 
-        {/* Optional Date Range Row */}
-        <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
-          <span className="font-medium text-zinc-300">Date range:</span>
-          <div className="flex items-center gap-2">
-            <label htmlFor="history-date-from">From</label>
+          <label className="relative flex h-12 min-w-[136px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#171717] px-3 text-xs text-white transition-colors focus-within:border-[#F15A24] hover:border-white/25">
+            <CalendarDays className="size-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
+            <span className={startDate ? 'tabular-nums text-white' : 'text-zinc-400'}>
+              {startDate ? formatDisplayDate(startDate) : 'From date'}
+            </span>
             <input
               id="history-date-from"
               type="date"
+              aria-label="From date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
-              className="h-10 rounded-xl border border-white/10 bg-[#171717] px-2.5 text-xs text-white focus:border-[#F15A24] focus:outline-none"
+              className="absolute inset-0 cursor-pointer opacity-0"
             />
-          </div>
-          <div className="flex items-center gap-2">
-            <label htmlFor="history-date-to">To</label>
+          </label>
+
+          <label className="relative flex h-12 min-w-[136px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#171717] px-3 text-xs text-white transition-colors focus-within:border-[#F15A24] hover:border-white/25">
+            <CalendarDays className="size-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
+            <span className={endDate ? 'tabular-nums text-white' : 'text-zinc-400'}>
+              {endDate ? formatDisplayDate(endDate) : 'To date'}
+            </span>
             <input
               id="history-date-to"
               type="date"
+              aria-label="To date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
-              className="h-10 rounded-xl border border-white/10 bg-[#171717] px-2.5 text-xs text-white focus:border-[#F15A24] focus:outline-none"
+              className="absolute inset-0 cursor-pointer opacity-0"
             />
-          </div>
+          </label>
+
+          {hasActiveFilters && (
+            <AdminButton variant="secondary" onClick={resetFilters} className="h-12">
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Reset filters
+            </AdminButton>
+          )}
+
+          <AdminStatChip value={competitions.length} label="completed" />
         </div>
       </div>
 

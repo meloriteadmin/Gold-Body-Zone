@@ -32,7 +32,7 @@ function getTransactionLabel(registration) {
     Boolean(payment?.manualConfirmation);
   if (isOffline) {
     const ref = payment?.manualConfirmation?.reference;
-    return ref && String(ref).trim() ? String(ref).trim() : 'Offline';
+    return ref && String(ref).trim() ? String(ref).trim() : '—';
   }
   return '—';
 }
@@ -194,15 +194,15 @@ export function PaymentVerificationPage() {
             </p>
           )}
           {/* Desktop table */}
-          <div className="hidden overflow-x-auto rounded-2xl border border-white/10 bg-[#1a1a1a] lg:block">
+          <div className="hidden max-h-[70vh] overflow-auto rounded-2xl border border-white/10 bg-[#1a1a1a] lg:block">
             <table className="w-full min-w-[960px] text-left text-sm">
-              <thead className="border-b border-white/10 bg-[#141414] text-xs font-semibold text-zinc-400">
+              <thead className="sticky top-0 z-10 border-b border-white/10 bg-[#141414] text-xs font-semibold text-zinc-400">
                 <tr>
                   <th className="px-4 py-3.5">Participant</th>
                   <th className="px-4 py-3.5">Phone</th>
                   <th className="px-4 py-3.5">Registration code</th>
                   <th className="px-4 py-3.5">Competition</th>
-                  <th className="px-4 py-3.5">Amount</th>
+                  <th className="px-4 py-3.5 text-right">Amount</th>
                   <th className="px-4 py-3.5">Method</th>
                   <th className="px-4 py-3.5">Transaction ID</th>
                   <th className="px-4 py-3.5">Paid date</th>
@@ -237,7 +237,7 @@ export function PaymentVerificationPage() {
                     <td className="px-4 py-3.5 text-zinc-200">
                       {reg.competition?.name || '—'}
                     </td>
-                    <td className="px-4 py-3.5 font-semibold text-white tabular-nums">
+                    <td className="px-4 py-3.5 text-right font-semibold text-white tabular-nums">
                       {getAmountLabel(reg)}
                     </td>
                     <td className="px-4 py-3.5 text-zinc-300">

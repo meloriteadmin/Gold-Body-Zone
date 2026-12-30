@@ -14,6 +14,10 @@ export function CompetitionCard({
   const posterSrc = getCompetitionPoster(competition);
   const [imgError, setImgError] = useState(false);
   const missingPoster = imgError || !posterSrc;
+  const feeText = formatFee(competition.registrationFee);
+  const feeMissing = feeText === 'Not Set';
+  const dateMissing = !competition.eventDate;
+  const venueMissing = !competition.venue;
 
   const statusTone = live
     ? 'amber'
@@ -64,8 +68,12 @@ export function CompetitionCard({
 
         {/* Bottom Fee Overlay */}
         <div className="absolute right-3 bottom-2">
-          <span className="font-display text-lg font-extrabold text-[#F15A24] drop-shadow-md tabular-nums">
-            {formatFee(competition.registrationFee)}
+          <span
+            className={`font-display text-lg font-extrabold drop-shadow-md tabular-nums ${
+              feeMissing ? 'text-amber-300' : 'text-[#F15A24]'
+            }`}
+          >
+            {feeMissing ? 'Fee not set' : feeText}
           </span>
         </div>
       </div>
@@ -80,13 +88,15 @@ export function CompetitionCard({
           {/* Metadata details */}
           <div className="mt-2.5 space-y-1.5 text-xs text-[#A1A1AA]">
             <div className="flex items-center gap-2">
-              <Calendar className="h-3.5 w-3.5 shrink-0 text-[#F15A24]" />
-              <span>Date: {formatDate(competition.eventDate)}</span>
+              <Calendar className={`h-3.5 w-3.5 shrink-0 ${dateMissing ? 'text-amber-300' : 'text-[#F15A24]'}`} />
+              <span className={dateMissing ? 'font-medium text-amber-300' : ''}>
+                {dateMissing ? 'Date not set' : `Date: ${formatDate(competition.eventDate)}`}
+              </span>
             </div>
             <div className="flex items-center gap-2">
-              <MapPin className="h-3.5 w-3.5 shrink-0 text-[#F15A24]" />
-              <span className="truncate">
-                Venue: {competition.venue || 'Not specified'}
+              <MapPin className={`h-3.5 w-3.5 shrink-0 ${venueMissing ? 'text-amber-300' : 'text-[#F15A24]'}`} />
+              <span className={`truncate ${venueMissing ? 'font-medium text-amber-300' : ''}`}>
+                {venueMissing ? 'Venue not set' : `Venue: ${competition.venue}`}
               </span>
             </div>
           </div>

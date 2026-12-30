@@ -60,11 +60,11 @@ function SectionLink({ to, children }) {
   );
 }
 
-function Metric({ label, value, detail, icon: Icon, accent }) {
+function Metric({ label, value, detail, icon: Icon }) {
   return (
     <div className="min-w-0 rounded-2xl border border-white/10 bg-[#191919] p-4 sm:p-5">
-      <div className="flex items-center gap-2 text-xs font-semibold text-zinc-300 sm:text-sm">
-        <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${accent}`}>
+      <div className="flex items-center gap-2 text-xs font-medium text-zinc-300 sm:text-sm">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#F15A24]/15 text-[#fb784b]">
           <Icon className="size-4" aria-hidden="true" />
         </span>
         {label}
@@ -104,12 +104,12 @@ function CompetitionOverview({ competitions }) {
               <li key={event.id}>
                 <Link
                   to={`/admin/competitions/${event.id}`}
-                  className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-lg py-3.5 focus-visible:outline-2 focus-visible:outline-[#fb784b] sm:grid-cols-[minmax(0,1fr)_9.5rem_6rem_1rem]"
+                  className="group -mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl px-2 py-3.5 transition-colors hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-[#fb784b] sm:grid-cols-[minmax(0,1fr)_9.5rem_6rem_1rem]"
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-white group-hover:text-[#fb784b]">{event.name}</p>
+                    <p className="text-sm font-semibold text-white">{event.name}</p>
                     <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-                      {event.eventDate ? formatDate(event.eventDate) : 'Date to be set'}{event.venue && ` · ${event.venue}`}
+                      {event.eventDate ? formatDate(event.eventDate) : 'Date not set'}{event.venue && ` · ${event.venue}`}
                     </p>
                   </div>
                   <div className="col-start-1 row-start-2 sm:col-auto sm:row-auto">
@@ -125,7 +125,7 @@ function CompetitionOverview({ competitions }) {
                         value={Math.min(count, capacity)} max={capacity} aria-label={`${event.name} capacity`} />
                     )}
                   </div>
-                  <ChevronRight className="hidden size-4 text-zinc-500 group-hover:text-[#fb784b] sm:block" aria-hidden="true" />
+                  <ChevronRight className="hidden size-4 text-zinc-500 transition-colors group-hover:text-zinc-200 sm:block" aria-hidden="true" />
                 </Link>
               </li>
             );
@@ -288,34 +288,39 @@ export function DashboardOverviewPage() {
         <>
           <section aria-label="Key metrics" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <Metric label="Competitions" icon={Trophy} value={number.format(stats.totalCompetitions)}
-              detail={`${number.format(stats.publishedCompetitions)} published · ${number.format(stats.draftCompetitions)} drafts · ${number.format(stats.completedCompetitions)} completed`}
-              accent="bg-orange-400/10 text-[#fb784b]" />
+              detail={`${number.format(stats.publishedCompetitions)} published · ${number.format(stats.draftCompetitions)} drafts · ${number.format(stats.completedCompetitions)} completed`} />
             <Metric label="Confirmed entries" icon={Users} value={number.format(stats.confirmedRegistrations)}
-              detail={`${number.format(stats.acceptingRegistrations)} events accepting entries`}
-              accent="bg-sky-400/10 text-sky-300" />
-            <Metric label="Net collections" icon={IndianRupee} value={currency.format(stats.netCollections)} detail="Verified payments after refunds"
-              accent="bg-emerald-400/10 text-emerald-300" />
-            <Metric label="Unresolved checkouts" icon={Activity} value={number.format(stats.pendingCheckouts)} detail="Awaiting settlement or closure"
-              accent="bg-amber-400/10 text-amber-300" />
+              detail={`${number.format(stats.acceptingRegistrations)} events accepting entries`} />
+            <Metric label="Net collections" icon={IndianRupee} value={currency.format(stats.netCollections)} detail="Verified payments after refunds" />
+            <Metric label="Unresolved checkouts" icon={Activity} value={number.format(stats.pendingCheckouts)} detail="Awaiting settlement or closure" />
           </section>
 
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
-            <div className="grid min-w-0 gap-5">
+          <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
+            <div className="grid min-w-0 gap-6">
               <CompetitionOverview competitions={dashboard.competitions} />
               <RecentRegistrations registrations={dashboard.recentRegistrations} />
             </div>
-            <div className="grid min-w-0 gap-5">
+            <div className="grid min-w-0 gap-6">
               <Panel title="Judging operations" icon={Gavel}>
-                <dl className="grid grid-cols-2 divide-x divide-white/10 px-5 py-5">
-                  <div className="pr-3"><dt className="text-xs text-zinc-400">Assigned judges</dt><dd className="mt-2 text-2xl font-bold text-white tabular-nums">{number.format(stats.activeJudges)}</dd></div>
-                  <div className="pl-4"><dt className="text-xs text-zinc-400">Open heats</dt><dd className="mt-2 text-2xl font-bold text-white tabular-nums">{number.format(stats.openHeats)}</dd></div>
-                </dl>
-                <Link to="/admin/judge" className="flex items-center justify-between gap-2 border-t border-white/10 px-5 py-3.5 text-xs font-semibold text-zinc-200 hover:text-[#fb784b]">
-                  Judging control room <ArrowRight className="size-4" aria-hidden="true" />
+                {stats.activeJudges === 0 && stats.openHeats === 0 ? (
+                  <div className="px-5 py-6 text-center">
+                    <p className="text-sm text-zinc-400">No judging activity yet</p>
+                  </div>
+                ) : (
+                  <dl className="grid grid-cols-2 divide-x divide-white/10 px-5 py-5">
+                    <div className="pr-3"><dt className="text-xs text-zinc-400">Assigned judges</dt><dd className="mt-2 text-2xl font-bold text-white tabular-nums">{number.format(stats.activeJudges)}</dd></div>
+                    <div className="pl-4"><dt className="text-xs text-zinc-400">Open heats</dt><dd className="mt-2 text-2xl font-bold text-white tabular-nums">{number.format(stats.openHeats)}</dd></div>
+                  </dl>
+                )}
+                <Link to="/admin/judge" className="flex items-center justify-between gap-2 border-t border-white/10 px-5 py-3.5 text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.03] hover:text-white">
+                  Open judging control room <ArrowRight className="size-4" aria-hidden="true" />
                 </Link>
               </Panel>
-              <StorageOverview storage={storage} error={storageError} />
             </div>
+          </div>
+
+          <div className="pt-2">
+            <StorageOverview storage={storage} error={storageError} />
           </div>
         </>
       )}
