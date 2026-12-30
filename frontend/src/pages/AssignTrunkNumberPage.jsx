@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CalendarDays,
+  Check,
   Loader2,
   Pencil,
   RefreshCw,
@@ -208,7 +209,7 @@ function getCardStatus(competition) {
 }
 
 function getSaveDisabledReason(draft, analysis, dirty) {
-  if (!dirty) return 'Make a change to save';
+  if (!dirty) return 'No changes to save';
   const s = String(draft.start ?? '').trim();
   const e = String(draft.end ?? '').trim();
   if ((s && !e) || (!s && e)) return 'Enter both From and To';
@@ -314,7 +315,7 @@ function CompetitionRangeCard({
       }`}
     >
       {/* Header */}
-      <div className="space-y-2 border-b border-white/[0.08] pb-2.5 @min-[220px]:space-y-2.5 @min-[220px]:pb-3">
+      <div className="border-b border-white/[0.08] pb-2.5 @min-[220px]:pb-3">
         <div
           role={canOpenPanel ? 'button' : undefined}
           tabIndex={canOpenPanel ? 0 : undefined}
@@ -327,29 +328,31 @@ function CompetitionRangeCard({
               onOpenParticipants();
             }
           }}
-          className={`min-w-0 ${canOpenPanel ? 'cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-[#fb784b]' : 'cursor-default'}`}
+          className={`flex items-center justify-between gap-1.5 ${canOpenPanel ? 'cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-[#fb784b]' : 'cursor-default'}`}
         >
-          <div className="flex items-center justify-between gap-1.5">
-            <h3
-              title={competition.name}
-              className={`min-w-0 truncate font-display text-[16px] leading-tight font-bold tracking-wide text-white uppercase @min-[220px]:text-[18px] ${canOpenPanel ? 'transition-colors hover:text-[#fb784b]' : ''}`}
-            >
-              {competition.name}
-            </h3>
-            {/* Dot + short word under 220px */}
-            <span
-              className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-zinc-300 @min-[220px]:hidden"
-              title={badge.label}
-            >
-              <span className={`size-1.5 rounded-full ${badge.dotClass}`} aria-hidden="true" />
-              {badge.shortLabel}
-            </span>
-            {/* Full pill at 220px+ */}
-            <span className={`hidden shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap @min-[220px]:inline-flex ${badge.className}`}>
-              {badge.label}
-            </span>
-          </div>
-          <div className="mt-1 flex flex-col gap-0.5 text-[11px] text-zinc-400 @min-[220px]:flex-row @min-[220px]:items-center @min-[220px]:gap-2.5">
+          <h3
+            title={competition.name}
+            className={`min-w-0 truncate font-display text-[16px] leading-tight font-bold tracking-wide text-white uppercase @min-[220px]:text-[18px] ${canOpenPanel ? 'transition-colors hover:text-[#fb784b]' : ''}`}
+          >
+            {competition.name}
+          </h3>
+          {/* Dot + short word under 220px */}
+          <span
+            className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-zinc-300 @min-[220px]:hidden"
+            title={badge.label}
+          >
+            <span className={`size-1.5 rounded-full ${badge.dotClass}`} aria-hidden="true" />
+            {badge.shortLabel}
+          </span>
+          {/* Full pill at 220px+ */}
+          <span className={`hidden shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap @min-[220px]:inline-flex ${badge.className}`}>
+            {badge.label}
+          </span>
+        </div>
+
+        {/* Date + paid count left, two compact 36px icon buttons right (40px click area) */}
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-col gap-0.5 text-[11px] text-zinc-400 @min-[220px]:flex-row @min-[220px]:items-center @min-[220px]:gap-2.5">
             <span className="inline-flex shrink-0 items-center gap-1 truncate">
               <CalendarDays className="size-3 shrink-0 text-[#fb784b]" aria-hidden="true" />
               {competition.eventDate ? formatDate(competition.eventDate) : 'No date'}
@@ -359,64 +362,69 @@ function CompetitionRangeCard({
               {competition.paidCount} paid
             </span>
           </div>
-        </div>
 
-        {/* Fixed-height action row: Participants + Edit (view) OR Cancel + Save (edit) */}
-        <div className="flex h-11 items-center gap-2">
-          {isEditing ? (
-            <>
-              <AdminButton
-                variant="secondary"
-                disabled={saving}
-                onClick={onCancelEdit}
-                className="h-11 min-h-[44px] flex-1 px-2"
-              >
-                Cancel
-              </AdminButton>
-              <AdminButton
-                disabled={saving || Boolean(saveReason)}
-                title={saveReason || 'Save changes'}
-                onClick={onSave}
-                className="h-11 min-h-[44px] flex-1 px-2"
-              >
-                {saving ? (
-                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Save className="size-3.5 shrink-0" aria-hidden="true" />
-                )}
-                <span>{saving ? 'Saving…' : 'Save'}</span>
-              </AdminButton>
-            </>
-          ) : (
-            <>
-              <AdminButton
-                variant="secondary"
-                disabled={!canOpenPanel}
-                aria-label="View participants"
-                title={!canOpenPanel ? 'Save or cancel your changes before viewing participants.' : 'View participants'}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (canOpenPanel) onOpenParticipants();
-                }}
-                className="h-11 min-h-[44px] min-w-[44px] flex-1 px-2.5"
-              >
-                <Users className="size-3.5 shrink-0 text-[#fb784b]" aria-hidden="true" />
-                <span className="hidden @min-[260px]:inline">Participants</span>
-              </AdminButton>
-              <button
-                type="button"
-                aria-label={`Edit ranges for ${competition.name}`}
-                title="Edit ranges"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onStartEdit();
-                }}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/[0.05] text-zinc-200 transition-colors hover:border-[#fb784b]/60 hover:bg-white/10 hover:text-[#fb784b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
-              >
-                <Pencil className="size-4" aria-hidden="true" />
-              </button>
-            </>
-          )}
+          <div className="flex shrink-0 items-center gap-2">
+            {isEditing ? (
+              <>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={onCancelEdit}
+                  title="Cancel"
+                  aria-label="Cancel"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-[10px] border border-white/15 bg-white/[0.05] text-zinc-300 transition-colors after:absolute after:-inset-0.5 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || Boolean(saveReason)}
+                  onClick={onSave}
+                  title={saveReason || 'Save'}
+                  aria-label={saveReason || 'Save'}
+                  className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] border transition-colors after:absolute after:-inset-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed ${
+                    saving || saveReason
+                      ? 'border-white/15 bg-white/[0.05] text-zinc-500'
+                      : 'border-[#F15A24]/60 bg-[#F15A24]/20 text-[#fb784b] hover:bg-[#F15A24] hover:text-white'
+                  }`}
+                >
+                  {saving ? (
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Check className="size-4" aria-hidden="true" />
+                  )}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={!canOpenPanel}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (canOpenPanel) onOpenParticipants();
+                  }}
+                  title={!canOpenPanel ? 'Save or cancel your changes before viewing participants.' : 'View participants'}
+                  aria-label="View participants"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-[10px] border border-white/15 bg-white/[0.05] text-zinc-300 transition-colors after:absolute after:-inset-0.5 hover:border-[#F15A24]/60 hover:bg-white/10 hover:text-[#fb784b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Users className="size-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onStartEdit();
+                  }}
+                  title="Edit ranges"
+                  aria-label="Edit ranges"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-[10px] border border-white/15 bg-white/[0.05] text-zinc-300 transition-colors after:absolute after:-inset-0.5 hover:border-[#F15A24]/60 hover:bg-white/10 hover:text-[#fb784b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -465,7 +473,10 @@ function CompetitionRangeCard({
             )}
           </div>
 
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+          <div
+            aria-hidden={isEditing}
+            className={`mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10 ${isEditing ? 'invisible' : ''}`}
+          >
             <div
               className="h-full rounded-full bg-[#F15A24] transition-all"
               style={{
