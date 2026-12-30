@@ -437,46 +437,52 @@ function CompetitionRangeCard({
       {/* Main range + categories — identical height in view & edit modes */}
       <div className="flex flex-1 flex-col pt-3">
         <div className="pb-2.5">
-          {/* Fixed-height big range row */}
-          <div className="flex h-[30px] items-center">
-            {isEditing ? (
-              <div className="flex items-center gap-1.5">
-                <input
-                  ref={mainStartRef}
-                  type="text"
-                  inputMode="numeric"
-                  aria-label={`${competition.name} From`}
-                  title={mainError || undefined}
-                  value={draft.start}
-                  onChange={(e) => onChangeMain('start', e.target.value)}
-                  placeholder="From"
-                  className={`h-[30px] w-[58px] rounded-md border bg-[#0f0f0f] px-1 text-center font-display text-[20px] leading-none font-extrabold text-white placeholder:font-sans placeholder:text-[11px] placeholder:font-normal placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[72px] @min-[220px]:text-[24px] ${
-                    mainError
+          {/* Fixed-height big range boxes (identical in view & edit modes) */}
+          <div className="flex h-[32px] items-center">
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={mainStartRef}
+                type="text"
+                inputMode="numeric"
+                readOnly={!isEditing}
+                tabIndex={isEditing ? 0 : -1}
+                aria-label={`${competition.name} From`}
+                title={mainError || undefined}
+                value={draft.start}
+                onChange={(e) => {
+                  if (isEditing) onChangeMain('start', e.target.value);
+                }}
+                placeholder="From"
+                className={`h-[32px] w-[58px] rounded-md border bg-[#0f0f0f] p-0 text-center font-display text-[18px] leading-[32px] font-extrabold text-white placeholder:font-display placeholder:text-[18px] placeholder:leading-[32px] placeholder:font-extrabold placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[72px] @min-[220px]:text-[22px] @min-[220px]:placeholder:text-[22px] ${
+                  !isEditing
+                    ? 'cursor-default border-white/10'
+                    : mainError
                       ? 'border-red-500/80 focus-visible:border-red-400'
-                      : 'border-white/20 focus-visible:border-[#fb784b]'
-                  }`}
-                />
-                <span className="font-display text-[22px] leading-none font-bold text-zinc-400">–</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  aria-label={`${competition.name} To`}
-                  title={mainError || undefined}
-                  value={draft.end}
-                  onChange={(e) => onChangeMain('end', e.target.value)}
-                  placeholder="To"
-                  className={`h-[30px] w-[58px] rounded-md border bg-[#0f0f0f] px-1 text-center font-display text-[20px] leading-none font-extrabold text-white placeholder:font-sans placeholder:text-[11px] placeholder:font-normal placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[72px] @min-[220px]:text-[24px] ${
-                    mainError
+                      : 'border-white/25 focus-visible:border-[#fb784b]'
+                }`}
+              />
+              <span className="font-display text-[20px] leading-[32px] font-bold text-zinc-400">–</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                readOnly={!isEditing}
+                tabIndex={isEditing ? 0 : -1}
+                aria-label={`${competition.name} To`}
+                title={mainError || undefined}
+                value={draft.end}
+                onChange={(e) => {
+                  if (isEditing) onChangeMain('end', e.target.value);
+                }}
+                placeholder="To"
+                className={`h-[32px] w-[58px] rounded-md border bg-[#0f0f0f] p-0 text-center font-display text-[18px] leading-[32px] font-extrabold text-white placeholder:font-display placeholder:text-[18px] placeholder:leading-[32px] placeholder:font-extrabold placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[72px] @min-[220px]:text-[22px] @min-[220px]:placeholder:text-[22px] ${
+                  !isEditing
+                    ? 'cursor-default border-white/10'
+                    : mainError
                       ? 'border-red-500/80 focus-visible:border-red-400'
-                      : 'border-white/20 focus-visible:border-[#fb784b]'
-                  }`}
-                />
-              </div>
-            ) : (
-              <p className={`font-display text-[22px] leading-none font-extrabold tracking-tight tabular-nums @min-[220px]:text-[26px] ${saved ? 'text-white' : 'text-zinc-500'}`}>
-                {saved ? `${competition.trunkStart} – ${competition.trunkEnd}` : '—'}
-              </p>
-            )}
+                      : 'border-white/25 focus-visible:border-[#fb784b]'
+                }`}
+              />
+            </div>
           </div>
 
           {/* Fixed-height single-line caption (doubles as inline error/warning line) */}
@@ -522,9 +528,7 @@ function CompetitionRangeCard({
               {visibleCats.map(({ cat, parsed }) => {
                 const catDraft = draft.categories[cat.id] || { start: '', end: '' };
                 const size = parsed?.valid && parsed.size != null ? parsed.size : null;
-                const assigned = cat.assignedCount || 0;
                 const overCapacity = size != null && cat.paidCount > size;
-                const assignPct = size && size > 0 ? Math.min(100, Math.round((assigned / size) * 100)) : 0;
                 const catError = isEditing
                   ? analysis.errors.find(
                       (err) =>
@@ -546,60 +550,49 @@ function CompetitionRangeCard({
                       {cat.name}
                     </span>
 
-                    {isEditing ? (
-                      <div className="flex shrink-0 items-center gap-1">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          aria-label={`${cat.name} From`}
-                          title={catError || undefined}
-                          value={catDraft.start}
-                          onChange={(e) => onChangeCategory(cat.id, 'start', e.target.value)}
-                          placeholder="From"
-                          className={`h-[32px] w-[44px] rounded-md border bg-[#0f0f0f] px-1 text-center text-[11px] text-white placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[52px] ${
-                            catError
+                    <div className="flex shrink-0 items-center gap-1">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        readOnly={!isEditing}
+                        tabIndex={isEditing ? 0 : -1}
+                        aria-label={`${cat.name} From`}
+                        title={catError || undefined}
+                        value={catDraft.start}
+                        onChange={(e) => {
+                          if (isEditing) onChangeCategory(cat.id, 'start', e.target.value);
+                        }}
+                        placeholder="From"
+                        className={`h-[32px] w-[44px] rounded-md border bg-[#0f0f0f] p-0 text-center text-[12px] leading-[32px] font-semibold text-white placeholder:text-[12px] placeholder:leading-[32px] placeholder:font-semibold placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[52px] ${
+                          !isEditing
+                            ? 'cursor-default border-white/10'
+                            : catError
                               ? 'border-red-500/80 focus-visible:border-red-400'
-                              : 'border-white/20 focus-visible:border-[#fb784b]'
-                          }`}
-                        />
-                        <span className="shrink-0 text-[10px] text-zinc-500">–</span>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          aria-label={`${cat.name} To`}
-                          title={catError || undefined}
-                          value={catDraft.end}
-                          onChange={(e) => onChangeCategory(cat.id, 'end', e.target.value)}
-                          placeholder="To"
-                          className={`h-[32px] w-[44px] rounded-md border bg-[#0f0f0f] px-1 text-center text-[11px] text-white placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[52px] ${
-                            catError
+                              : 'border-white/25 focus-visible:border-[#fb784b]'
+                        }`}
+                      />
+                      <span className="shrink-0 text-[10px] text-zinc-500">–</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        readOnly={!isEditing}
+                        tabIndex={isEditing ? 0 : -1}
+                        aria-label={`${cat.name} To`}
+                        title={catError || undefined}
+                        value={catDraft.end}
+                        onChange={(e) => {
+                          if (isEditing) onChangeCategory(cat.id, 'end', e.target.value);
+                        }}
+                        placeholder="To"
+                        className={`h-[32px] w-[44px] rounded-md border bg-[#0f0f0f] p-0 text-center text-[12px] leading-[32px] font-semibold text-white placeholder:text-[12px] placeholder:leading-[32px] placeholder:font-semibold placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[52px] ${
+                          !isEditing
+                            ? 'cursor-default border-white/10'
+                            : catError
                               ? 'border-red-500/80 focus-visible:border-red-400'
-                              : 'border-white/20 focus-visible:border-[#fb784b]'
-                          }`}
-                        />
-                      </div>
-                    ) : (
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="font-mono text-[10px] text-zinc-300 tabular-nums">
-                          {cat.trunkStart != null && cat.trunkEnd != null
-                            ? `${cat.trunkStart}–${cat.trunkEnd}`
-                            : '—'}
-                        </span>
-                        {size != null && (
-                          <div className="flex items-center gap-1">
-                            <div className="hidden h-1 w-6 overflow-hidden rounded-full bg-white/10 @min-[220px]:block">
-                              <div
-                                className={`h-full rounded-full ${overCapacity ? 'bg-amber-400' : 'bg-[#F15A24]'}`}
-                                style={{ width: `${assignPct}%` }}
-                              />
-                            </div>
-                            <span className="text-[10px] text-zinc-400 tabular-nums">
-                              {assigned}/{size}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                              : 'border-white/25 focus-visible:border-[#fb784b]'
+                        }`}
+                      />
+                    </div>
                   </div>
                 );
               })}
@@ -1024,9 +1017,7 @@ export function AssignTrunkNumberPage() {
       setCompetitions(list);
       setDrafts(Object.fromEntries(list.map((comp) => [comp.id, buildDraft(comp)])));
       if (!silent) {
-        setEditingById(
-          Object.fromEntries(list.map((comp) => [comp.id, !hasSavedRange(comp)]))
-        );
+        setEditingById({});
       }
     } catch (err) {
       if (!silent) {
