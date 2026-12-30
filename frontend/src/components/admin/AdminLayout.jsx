@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   BadgeCheck,
-  ClipboardCheck,
   Dumbbell,
   Gavel,
   Hash,
@@ -28,7 +27,6 @@ const NAV_ITEMS = [
     icon: Trophy,
     end: false,
   },
-  { to: '/admin/attendance', label: 'Attendance', icon: ClipboardCheck, end: true },
   { to: '/admin/payment-verification', label: 'Payment Verification', icon: BadgeCheck, end: true },
   { to: '/admin/trunk-numbers', label: 'Assign Trunk Number', icon: Hash, end: true },
   {
@@ -49,7 +47,6 @@ const NAV_ITEMS = [
 const ROUTE_TITLES = {
   '/admin': 'Dashboard',
   '/admin/competitions': 'Competitions',
-  '/admin/attendance': 'Attendance',
   '/admin/payment-verification': 'Payment Verification',
   '/admin/trunk-numbers': 'Assign Trunk Number',
   '/admin/history': 'Competition History',

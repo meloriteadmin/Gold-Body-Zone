@@ -7,7 +7,6 @@ import { AuthProvider } from '../context/AuthContext.jsx';
 import { AdminLoginPage } from '../pages/AdminLoginPage.jsx';
 import { AdminProfilePage } from '../pages/AdminProfilePage.jsx';
 import { AdminCompetitionDetailPage } from '../pages/AdminCompetitionDetailPage.jsx';
-import { AttendancePage } from '../pages/AttendancePage.jsx';
 import { PaymentVerificationPage } from '../pages/PaymentVerificationPage.jsx';
 import { AssignTrunkNumberPage } from '../pages/AssignTrunkNumberPage.jsx';
 import { CompetitionDetailsPage } from '../pages/CompetitionDetailsPage.jsx';
@@ -80,7 +79,6 @@ export function AppRouter() {
               <Route index element={<DashboardOverviewPage />} />
               <Route path="competitions" element={<ManageCompetitionsPage />} />
               <Route path="competitions/:id" element={<AdminCompetitionDetailPage />} />
-              <Route path="attendance" element={<AttendancePage />} />
               <Route path="payment-verification" element={<PaymentVerificationPage />} />
               <Route path="trunk-numbers" element={<AssignTrunkNumberPage />} />
               <Route path="registrations" element={<LegacyRegistrationsRedirect />} />
