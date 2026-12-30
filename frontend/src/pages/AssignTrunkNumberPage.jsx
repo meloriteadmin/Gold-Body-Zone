@@ -3,9 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CalendarDays,
-  CheckCircle2,
   Loader2,
-  MoreHorizontal,
   Pencil,
   RefreshCw,
   Save,
@@ -260,27 +258,16 @@ function CompetitionRangeCard({
   onChangeCategory,
   onSave,
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
   const [showAllCategories, setShowAllCategories] = useState(false);
-  const menuRef = useRef(null);
+  const mainStartRef = useRef(null);
+  const prevEditingRef = useRef(isEditing);
 
   useEffect(() => {
-    if (!menuOpen) return undefined;
-    const handleOutside = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) {
-        setMenuOpen(false);
-      }
-    };
-    const handleKey = (e) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleKey);
-    };
-  }, [menuOpen]);
+    if (isEditing && !prevEditingRef.current) {
+      mainStartRef.current?.focus();
+    }
+    prevEditingRef.current = isEditing;
+  }, [isEditing]);
 
   const dirty = useMemo(() => isDraftDirty(competition, draft), [competition, draft]);
   const analysis = useMemo(
@@ -299,11 +286,27 @@ function CompetitionRangeCard({
     mainSize && mainSize > 0
       ? Math.min(100, Math.round((analysis.allocatedCount / mainSize) * 100))
       : 0;
-  const unallocated =
-    mainSize != null ? Math.max(0, mainSize - analysis.allocatedCount) : null;
+
+  const mainError = !analysis.main.valid
+    ? analysis.main.error
+    : analysis.errors.find((err) => err.includes('overlaps with') && mainSize != null && err.startsWith(`${analysis.main.start}-${analysis.main.end}`)) || '';
+  const firstError = status?.error || (isEditing ? analysis.errors[0] : '');
+  const firstWarning = isEditing && !firstError ? analysis.warnings[0] : '';
+
+  const handleEditKeyDown = (e) => {
+    if (!isEditing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (!saving) onCancelEdit();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!saving && !saveReason) onSave();
+    }
+  };
 
   return (
     <article
+      onKeyDown={handleEditKeyDown}
       className={`@container flex h-full min-w-0 flex-col rounded-xl border p-3 transition-colors @min-[220px]:p-4 ${
         highlighted
           ? 'border-[#F15A24] bg-[#F15A24]/[0.06] ring-2 ring-[#F15A24]/50'
@@ -358,9 +361,34 @@ function CompetitionRangeCard({
           </div>
         </div>
 
-        {(saved || !isEditing) && (
-          <div className="flex items-center gap-2">
-            {saved && (
+        {/* Fixed-height action row: Participants + Edit (view) OR Cancel + Save (edit) */}
+        <div className="flex h-11 items-center gap-2">
+          {isEditing ? (
+            <>
+              <AdminButton
+                variant="secondary"
+                disabled={saving}
+                onClick={onCancelEdit}
+                className="h-11 min-h-[44px] flex-1 px-2"
+              >
+                Cancel
+              </AdminButton>
+              <AdminButton
+                disabled={saving || Boolean(saveReason)}
+                title={saveReason || 'Save changes'}
+                onClick={onSave}
+                className="h-11 min-h-[44px] flex-1 px-2"
+              >
+                {saving ? (
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Save className="size-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>{saving ? 'Saving…' : 'Save'}</span>
+              </AdminButton>
+            </>
+          ) : (
+            <>
               <AdminButton
                 variant="secondary"
                 disabled={!canOpenPanel}
@@ -370,303 +398,219 @@ function CompetitionRangeCard({
                   e.stopPropagation();
                   if (canOpenPanel) onOpenParticipants();
                 }}
-                className="min-h-[44px] min-w-[44px] flex-1 px-2.5"
+                className="h-11 min-h-[44px] min-w-[44px] flex-1 px-2.5"
               >
                 <Users className="size-3.5 shrink-0 text-[#fb784b]" aria-hidden="true" />
                 <span className="hidden @min-[260px]:inline">Participants</span>
               </AdminButton>
-            )}
-            {!isEditing && (
-              <div ref={menuRef} className="relative ml-auto">
-                <button
-                  type="button"
-                  aria-label={`More actions for ${competition.name}`}
-                  aria-haspopup="menu"
-                  aria-expanded={menuOpen}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setMenuOpen((prev) => !prev);
-                  }}
-                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/[0.05] text-zinc-200 transition-colors hover:border-[#fb784b]/60 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
-                >
-                  <MoreHorizontal className="size-4" aria-hidden="true" />
-                </button>
-                {menuOpen && (
-                  <div
-                    role="menu"
-                    className="absolute right-0 z-20 mt-1.5 w-48 overflow-hidden rounded-xl border border-white/15 bg-[#161616] p-1 shadow-2xl"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setMenuOpen(false);
-                        onStartEdit();
-                      }}
-                      className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
-                    >
-                      <Pencil className="size-3.5 text-[#fb784b]" aria-hidden="true" />
-                      {saved ? 'Edit ranges' : 'Set up range'}
-                    </button>
-                    {!saved && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={!canOpenPanel}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setMenuOpen(false);
-                          if (canOpenPanel) onOpenParticipants();
-                        }}
-                        className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        <Users className="size-3.5 text-[#fb784b]" aria-hidden="true" />
-                        View participants
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+              <button
+                type="button"
+                aria-label={`Edit ranges for ${competition.name}`}
+                title="Edit ranges"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onStartEdit();
+                }}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/[0.05] text-zinc-200 transition-colors hover:border-[#fb784b]/60 hover:bg-white/10 hover:text-[#fb784b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+              >
+                <Pencil className="size-4" aria-hidden="true" />
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Empty state for competitions without any range set yet */}
-      {!isEditing && !saved ? (
-        <div className="flex flex-1 flex-col items-center justify-center py-8 text-center">
-          <p className="text-sm font-semibold text-white">No range set yet</p>
-          <p className="mt-1 max-w-xs text-xs text-zinc-400">
-            Set a trunk number range to start numbering paid participants in this competition.
-          </p>
-          <AdminButton onClick={onStartEdit} className="mt-4 px-5">
-            Set up range
-          </AdminButton>
-        </div>
-      ) : (
-        <div className="flex flex-1 flex-col pt-3">
-          {isEditing ? (
-            <div className="space-y-1.5 rounded-lg border border-white/[0.08] bg-[#141414] px-3 py-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-zinc-300">Trunk range</span>
-                <div className="flex w-full min-w-0 flex-col gap-1.5 @min-[220px]:flex-row @min-[220px]:items-center">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    aria-label={`${competition.name} From`}
-                    value={draft.start}
-                    onChange={(e) => onChangeMain('start', e.target.value)}
-                    placeholder="From"
-                    className="h-11 w-full min-w-0 rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums @min-[220px]:flex-1"
-                  />
-                  <span className="hidden shrink-0 text-xs text-zinc-500 @min-[220px]:inline">–</span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    aria-label={`${competition.name} To`}
-                    value={draft.end}
-                    onChange={(e) => onChangeMain('end', e.target.value)}
-                    placeholder="To"
-                    className="h-11 w-full min-w-0 rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums @min-[220px]:flex-1"
-                  />
-                </div>
-              </div>
-              {mainSize != null && (
-                <p className="text-[11px] text-zinc-400 tabular-nums">
-                  {hasCategories ? (
-                    <>
-                      <span className="@min-[220px]:hidden">{analysis.allocatedCount}/{mainSize}</span>
-                      <span className="hidden @min-[220px]:inline">{analysis.allocatedCount}/{mainSize} allocated</span>
-                    </>
-                  ) : (
-                    `${mainSize} numbers`
-                  )}
-                </p>
-              )}
-            </div>
-          ) : (
-            <div className="pb-2.5">
-              <p className="font-display text-[22px] leading-none font-extrabold tracking-tight text-white tabular-nums @min-[220px]:text-[26px]">
-                {competition.trunkStart} – {competition.trunkEnd}
-              </p>
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full bg-[#F15A24]"
-                  style={{ width: `${hasCategories ? allocatedPct : 100}%` }}
+      {/* Main range + categories — identical height in view & edit modes */}
+      <div className="flex flex-1 flex-col pt-3">
+        <div className="pb-2.5">
+          {/* Fixed-height big range row */}
+          <div className="flex h-[30px] items-center">
+            {isEditing ? (
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={mainStartRef}
+                  type="text"
+                  inputMode="numeric"
+                  aria-label={`${competition.name} From`}
+                  title={mainError || undefined}
+                  value={draft.start}
+                  onChange={(e) => onChangeMain('start', e.target.value)}
+                  placeholder="From"
+                  className={`h-[30px] w-[58px] rounded-md border bg-[#0f0f0f] px-1 text-center font-display text-[20px] leading-none font-extrabold text-white placeholder:font-sans placeholder:text-[11px] placeholder:font-normal placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[72px] @min-[220px]:text-[24px] ${
+                    mainError
+                      ? 'border-red-500/80 focus-visible:border-red-400'
+                      : 'border-white/20 focus-visible:border-[#fb784b]'
+                  }`}
+                />
+                <span className="font-display text-[22px] leading-none font-bold text-zinc-400">–</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  aria-label={`${competition.name} To`}
+                  title={mainError || undefined}
+                  value={draft.end}
+                  onChange={(e) => onChangeMain('end', e.target.value)}
+                  placeholder="To"
+                  className={`h-[30px] w-[58px] rounded-md border bg-[#0f0f0f] px-1 text-center font-display text-[20px] leading-none font-extrabold text-white placeholder:font-sans placeholder:text-[11px] placeholder:font-normal placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[72px] @min-[220px]:text-[24px] ${
+                    mainError
+                      ? 'border-red-500/80 focus-visible:border-red-400'
+                      : 'border-white/20 focus-visible:border-[#fb784b]'
+                  }`}
                 />
               </div>
-              <p className="mt-1.5 text-[11px] text-zinc-400 tabular-nums">
-                {hasCategories ? (
-                  <>
-                    <span className="@min-[220px]:hidden">{analysis.allocatedCount}/{mainSize}</span>
-                    <span className="hidden @min-[220px]:inline">{analysis.allocatedCount}/{mainSize} allocated</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="@min-[220px]:hidden">{competition.assignedCount || 0}/{mainSize}</span>
-                    <span className="hidden @min-[220px]:inline">{competition.assignedCount || 0}/{mainSize} assigned</span>
-                  </>
-                )}
+            ) : (
+              <p className={`font-display text-[22px] leading-none font-extrabold tracking-tight tabular-nums @min-[220px]:text-[26px] ${saved ? 'text-white' : 'text-zinc-500'}`}>
+                {saved ? `${competition.trunkStart} – ${competition.trunkEnd}` : '—'}
               </p>
-            </div>
-          )}
-
-          {hasCategories && (() => {
-            const totalCats = analysis.parsedCategories.length;
-            const visibleCats =
-              showAllCategories || isEditing || totalCats <= 6
-                ? analysis.parsedCategories
-                : analysis.parsedCategories.slice(0, 6);
-
-            return (
-              <div className="mt-2 flex-1 divide-y divide-white/[0.06] border-t border-white/[0.08]">
-                {visibleCats.map(({ cat, parsed }) => {
-                  const catDraft = draft.categories[cat.id] || { start: '', end: '' };
-                  const size = parsed?.valid && parsed.size != null ? parsed.size : null;
-                  const assigned = cat.assignedCount || 0;
-                  const overCapacity = size != null && cat.paidCount > size;
-                  const assignPct = size && size > 0 ? Math.min(100, Math.round((assigned / size) * 100)) : 0;
-
-                  return (
-                    <div
-                      key={cat.id}
-                      title={`${cat.name} · ${cat.paidCount} paid`}
-                      className={`min-h-[40px] px-1 py-2 text-xs transition-colors ${
-                        overCapacity ? 'rounded-md bg-amber-500/10 px-1.5' : 'hover:bg-white/[0.02]'
-                      }`}
-                    >
-                      {isEditing ? (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="min-w-0 truncate text-[11px] font-semibold text-white">
-                              {cat.name}
-                            </span>
-                            <span className={`shrink-0 text-[10px] tabular-nums ${overCapacity ? 'font-semibold text-amber-300' : 'text-zinc-500'}`}>
-                              {cat.paidCount}
-                            </span>
-                          </div>
-                          <div className="flex flex-col gap-1.5 @min-[220px]:flex-row @min-[220px]:items-center">
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              aria-label={`${cat.name} From`}
-                              value={catDraft.start}
-                              onChange={(e) => onChangeCategory(cat.id, 'start', e.target.value)}
-                              placeholder="From"
-                              className="h-11 w-full min-w-0 rounded-md border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums @min-[220px]:flex-1"
-                            />
-                            <span className="hidden shrink-0 text-[10px] text-zinc-500 @min-[220px]:inline">–</span>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              aria-label={`${cat.name} To`}
-                              value={catDraft.end}
-                              onChange={(e) => onChangeCategory(cat.id, 'end', e.target.value)}
-                              placeholder="To"
-                              className="h-11 w-full min-w-0 rounded-md border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums @min-[220px]:flex-1"
-                            />
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex min-h-[24px] items-start justify-between gap-1.5 @min-[220px]:items-center">
-                          <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-white">
-                            {cat.name}
-                          </span>
-                          <div className="flex shrink-0 flex-col items-end @min-[220px]:flex-row @min-[220px]:items-center @min-[220px]:gap-1.5">
-                            <span className="font-mono text-[10px] text-zinc-300 tabular-nums">
-                              {cat.trunkStart != null && cat.trunkEnd != null
-                                ? `${cat.trunkStart}–${cat.trunkEnd}`
-                                : '—'}
-                            </span>
-                            {size != null && (
-                              <div className="flex items-center gap-1">
-                                <div className="hidden h-1 w-6 overflow-hidden rounded-full bg-white/10 @min-[220px]:block">
-                                  <div
-                                    className={`h-full rounded-full ${overCapacity ? 'bg-amber-400' : 'bg-[#F15A24]'}`}
-                                    style={{ width: `${assignPct}%` }}
-                                  />
-                                </div>
-                                <span className="text-[10px] text-zinc-400 tabular-nums">
-                                  {assigned}/{size}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-                {!isEditing && totalCats > 6 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllCategories((prev) => !prev)}
-                    className="flex min-h-[44px] w-full items-center justify-center text-xs font-semibold text-[#fb784b] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
-                  >
-                    {showAllCategories ? 'Show fewer' : `Show all (${totalCats})`}
-                  </button>
-                )}
-              </div>
-            );
-          })()}
-        </div>
-      )}
-
-      {isEditing && analysis.warnings.length > 0 && (
-        <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          <span>{analysis.warnings.join(' · ')}</span>
-        </div>
-      )}
-
-      {isEditing && analysis.errors.length > 0 && (
-        <div role="alert" className="mt-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-200">
-          <ul className="list-disc space-y-0.5 pl-4">
-            {analysis.errors.map((err) => (
-              <li key={err}>{err}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {status?.error && (
-        <div role="alert" className="mt-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-200">
-          {status.error}
-        </div>
-      )}
-      {status?.success && (
-        <div role="status" className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
-          <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-          {status.success}
-        </div>
-      )}
-
-      {isEditing && (
-        <div className="mt-auto flex flex-col items-end gap-1.5 border-t border-white/[0.08] pt-3">
-          <div className="flex w-full flex-col gap-2 @min-[220px]:flex-row @min-[220px]:items-center">
-            <AdminButton variant="secondary" disabled={saving} onClick={onCancelEdit} className="min-h-[44px] w-full @min-[220px]:flex-1 px-2.5">
-              Cancel
-            </AdminButton>
-            <AdminButton disabled={saving || Boolean(saveReason)} onClick={onSave} className="min-h-[44px] w-full @min-[220px]:flex-1 px-2.5">
-              {saving ? (
-                <>
-                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                  Saving…
-                </>
-              ) : (
-                <>
-                  <Save className="size-3.5" aria-hidden="true" />
-                  Save
-                </>
-              )}
-            </AdminButton>
+            )}
           </div>
-          {!saving && saveReason && (
-            <p className="text-[11px] text-zinc-400">{saveReason}</p>
-          )}
+
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full bg-[#F15A24] transition-all"
+              style={{
+                width: `${mainSize != null ? (hasCategories ? allocatedPct : 100) : 0}%`,
+              }}
+            />
+          </div>
+
+          {/* Fixed-height single-line caption (doubles as inline error/warning line) */}
+          <p
+            title={firstError || firstWarning || undefined}
+            className={`mt-1.5 h-4 truncate text-[11px] leading-4 tabular-nums ${
+              firstError
+                ? 'font-medium text-red-300'
+                : firstWarning
+                  ? 'font-medium text-amber-300'
+                  : 'text-zinc-400'
+            }`}
+          >
+            {firstError ? (
+              firstError
+            ) : firstWarning ? (
+              firstWarning
+            ) : mainSize == null ? (
+              'Not allocated'
+            ) : hasCategories ? (
+              <>
+                <span className="@min-[220px]:hidden">{analysis.allocatedCount}/{mainSize}</span>
+                <span className="hidden @min-[220px]:inline">{analysis.allocatedCount}/{mainSize} allocated</span>
+              </>
+            ) : (
+              <>
+                <span className="@min-[220px]:hidden">{competition.assignedCount || 0}/{mainSize}</span>
+                <span className="hidden @min-[220px]:inline">{competition.assignedCount || 0}/{mainSize} assigned</span>
+              </>
+            )}
+          </p>
         </div>
-      )}
+
+        {hasCategories && (() => {
+          const totalCats = analysis.parsedCategories.length;
+          const visibleCats =
+            showAllCategories || totalCats <= 6
+              ? analysis.parsedCategories
+              : analysis.parsedCategories.slice(0, 6);
+
+          return (
+            <div className="mt-2 flex-1 divide-y divide-white/[0.06] border-t border-white/[0.08]">
+              {visibleCats.map(({ cat, parsed }) => {
+                const catDraft = draft.categories[cat.id] || { start: '', end: '' };
+                const size = parsed?.valid && parsed.size != null ? parsed.size : null;
+                const assigned = cat.assignedCount || 0;
+                const overCapacity = size != null && cat.paidCount > size;
+                const assignPct = size && size > 0 ? Math.min(100, Math.round((assigned / size) * 100)) : 0;
+                const catError = isEditing
+                  ? analysis.errors.find(
+                      (err) =>
+                        err.startsWith(`${cat.name}:`) ||
+                        err.startsWith(`${cat.name} (`) ||
+                        (parsed?.start != null && err.startsWith(`${parsed.start}-${parsed.end} overlaps`))
+                    ) || ''
+                  : '';
+
+                return (
+                  <div
+                    key={cat.id}
+                    title={catError || `${cat.name} · ${cat.paidCount} paid`}
+                    className={`flex h-[40px] items-center justify-between gap-1.5 px-1 text-xs transition-colors ${
+                      overCapacity ? 'bg-amber-500/10' : 'hover:bg-white/[0.02]'
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-white">
+                      {cat.name}
+                    </span>
+
+                    {isEditing ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={`${cat.name} From`}
+                          title={catError || undefined}
+                          value={catDraft.start}
+                          onChange={(e) => onChangeCategory(cat.id, 'start', e.target.value)}
+                          placeholder="From"
+                          className={`h-[32px] w-[44px] rounded-md border bg-[#0f0f0f] px-1 text-center text-[11px] text-white placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[52px] ${
+                            catError
+                              ? 'border-red-500/80 focus-visible:border-red-400'
+                              : 'border-white/20 focus-visible:border-[#fb784b]'
+                          }`}
+                        />
+                        <span className="shrink-0 text-[10px] text-zinc-500">–</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={`${cat.name} To`}
+                          title={catError || undefined}
+                          value={catDraft.end}
+                          onChange={(e) => onChangeCategory(cat.id, 'end', e.target.value)}
+                          placeholder="To"
+                          className={`h-[32px] w-[44px] rounded-md border bg-[#0f0f0f] px-1 text-center text-[11px] text-white placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[52px] ${
+                            catError
+                              ? 'border-red-500/80 focus-visible:border-red-400'
+                              : 'border-white/20 focus-visible:border-[#fb784b]'
+                          }`}
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="font-mono text-[10px] text-zinc-300 tabular-nums">
+                          {cat.trunkStart != null && cat.trunkEnd != null
+                            ? `${cat.trunkStart}–${cat.trunkEnd}`
+                            : '—'}
+                        </span>
+                        {size != null && (
+                          <div className="flex items-center gap-1">
+                            <div className="hidden h-1 w-6 overflow-hidden rounded-full bg-white/10 @min-[220px]:block">
+                              <div
+                                className={`h-full rounded-full ${overCapacity ? 'bg-amber-400' : 'bg-[#F15A24]'}`}
+                                style={{ width: `${assignPct}%` }}
+                              />
+                            </div>
+                            <span className="text-[10px] text-zinc-400 tabular-nums">
+                              {assigned}/{size}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {totalCats > 6 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllCategories((prev) => !prev)}
+                  className="flex h-[40px] w-full items-center justify-center text-xs font-semibold text-[#fb784b] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+                >
+                  {showAllCategories ? 'Show fewer' : `Show all (${totalCats})`}
+                </button>
+              )}
+            </div>
+          );
+        })()}
+      </div>
     </article>
   );
 }
@@ -1182,8 +1126,9 @@ export function AssignTrunkNumberPage() {
       setEditingById((prev) => ({ ...prev, [updatedComp.id]: false }));
       setStatusById((prev) => ({
         ...prev,
-        [competition.id]: { success: res.message || 'Saved.' },
+        [competition.id]: null,
       }));
+      setNotice(res.message || `Saved ${updatedComp.name} ranges.`);
     } catch (err) {
       setStatusById((prev) => ({
         ...prev,
