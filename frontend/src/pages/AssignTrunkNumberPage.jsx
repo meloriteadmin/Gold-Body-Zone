@@ -283,10 +283,6 @@ function CompetitionRangeCard({
   const saveReason = getSaveDisabledReason(draft, analysis, dirty);
 
   const mainSize = analysis.main.valid && analysis.main.size != null ? analysis.main.size : null;
-  const allocatedPct =
-    mainSize && mainSize > 0
-      ? Math.min(100, Math.round((analysis.allocatedCount / mainSize) * 100))
-      : 0;
 
   const mainError = !analysis.main.valid
     ? analysis.main.error
@@ -473,22 +469,10 @@ function CompetitionRangeCard({
             )}
           </div>
 
-          <div
-            aria-hidden={isEditing}
-            className={`mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10 ${isEditing ? 'invisible' : ''}`}
-          >
-            <div
-              className="h-full rounded-full bg-[#F15A24] transition-all"
-              style={{
-                width: `${mainSize != null ? (hasCategories ? allocatedPct : 100) : 0}%`,
-              }}
-            />
-          </div>
-
           {/* Fixed-height single-line caption (doubles as inline error/warning line) */}
           <p
             title={firstError || firstWarning || undefined}
-            className={`mt-1.5 h-4 truncate text-[11px] leading-4 tabular-nums ${
+            className={`mt-2 h-4 truncate text-[11px] leading-4 tabular-nums ${
               firstError
                 ? 'font-medium text-red-300'
                 : firstWarning
