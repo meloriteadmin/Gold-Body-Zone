@@ -4,8 +4,6 @@ import {
   AlertTriangle,
   CalendarDays,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -217,12 +215,12 @@ function sortByEventDate(list) {
 
 function CardsSkeleton() {
   return (
-    <div className="flex gap-5 overflow-hidden py-1" aria-busy="true" aria-label="Loading competitions">
-      {[1, 2, 3, 4].map((n) => (
-        <div key={n} className="w-[86vw] shrink-0 sm:w-[460px] sm:min-w-[380px]">
-          <AdminSkeletonCard rows={4} />
-        </div>
-      ))}
+    <div className="@container" aria-busy="true" aria-label="Loading competitions">
+      <div className="grid grid-cols-1 gap-4 sm:gap-5 @min-[760px]:grid-cols-2 @min-[1200px]:grid-cols-3 @min-[1600px]:grid-cols-4">
+        {[1, 2, 3, 4].map((n) => (
+          <AdminSkeletonCard key={n} rows={4} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -244,6 +242,7 @@ function CompetitionRangeCard({
   onSave,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [showAllCategories, setShowAllCategories] = useState(false);
   const menuRef = useRef(null);
 
   useEffect(() => {
@@ -286,7 +285,7 @@ function CompetitionRangeCard({
 
   return (
     <article
-      className={`flex h-full min-w-0 flex-col rounded-xl border p-4 transition-all ${
+      className={`flex h-full min-w-0 flex-col rounded-xl border p-4 transition-colors sm:p-5 ${
         highlighted
           ? 'border-[#F15A24] bg-[#F15A24]/[0.06] ring-2 ring-[#F15A24]/50'
           : 'border-white/10 bg-[#1a1a1a]'
@@ -311,7 +310,7 @@ function CompetitionRangeCard({
           <div className="flex items-center justify-between gap-2">
             <h3
               title={competition.name}
-              className={`truncate font-display text-xl leading-none font-bold tracking-wide text-white uppercase ${canOpenPanel ? 'transition-colors hover:text-[#fb784b]' : ''}`}
+              className={`truncate font-display text-[22px] leading-tight font-bold tracking-wide text-white uppercase ${canOpenPanel ? 'transition-colors hover:text-[#fb784b]' : ''}`}
             >
               {competition.name}
             </h3>
@@ -423,7 +422,7 @@ function CompetitionRangeCard({
             <div className="space-y-1.5 rounded-lg border border-white/[0.08] bg-[#141414] px-3 py-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-zinc-300">Trunk range</span>
-                <div className="flex items-center gap-2">
+                <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
                   <input
                     type="text"
                     inputMode="numeric"
@@ -431,9 +430,9 @@ function CompetitionRangeCard({
                     value={draft.start}
                     onChange={(e) => onChangeMain('start', e.target.value)}
                     placeholder="From"
-                    className="h-11 w-24 rounded-lg border border-white/15 bg-[#0f0f0f] px-2.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                    className="h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-2.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums sm:w-20 sm:flex-none"
                   />
-                  <span className="text-xs text-zinc-500">to</span>
+                  <span className="shrink-0 text-xs text-zinc-500">to</span>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -441,7 +440,7 @@ function CompetitionRangeCard({
                     value={draft.end}
                     onChange={(e) => onChangeMain('end', e.target.value)}
                     placeholder="To"
-                    className="h-11 w-24 rounded-lg border border-white/15 bg-[#0f0f0f] px-2.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                    className="h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-2.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums sm:w-20 sm:flex-none"
                   />
                 </div>
               </div>
@@ -455,7 +454,7 @@ function CompetitionRangeCard({
             </div>
           ) : (
             <div className="pb-3">
-              <p className="font-display text-2xl leading-none font-extrabold tracking-tight text-white tabular-nums">
+              <p className="font-display text-[30px] leading-none font-extrabold tracking-tight text-white tabular-nums">
                 {competition.trunkStart} – {competition.trunkEnd}
               </p>
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
@@ -472,87 +471,104 @@ function CompetitionRangeCard({
             </div>
           )}
 
-          {hasCategories && (
-            <div className="mt-2 max-h-[420px] flex-1 divide-y divide-white/[0.06] overflow-y-auto border-t border-white/[0.08] pr-1 [scrollbar-color:#3f3f46_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-zinc-700 [&::-webkit-scrollbar-track]:bg-transparent">
-              {analysis.parsedCategories.map(({ cat, parsed }) => {
-                const catDraft = draft.categories[cat.id] || { start: '', end: '' };
-                const size = parsed?.valid && parsed.size != null ? parsed.size : null;
-                const assigned = cat.assignedCount || 0;
-                const overCapacity = size != null && cat.paidCount > size;
-                const assignPct = size && size > 0 ? Math.min(100, Math.round((assigned / size) * 100)) : 0;
+          {hasCategories && (() => {
+            const totalCats = analysis.parsedCategories.length;
+            const visibleCats =
+              showAllCategories || isEditing || totalCats <= 6
+                ? analysis.parsedCategories
+                : analysis.parsedCategories.slice(0, 6);
 
-                return (
-                  <div
-                    key={cat.id}
-                    className={`space-y-2 py-3 text-xs transition-colors ${
-                      overCapacity ? 'rounded-lg bg-amber-500/10 px-2.5' : 'hover:bg-white/[0.02]'
-                    }`}
-                  >
-                    {/* Line 1: category name & paid count */}
-                    <div className="flex items-center justify-between gap-2">
-                      <span title={cat.name} className="truncate font-semibold text-white">
-                        {cat.name}
-                      </span>
-                      <span className={`shrink-0 text-[11px] tabular-nums ${overCapacity ? 'font-semibold text-amber-300' : 'text-zinc-400'}`}>
-                        {cat.paidCount} paid
-                      </span>
-                    </div>
+            return (
+              <div className="mt-2 flex-1 divide-y divide-white/[0.06] border-t border-white/[0.08]">
+                {visibleCats.map(({ cat, parsed }) => {
+                  const catDraft = draft.categories[cat.id] || { start: '', end: '' };
+                  const size = parsed?.valid && parsed.size != null ? parsed.size : null;
+                  const assigned = cat.assignedCount || 0;
+                  const overCapacity = size != null && cat.paidCount > size;
+                  const assignPct = size && size > 0 ? Math.min(100, Math.round((assigned / size) * 100)) : 0;
 
-                    {/* Line 2: range / inputs left, assigned bar & count right */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      {isEditing ? (
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            aria-label={`${cat.name} From`}
-                            value={catDraft.start}
-                            onChange={(e) => onChangeCategory(cat.id, 'start', e.target.value)}
-                            placeholder="From"
-                            className="h-11 w-[74px] rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
-                          />
-                          <span className="text-zinc-500">–</span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            aria-label={`${cat.name} To`}
-                            value={catDraft.end}
-                            onChange={(e) => onChangeCategory(cat.id, 'end', e.target.value)}
-                            placeholder="To"
-                            className="h-11 w-[74px] rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
-                          />
-                        </div>
-                      ) : (
-                        <span className="font-mono text-xs font-semibold text-zinc-200 tabular-nums">
-                          {cat.trunkStart != null && cat.trunkEnd != null
-                            ? `${cat.trunkStart} – ${cat.trunkEnd}`
-                            : '—'}
+                  return (
+                    <div
+                      key={cat.id}
+                      className={`space-y-1.5 py-2.5 text-xs transition-colors ${
+                        overCapacity ? 'rounded-lg bg-amber-500/10 px-2' : 'hover:bg-white/[0.02]'
+                      }`}
+                    >
+                      {/* Line 1: category name & paid count */}
+                      <div className="flex items-center justify-between gap-2">
+                        <span title={cat.name} className="truncate font-semibold text-white">
+                          {cat.name}
                         </span>
-                      )}
+                        <span className={`shrink-0 text-[11px] tabular-nums ${overCapacity ? 'font-semibold text-amber-300' : 'text-zinc-400'}`}>
+                          {cat.paidCount} paid
+                        </span>
+                      </div>
 
-                      <div className="w-[132px] shrink-0 text-right">
-                        {size != null ? (
-                          <>
-                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                              <div
-                                className={`h-full rounded-full ${overCapacity ? 'bg-amber-400' : 'bg-[#F15A24]'}`}
-                                style={{ width: `${assignPct}%` }}
-                              />
-                            </div>
-                            <p className="mt-1 text-[11px] text-zinc-400 tabular-nums">
-                              {assigned} / {size} assigned
-                            </p>
-                          </>
+                      {/* Line 2: range / inputs left, assigned bar & count right */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {isEditing ? (
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              aria-label={`${cat.name} From`}
+                              value={catDraft.start}
+                              onChange={(e) => onChangeCategory(cat.id, 'start', e.target.value)}
+                              placeholder="From"
+                              className="h-11 w-[68px] min-w-0 rounded-lg border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                            />
+                            <span className="shrink-0 text-zinc-500">–</span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              aria-label={`${cat.name} To`}
+                              value={catDraft.end}
+                              onChange={(e) => onChangeCategory(cat.id, 'end', e.target.value)}
+                              placeholder="To"
+                              className="h-11 w-[68px] min-w-0 rounded-lg border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                            />
+                          </div>
                         ) : (
-                          <p className="text-[11px] text-zinc-500">Not set</p>
+                          <span className="font-mono text-xs font-semibold text-zinc-200 tabular-nums">
+                            {cat.trunkStart != null && cat.trunkEnd != null
+                              ? `${cat.trunkStart} – ${cat.trunkEnd}`
+                              : '—'}
+                          </span>
                         )}
+
+                        <div className="w-[120px] shrink-0 text-right">
+                          {size != null ? (
+                            <>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                                <div
+                                  className={`h-full rounded-full ${overCapacity ? 'bg-amber-400' : 'bg-[#F15A24]'}`}
+                                  style={{ width: `${assignPct}%` }}
+                                />
+                              </div>
+                              <p className="mt-1 text-[11px] text-zinc-400 tabular-nums">
+                                {assigned} / {size} assigned
+                              </p>
+                            </>
+                          ) : (
+                            <p className="text-[11px] text-zinc-500">Not set</p>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+                {!isEditing && totalCats > 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCategories((prev) => !prev)}
+                    className="flex min-h-[44px] w-full items-center justify-center text-xs font-semibold text-[#fb784b] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+                  >
+                    {showAllCategories ? 'Show fewer' : `Show all (${totalCats})`}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -989,34 +1005,9 @@ export function AssignTrunkNumberPage() {
   const [panelCompetitionId, setPanelCompetitionId] = useState(null);
   const [panelRefreshKey, setPanelRefreshKey] = useState(0);
   const [highlightedCompId, setHighlightedCompId] = useState(null);
-
-  // Horizontal cards row scroll state
-  const rowRef = useRef(null);
   const cardRefs = useRef(new Map());
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
 
   const query = searchInput.trim().replace(/\s+/g, ' ');
-
-  const updateRowScrollState = useCallback(() => {
-    const el = rowRef.current;
-    if (!el) return;
-    setCanScrollLeft(el.scrollLeft > 4);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-  }, []);
-
-  useEffect(() => {
-    updateRowScrollState();
-    const el = rowRef.current;
-    if (!el) return undefined;
-    const ro = new ResizeObserver(updateRowScrollState);
-    ro.observe(el);
-    window.addEventListener('resize', updateRowScrollState);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', updateRowScrollState);
-    };
-  }, [competitions, loading, updateRowScrollState]);
 
   useEffect(() => {
     if (!highlightedCompId) return undefined;
@@ -1027,15 +1018,9 @@ export function AssignTrunkNumberPage() {
   const scrollCardIntoView = useCallback((compId) => {
     const node = cardRefs.current.get(compId);
     if (node) {
-      node.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      node.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
     }
   }, []);
-
-  const scrollRow = (direction) => {
-    const el = rowRef.current;
-    if (!el) return;
-    el.scrollBy({ left: direction * 480, behavior: 'smooth' });
-  };
 
   const loadRanges = useCallback(async ({ silent = false } = {}) => {
     if (!accessToken) return;
@@ -1372,81 +1357,37 @@ export function AssignTrunkNumberPage() {
       )}
 
       {!loading && !loadError && competitions.length > 0 && (
-        <div className="space-y-2.5">
-          {(canScrollLeft || canScrollRight) && (
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                aria-label="Scroll competitions left"
-                disabled={!canScrollLeft}
-                onClick={() => scrollRow(-1)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-[#171717] text-zinc-200 transition-colors hover:border-[#F15A24] hover:text-[#fb784b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-35"
-              >
-                <ChevronLeft className="size-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Scroll competitions right"
-                disabled={!canScrollRight}
-                onClick={() => scrollRow(1)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-[#171717] text-zinc-200 transition-colors hover:border-[#F15A24] hover:text-[#fb784b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-35"
-              >
-                <ChevronRight className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-          )}
-
-          <div className="relative">
-            {canScrollLeft && (
+        <div className="@container">
+          <div className="grid grid-cols-1 items-stretch gap-4 sm:gap-5 @min-[760px]:grid-cols-2 @min-[1200px]:grid-cols-3 @min-[1600px]:grid-cols-4">
+            {competitions.map((comp) => (
               <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-0 z-10 w-10 bg-gradient-to-r from-[#101010] to-transparent"
-              />
-            )}
-            <div
-              ref={rowRef}
-              onScroll={updateRowScrollState}
-              className="flex snap-x snap-mandatory items-stretch gap-5 overflow-x-auto scroll-smooth pb-3 [scrollbar-color:#3f3f46_#141414] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-zinc-600 hover:[&::-webkit-scrollbar-thumb]:bg-[#F15A24]/70 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-white/5"
-            >
-              {competitions.map((comp) => (
-                <div
-                  key={comp.id}
-                  ref={(node) => {
-                    if (node) cardRefs.current.set(comp.id, node);
-                    else cardRefs.current.delete(comp.id);
-                  }}
-                  className="w-[86vw] shrink-0 snap-start sm:w-[460px] sm:min-w-[380px]"
-                >
-                  <CompetitionRangeCard
-                    competition={comp}
-                    draft={drafts[comp.id] || buildDraft(comp)}
-                    isEditing={Boolean(editingById[comp.id])}
-                    highlighted={highlightedCompId === comp.id}
-                    allCompetitions={competitions}
-                    allDrafts={drafts}
-                    saving={Boolean(savingById[comp.id])}
-                    status={statusById[comp.id]}
-                    onStartEdit={() => {
-                      setEditingById((prev) => ({ ...prev, [comp.id]: true }));
-                      window.requestAnimationFrame(() => scrollCardIntoView(comp.id));
-                    }}
-                    onCancelEdit={() => handleCancelEdit(comp)}
-                    onOpenParticipants={() => setPanelCompetitionId(comp.id)}
-                    onChangeMain={(field, value) => handleMainChange(comp.id, field, value)}
-                    onChangeCategory={(catId, field, value) =>
-                      handleCategoryChange(comp.id, catId, field, value)
-                    }
-                    onSave={() => handleSave(comp)}
-                  />
-                </div>
-              ))}
-            </div>
-            {canScrollRight && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 right-0 z-10 w-10 bg-gradient-to-l from-[#101010] to-transparent"
-              />
-            )}
+                key={comp.id}
+                ref={(node) => {
+                  if (node) cardRefs.current.set(comp.id, node);
+                  else cardRefs.current.delete(comp.id);
+                }}
+                className="min-w-0"
+              >
+                <CompetitionRangeCard
+                  competition={comp}
+                  draft={drafts[comp.id] || buildDraft(comp)}
+                  isEditing={Boolean(editingById[comp.id])}
+                  highlighted={highlightedCompId === comp.id}
+                  allCompetitions={competitions}
+                  allDrafts={drafts}
+                  saving={Boolean(savingById[comp.id])}
+                  status={statusById[comp.id]}
+                  onStartEdit={() => setEditingById((prev) => ({ ...prev, [comp.id]: true }))}
+                  onCancelEdit={() => handleCancelEdit(comp)}
+                  onOpenParticipants={() => setPanelCompetitionId(comp.id)}
+                  onChangeMain={(field, value) => handleMainChange(comp.id, field, value)}
+                  onChangeCategory={(catId, field, value) =>
+                    handleCategoryChange(comp.id, catId, field, value)
+                  }
+                  onSave={() => handleSave(comp)}
+                />
+              </div>
+            ))}
           </div>
         </div>
       )}
