@@ -183,13 +183,30 @@ function needsAgeField(competition) {
 
 function getCardStatus(competition) {
   const hasMain = competition.trunkStart != null && competition.trunkEnd != null;
-  if (!hasMain) return { label: 'Not set up', className: 'border-white/15 bg-white/[0.06] text-zinc-300' };
+  if (!hasMain) {
+    return {
+      label: 'Not set up',
+      shortLabel: 'Setup',
+      dotClass: 'bg-zinc-400',
+      className: 'border-white/15 bg-white/[0.06] text-zinc-300',
+    };
+  }
   const rangeSize = competition.trunkEnd - competition.trunkStart + 1;
   const assigned = competition.assignedCount || 0;
   if (assigned >= rangeSize || competition.capacityWarning) {
-    return { label: 'Range full', className: 'border-amber-500/40 bg-amber-500/15 text-amber-200' };
+    return {
+      label: 'Range full',
+      shortLabel: 'Full',
+      dotClass: 'bg-amber-400',
+      className: 'border-amber-500/40 bg-amber-500/15 text-amber-200',
+    };
   }
-  return { label: 'Ready', className: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300' };
+  return {
+    label: 'Ready',
+    shortLabel: 'Ready',
+    dotClass: 'bg-emerald-400',
+    className: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300',
+  };
 }
 
 function getSaveDisabledReason(draft, analysis, dirty) {
@@ -216,7 +233,7 @@ function sortByEventDate(list) {
 function CardsSkeleton() {
   return (
     <div
-      className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      className="grid grid-cols-1 gap-3 sm:grid-cols-4 lg:gap-4"
       aria-busy="true"
       aria-label="Loading competitions"
     >
@@ -287,14 +304,14 @@ function CompetitionRangeCard({
 
   return (
     <article
-      className={`@container flex h-full min-w-0 flex-col rounded-xl border p-4 transition-colors ${
+      className={`@container flex h-full min-w-0 flex-col rounded-xl border p-3 transition-colors @min-[220px]:p-4 ${
         highlighted
           ? 'border-[#F15A24] bg-[#F15A24]/[0.06] ring-2 ring-[#F15A24]/50'
           : 'border-white/10 bg-[#1a1a1a]'
       }`}
     >
       {/* Header */}
-      <div className="space-y-2.5 border-b border-white/[0.08] pb-3">
+      <div className="space-y-2 border-b border-white/[0.08] pb-2.5 @min-[220px]:space-y-2.5 @min-[220px]:pb-3">
         <div
           role={canOpenPanel ? 'button' : undefined}
           tabIndex={canOpenPanel ? 0 : undefined}
@@ -309,24 +326,33 @@ function CompetitionRangeCard({
           }}
           className={`min-w-0 ${canOpenPanel ? 'cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-[#fb784b]' : 'cursor-default'}`}
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-1.5">
             <h3
               title={competition.name}
-              className={`min-w-0 truncate font-display text-[18px] leading-tight font-bold tracking-wide text-white uppercase ${canOpenPanel ? 'transition-colors hover:text-[#fb784b]' : ''}`}
+              className={`min-w-0 truncate font-display text-[16px] leading-tight font-bold tracking-wide text-white uppercase @min-[220px]:text-[18px] ${canOpenPanel ? 'transition-colors hover:text-[#fb784b]' : ''}`}
             >
               {competition.name}
             </h3>
-            <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap ${badge.className}`}>
+            {/* Dot + short word under 220px */}
+            <span
+              className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-zinc-300 @min-[220px]:hidden"
+              title={badge.label}
+            >
+              <span className={`size-1.5 rounded-full ${badge.dotClass}`} aria-hidden="true" />
+              {badge.shortLabel}
+            </span>
+            {/* Full pill at 220px+ */}
+            <span className={`hidden shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap @min-[220px]:inline-flex ${badge.className}`}>
               {badge.label}
             </span>
           </div>
-          <div className="mt-1 flex items-center gap-2.5 truncate text-[11px] text-zinc-400">
-            <span className="inline-flex shrink-0 items-center gap-1">
-              <CalendarDays className="size-3 text-[#fb784b]" aria-hidden="true" />
+          <div className="mt-1 flex flex-col gap-0.5 text-[11px] text-zinc-400 @min-[220px]:flex-row @min-[220px]:items-center @min-[220px]:gap-2.5">
+            <span className="inline-flex shrink-0 items-center gap-1 truncate">
+              <CalendarDays className="size-3 shrink-0 text-[#fb784b]" aria-hidden="true" />
               {competition.eventDate ? formatDate(competition.eventDate) : 'No date'}
             </span>
             <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
-              <Users className="size-3 text-[#fb784b]" aria-hidden="true" />
+              <Users className="size-3 shrink-0 text-[#fb784b]" aria-hidden="true" />
               {competition.paidCount} paid
             </span>
           </div>
@@ -344,7 +370,7 @@ function CompetitionRangeCard({
                   e.stopPropagation();
                   if (canOpenPanel) onOpenParticipants();
                 }}
-                className="flex-1 px-2.5"
+                className="min-h-[44px] min-w-[44px] flex-1 px-2.5"
               >
                 <Users className="size-3.5 shrink-0 text-[#fb784b]" aria-hidden="true" />
                 <span className="hidden @min-[260px]:inline">Participants</span>
@@ -424,7 +450,7 @@ function CompetitionRangeCard({
             <div className="space-y-1.5 rounded-lg border border-white/[0.08] bg-[#141414] px-3 py-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-zinc-300">Trunk range</span>
-                <div className="flex w-full min-w-0 items-center gap-1.5">
+                <div className="flex w-full min-w-0 flex-col gap-1.5 @min-[220px]:flex-row @min-[220px]:items-center">
                   <input
                     type="text"
                     inputMode="numeric"
@@ -432,9 +458,9 @@ function CompetitionRangeCard({
                     value={draft.start}
                     onChange={(e) => onChangeMain('start', e.target.value)}
                     placeholder="From"
-                    className="h-10 w-16 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                    className="h-11 w-full min-w-0 rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums @min-[220px]:flex-1"
                   />
-                  <span className="shrink-0 text-xs text-zinc-500">–</span>
+                  <span className="hidden shrink-0 text-xs text-zinc-500 @min-[220px]:inline">–</span>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -442,21 +468,26 @@ function CompetitionRangeCard({
                     value={draft.end}
                     onChange={(e) => onChangeMain('end', e.target.value)}
                     placeholder="To"
-                    className="h-10 w-16 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                    className="h-11 w-full min-w-0 rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums @min-[220px]:flex-1"
                   />
                 </div>
               </div>
               {mainSize != null && (
                 <p className="text-[11px] text-zinc-400 tabular-nums">
-                  {hasCategories
-                    ? `${analysis.allocatedCount}/${mainSize} allocated`
-                    : `${mainSize} numbers`}
+                  {hasCategories ? (
+                    <>
+                      <span className="@min-[220px]:hidden">{analysis.allocatedCount}/{mainSize}</span>
+                      <span className="hidden @min-[220px]:inline">{analysis.allocatedCount}/{mainSize} allocated</span>
+                    </>
+                  ) : (
+                    `${mainSize} numbers`
+                  )}
                 </p>
               )}
             </div>
           ) : (
             <div className="pb-2.5">
-              <p className="font-display text-[26px] leading-none font-extrabold tracking-tight text-white tabular-nums">
+              <p className="font-display text-[22px] leading-none font-extrabold tracking-tight text-white tabular-nums @min-[220px]:text-[26px]">
                 {competition.trunkStart} – {competition.trunkEnd}
               </p>
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
@@ -466,9 +497,17 @@ function CompetitionRangeCard({
                 />
               </div>
               <p className="mt-1.5 text-[11px] text-zinc-400 tabular-nums">
-                {hasCategories
-                  ? `${analysis.allocatedCount}/${mainSize} allocated`
-                  : `${competition.assignedCount || 0}/${mainSize} assigned`}
+                {hasCategories ? (
+                  <>
+                    <span className="@min-[220px]:hidden">{analysis.allocatedCount}/{mainSize}</span>
+                    <span className="hidden @min-[220px]:inline">{analysis.allocatedCount}/{mainSize} allocated</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="@min-[220px]:hidden">{competition.assignedCount || 0}/{mainSize}</span>
+                    <span className="hidden @min-[220px]:inline">{competition.assignedCount || 0}/{mainSize} assigned</span>
+                  </>
+                )}
               </p>
             </div>
           )}
@@ -507,7 +546,7 @@ function CompetitionRangeCard({
                               {cat.paidCount}
                             </span>
                           </div>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-col gap-1.5 @min-[220px]:flex-row @min-[220px]:items-center">
                             <input
                               type="text"
                               inputMode="numeric"
@@ -515,9 +554,9 @@ function CompetitionRangeCard({
                               value={catDraft.start}
                               onChange={(e) => onChangeCategory(cat.id, 'start', e.target.value)}
                               placeholder="From"
-                              className="h-9 w-16 min-w-0 flex-1 rounded-md border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-[11px] text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                              className="h-11 w-full min-w-0 rounded-md border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums @min-[220px]:flex-1"
                             />
-                            <span className="shrink-0 text-[10px] text-zinc-500">–</span>
+                            <span className="hidden shrink-0 text-[10px] text-zinc-500 @min-[220px]:inline">–</span>
                             <input
                               type="text"
                               inputMode="numeric"
@@ -525,24 +564,24 @@ function CompetitionRangeCard({
                               value={catDraft.end}
                               onChange={(e) => onChangeCategory(cat.id, 'end', e.target.value)}
                               placeholder="To"
-                              className="h-9 w-16 min-w-0 flex-1 rounded-md border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-[11px] text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                              className="h-11 w-full min-w-0 rounded-md border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums @min-[220px]:flex-1"
                             />
                           </div>
                         </div>
                       ) : (
-                        <div className="flex min-h-[24px] items-center justify-between gap-1.5">
+                        <div className="flex min-h-[24px] items-start justify-between gap-1.5 @min-[220px]:items-center">
                           <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-white">
                             {cat.name}
                           </span>
-                          <span className="shrink-0 font-mono text-[10px] text-zinc-300 tabular-nums">
-                            {cat.trunkStart != null && cat.trunkEnd != null
-                              ? `${cat.trunkStart}–${cat.trunkEnd}`
-                              : '—'}
-                          </span>
-                          <div className="flex w-[58px] shrink-0 items-center justify-end gap-1">
-                            {size != null ? (
-                              <>
-                                <div className="h-1 w-6 overflow-hidden rounded-full bg-white/10">
+                          <div className="flex shrink-0 flex-col items-end @min-[220px]:flex-row @min-[220px]:items-center @min-[220px]:gap-1.5">
+                            <span className="font-mono text-[10px] text-zinc-300 tabular-nums">
+                              {cat.trunkStart != null && cat.trunkEnd != null
+                                ? `${cat.trunkStart}–${cat.trunkEnd}`
+                                : '—'}
+                            </span>
+                            {size != null && (
+                              <div className="flex items-center gap-1">
+                                <div className="hidden h-1 w-6 overflow-hidden rounded-full bg-white/10 @min-[220px]:block">
                                   <div
                                     className={`h-full rounded-full ${overCapacity ? 'bg-amber-400' : 'bg-[#F15A24]'}`}
                                     style={{ width: `${assignPct}%` }}
@@ -551,9 +590,7 @@ function CompetitionRangeCard({
                                 <span className="text-[10px] text-zinc-400 tabular-nums">
                                   {assigned}/{size}
                                 </span>
-                              </>
-                            ) : (
-                              <span className="text-[10px] text-zinc-500">—</span>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -607,11 +644,11 @@ function CompetitionRangeCard({
 
       {isEditing && (
         <div className="mt-auto flex flex-col items-end gap-1.5 border-t border-white/[0.08] pt-3">
-          <div className="flex w-full flex-wrap items-center gap-2">
-            <AdminButton variant="secondary" disabled={saving} onClick={onCancelEdit} className="flex-1 px-2.5">
+          <div className="flex w-full flex-col gap-2 @min-[220px]:flex-row @min-[220px]:items-center">
+            <AdminButton variant="secondary" disabled={saving} onClick={onCancelEdit} className="min-h-[44px] w-full @min-[220px]:flex-1 px-2.5">
               Cancel
             </AdminButton>
-            <AdminButton disabled={saving || Boolean(saveReason)} onClick={onSave} className="flex-1 px-2.5">
+            <AdminButton disabled={saving || Boolean(saveReason)} onClick={onSave} className="min-h-[44px] w-full @min-[220px]:flex-1 px-2.5">
               {saving ? (
                 <>
                   <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
@@ -1183,7 +1220,7 @@ export function AssignTrunkNumberPage() {
       {/* Compact top bar: search left + 3 real-data stat chips right */}
       <section className="space-y-3">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="relative w-full max-w-[560px]">
+          <div className="relative w-full lg:max-w-[560px]">
             <Search
               className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#fb784b]"
               aria-hidden="true"
@@ -1361,7 +1398,7 @@ export function AssignTrunkNumberPage() {
       )}
 
       {!loading && !loadError && competitions.length > 0 && (
-        <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-4 lg:gap-4">
           {competitions.map((comp) => (
             <div
               key={comp.id}

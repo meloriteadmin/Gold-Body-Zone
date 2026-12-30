@@ -227,7 +227,7 @@ export function AdminLayout() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/[0.08] bg-[#101010]/90 px-4 py-4 backdrop-blur-md sm:px-6 min-[1440px]:px-8">
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/[0.08] bg-[#101010]/90 px-4 py-4 backdrop-blur-md lg:px-6 min-[1440px]:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -243,7 +243,7 @@ export function AdminLayout() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 min-[1440px]:p-8">
+        <main className="flex-1 p-4 lg:p-6 min-[1440px]:p-8">
           <Outlet />
         </main>
       </div>
