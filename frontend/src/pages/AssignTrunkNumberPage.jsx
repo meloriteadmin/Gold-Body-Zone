@@ -215,12 +215,14 @@ function sortByEventDate(list) {
 
 function CardsSkeleton() {
   return (
-    <div className="@container" aria-busy="true" aria-label="Loading competitions">
-      <div className="grid grid-cols-1 gap-4 sm:gap-5 @min-[760px]:grid-cols-2 @min-[1200px]:grid-cols-3 @min-[1600px]:grid-cols-4">
-        {[1, 2, 3, 4].map((n) => (
-          <AdminSkeletonCard key={n} rows={4} />
-        ))}
-      </div>
+    <div
+      className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      aria-busy="true"
+      aria-label="Loading competitions"
+    >
+      {[1, 2, 3, 4].map((n) => (
+        <AdminSkeletonCard key={n} rows={4} />
+      ))}
     </div>
   );
 }
@@ -285,14 +287,14 @@ function CompetitionRangeCard({
 
   return (
     <article
-      className={`flex h-full min-w-0 flex-col rounded-xl border p-4 transition-colors sm:p-5 ${
+      className={`@container flex h-full min-w-0 flex-col rounded-xl border p-4 transition-colors ${
         highlighted
           ? 'border-[#F15A24] bg-[#F15A24]/[0.06] ring-2 ring-[#F15A24]/50'
           : 'border-white/10 bg-[#1a1a1a]'
       }`}
     >
       {/* Header */}
-      <div className="space-y-3 border-b border-white/[0.08] pb-3">
+      <div className="space-y-2.5 border-b border-white/[0.08] pb-3">
         <div
           role={canOpenPanel ? 'button' : undefined}
           tabIndex={canOpenPanel ? 0 : undefined}
@@ -310,99 +312,99 @@ function CompetitionRangeCard({
           <div className="flex items-center justify-between gap-2">
             <h3
               title={competition.name}
-              className={`truncate font-display text-[22px] leading-tight font-bold tracking-wide text-white uppercase ${canOpenPanel ? 'transition-colors hover:text-[#fb784b]' : ''}`}
+              className={`min-w-0 truncate font-display text-[18px] leading-tight font-bold tracking-wide text-white uppercase ${canOpenPanel ? 'transition-colors hover:text-[#fb784b]' : ''}`}
             >
               {competition.name}
             </h3>
-            <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}>
+            <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap ${badge.className}`}>
               {badge.label}
             </span>
           </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-zinc-400">
-            <span className="inline-flex items-center gap-1">
+          <div className="mt-1 flex items-center gap-2.5 truncate text-[11px] text-zinc-400">
+            <span className="inline-flex shrink-0 items-center gap-1">
               <CalendarDays className="size-3 text-[#fb784b]" aria-hidden="true" />
-              {competition.eventDate ? formatDate(competition.eventDate) : 'Date not set'}
+              {competition.eventDate ? formatDate(competition.eventDate) : 'No date'}
             </span>
-            <span className="inline-flex items-center gap-1 tabular-nums">
+            <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
               <Users className="size-3 text-[#fb784b]" aria-hidden="true" />
               {competition.paidCount} paid
             </span>
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
-          {saved ? (
-            <AdminButton
-              variant="secondary"
-              disabled={!canOpenPanel}
-              title={!canOpenPanel ? 'Save or cancel your changes before viewing participants.' : undefined}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (canOpenPanel) onOpenParticipants();
-              }}
-              className="flex-1 px-3.5"
-            >
-              View participants
-            </AdminButton>
-          ) : (
-            <span className="text-[11px] text-zinc-400">
-              {isEditing ? 'Set range below to begin' : 'Range not configured'}
-            </span>
-          )}
-          {!isEditing && (
-            <div ref={menuRef} className="relative">
-              <button
-                type="button"
-                aria-label={`More actions for ${competition.name}`}
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
+        {(saved || !isEditing) && (
+          <div className="flex items-center gap-2">
+            {saved && (
+              <AdminButton
+                variant="secondary"
+                disabled={!canOpenPanel}
+                aria-label="View participants"
+                title={!canOpenPanel ? 'Save or cancel your changes before viewing participants.' : 'View participants'}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setMenuOpen((prev) => !prev);
+                  if (canOpenPanel) onOpenParticipants();
                 }}
-                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/[0.05] text-zinc-200 transition-colors hover:border-[#fb784b]/60 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+                className="flex-1 px-2.5"
               >
-                <MoreHorizontal className="size-4" aria-hidden="true" />
-              </button>
-              {menuOpen && (
-                <div
-                  role="menu"
-                  className="absolute right-0 z-20 mt-1.5 w-48 overflow-hidden rounded-xl border border-white/15 bg-[#161616] p-1 shadow-2xl"
+                <Users className="size-3.5 shrink-0 text-[#fb784b]" aria-hidden="true" />
+                <span className="hidden @min-[260px]:inline">Participants</span>
+              </AdminButton>
+            )}
+            {!isEditing && (
+              <div ref={menuRef} className="relative ml-auto">
+                <button
+                  type="button"
+                  aria-label={`More actions for ${competition.name}`}
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMenuOpen((prev) => !prev);
+                  }}
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/[0.05] text-zinc-200 transition-colors hover:border-[#fb784b]/60 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMenuOpen(false);
-                      onStartEdit();
-                    }}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+                  <MoreHorizontal className="size-4" aria-hidden="true" />
+                </button>
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 z-20 mt-1.5 w-48 overflow-hidden rounded-xl border border-white/15 bg-[#161616] p-1 shadow-2xl"
                   >
-                    <Pencil className="size-3.5 text-[#fb784b]" aria-hidden="true" />
-                    {saved ? 'Edit ranges' : 'Set up range'}
-                  </button>
-                  {!saved && (
                     <button
                       type="button"
                       role="menuitem"
-                      disabled={!canOpenPanel}
                       onClick={(e) => {
                         e.stopPropagation();
                         setMenuOpen(false);
-                        if (canOpenPanel) onOpenParticipants();
+                        onStartEdit();
                       }}
-                      className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-45"
+                      className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
                     >
-                      <Users className="size-3.5 text-[#fb784b]" aria-hidden="true" />
-                      View participants
+                      <Pencil className="size-3.5 text-[#fb784b]" aria-hidden="true" />
+                      {saved ? 'Edit ranges' : 'Set up range'}
                     </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+                    {!saved && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={!canOpenPanel}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMenuOpen(false);
+                          if (canOpenPanel) onOpenParticipants();
+                        }}
+                        className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Users className="size-3.5 text-[#fb784b]" aria-hidden="true" />
+                        View participants
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Empty state for competitions without any range set yet */}
@@ -422,7 +424,7 @@ function CompetitionRangeCard({
             <div className="space-y-1.5 rounded-lg border border-white/[0.08] bg-[#141414] px-3 py-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-zinc-300">Trunk range</span>
-                <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+                <div className="flex w-full min-w-0 items-center gap-1.5">
                   <input
                     type="text"
                     inputMode="numeric"
@@ -430,9 +432,9 @@ function CompetitionRangeCard({
                     value={draft.start}
                     onChange={(e) => onChangeMain('start', e.target.value)}
                     placeholder="From"
-                    className="h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-2.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums sm:w-20 sm:flex-none"
+                    className="h-10 w-16 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
                   />
-                  <span className="shrink-0 text-xs text-zinc-500">to</span>
+                  <span className="shrink-0 text-xs text-zinc-500">–</span>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -440,21 +442,21 @@ function CompetitionRangeCard({
                     value={draft.end}
                     onChange={(e) => onChangeMain('end', e.target.value)}
                     placeholder="To"
-                    className="h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-2.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums sm:w-20 sm:flex-none"
+                    className="h-10 w-16 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-2 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
                   />
                 </div>
               </div>
               {mainSize != null && (
                 <p className="text-[11px] text-zinc-400 tabular-nums">
                   {hasCategories
-                    ? `${analysis.allocatedCount} of ${mainSize} allocated · ${unallocated} unallocated`
-                    : `${mainSize} numbers in range`}
+                    ? `${analysis.allocatedCount}/${mainSize} allocated`
+                    : `${mainSize} numbers`}
                 </p>
               )}
             </div>
           ) : (
-            <div className="pb-3">
-              <p className="font-display text-[30px] leading-none font-extrabold tracking-tight text-white tabular-nums">
+            <div className="pb-2.5">
+              <p className="font-display text-[26px] leading-none font-extrabold tracking-tight text-white tabular-nums">
                 {competition.trunkStart} – {competition.trunkEnd}
               </p>
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
@@ -465,8 +467,8 @@ function CompetitionRangeCard({
               </div>
               <p className="mt-1.5 text-[11px] text-zinc-400 tabular-nums">
                 {hasCategories
-                  ? `${analysis.allocatedCount} of ${mainSize} allocated · ${unallocated} unallocated`
-                  : `${mainSize} numbers in range · ${competition.assignedCount || 0} assigned`}
+                  ? `${analysis.allocatedCount}/${mainSize} allocated`
+                  : `${competition.assignedCount || 0}/${mainSize} assigned`}
               </p>
             </div>
           )}
@@ -490,24 +492,22 @@ function CompetitionRangeCard({
                   return (
                     <div
                       key={cat.id}
-                      className={`space-y-1.5 py-2.5 text-xs transition-colors ${
-                        overCapacity ? 'rounded-lg bg-amber-500/10 px-2' : 'hover:bg-white/[0.02]'
+                      title={`${cat.name} · ${cat.paidCount} paid`}
+                      className={`min-h-[40px] px-1 py-2 text-xs transition-colors ${
+                        overCapacity ? 'rounded-md bg-amber-500/10 px-1.5' : 'hover:bg-white/[0.02]'
                       }`}
                     >
-                      {/* Line 1: category name & paid count */}
-                      <div className="flex items-center justify-between gap-2">
-                        <span title={cat.name} className="truncate font-semibold text-white">
-                          {cat.name}
-                        </span>
-                        <span className={`shrink-0 text-[11px] tabular-nums ${overCapacity ? 'font-semibold text-amber-300' : 'text-zinc-400'}`}>
-                          {cat.paidCount} paid
-                        </span>
-                      </div>
-
-                      {/* Line 2: range / inputs left, assigned bar & count right */}
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        {isEditing ? (
-                          <div className="flex min-w-0 items-center gap-1.5">
+                      {isEditing ? (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="min-w-0 truncate text-[11px] font-semibold text-white">
+                              {cat.name}
+                            </span>
+                            <span className={`shrink-0 text-[10px] tabular-nums ${overCapacity ? 'font-semibold text-amber-300' : 'text-zinc-500'}`}>
+                              {cat.paidCount}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
                             <input
                               type="text"
                               inputMode="numeric"
@@ -515,9 +515,9 @@ function CompetitionRangeCard({
                               value={catDraft.start}
                               onChange={(e) => onChangeCategory(cat.id, 'start', e.target.value)}
                               placeholder="From"
-                              className="h-11 w-[68px] min-w-0 rounded-lg border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                              className="h-9 w-16 min-w-0 flex-1 rounded-md border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-[11px] text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
                             />
-                            <span className="shrink-0 text-zinc-500">–</span>
+                            <span className="shrink-0 text-[10px] text-zinc-500">–</span>
                             <input
                               type="text"
                               inputMode="numeric"
@@ -525,35 +525,39 @@ function CompetitionRangeCard({
                               value={catDraft.end}
                               onChange={(e) => onChangeCategory(cat.id, 'end', e.target.value)}
                               placeholder="To"
-                              className="h-11 w-[68px] min-w-0 rounded-lg border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-xs text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                              className="h-9 w-16 min-w-0 flex-1 rounded-md border border-white/15 bg-[#0f0f0f] px-1.5 text-center text-[11px] text-white placeholder:text-zinc-500 focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
                             />
                           </div>
-                        ) : (
-                          <span className="font-mono text-xs font-semibold text-zinc-200 tabular-nums">
+                        </div>
+                      ) : (
+                        <div className="flex min-h-[24px] items-center justify-between gap-1.5">
+                          <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-white">
+                            {cat.name}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-zinc-300 tabular-nums">
                             {cat.trunkStart != null && cat.trunkEnd != null
-                              ? `${cat.trunkStart} – ${cat.trunkEnd}`
+                              ? `${cat.trunkStart}–${cat.trunkEnd}`
                               : '—'}
                           </span>
-                        )}
-
-                        <div className="w-[120px] shrink-0 text-right">
-                          {size != null ? (
-                            <>
-                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                                <div
-                                  className={`h-full rounded-full ${overCapacity ? 'bg-amber-400' : 'bg-[#F15A24]'}`}
-                                  style={{ width: `${assignPct}%` }}
-                                />
-                              </div>
-                              <p className="mt-1 text-[11px] text-zinc-400 tabular-nums">
-                                {assigned} / {size} assigned
-                              </p>
-                            </>
-                          ) : (
-                            <p className="text-[11px] text-zinc-500">Not set</p>
-                          )}
+                          <div className="flex w-[58px] shrink-0 items-center justify-end gap-1">
+                            {size != null ? (
+                              <>
+                                <div className="h-1 w-6 overflow-hidden rounded-full bg-white/10">
+                                  <div
+                                    className={`h-full rounded-full ${overCapacity ? 'bg-amber-400' : 'bg-[#F15A24]'}`}
+                                    style={{ width: `${assignPct}%` }}
+                                  />
+                                </div>
+                                <span className="text-[10px] text-zinc-400 tabular-nums">
+                                  {assigned}/{size}
+                                </span>
+                              </>
+                            ) : (
+                              <span className="text-[10px] text-zinc-500">—</span>
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </div>
                   );
                 })}
@@ -603,11 +607,11 @@ function CompetitionRangeCard({
 
       {isEditing && (
         <div className="mt-auto flex flex-col items-end gap-1.5 border-t border-white/[0.08] pt-3">
-          <div className="flex w-full flex-wrap items-center justify-end gap-2">
-            <AdminButton variant="secondary" disabled={saving} onClick={onCancelEdit}>
+          <div className="flex w-full flex-wrap items-center gap-2">
+            <AdminButton variant="secondary" disabled={saving} onClick={onCancelEdit} className="flex-1 px-2.5">
               Cancel
             </AdminButton>
-            <AdminButton disabled={saving || Boolean(saveReason)} onClick={onSave}>
+            <AdminButton disabled={saving || Boolean(saveReason)} onClick={onSave} className="flex-1 px-2.5">
               {saving ? (
                 <>
                   <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
@@ -1357,38 +1361,36 @@ export function AssignTrunkNumberPage() {
       )}
 
       {!loading && !loadError && competitions.length > 0 && (
-        <div className="@container">
-          <div className="grid grid-cols-1 items-stretch gap-4 sm:gap-5 @min-[760px]:grid-cols-2 @min-[1200px]:grid-cols-3 @min-[1600px]:grid-cols-4">
-            {competitions.map((comp) => (
-              <div
-                key={comp.id}
-                ref={(node) => {
-                  if (node) cardRefs.current.set(comp.id, node);
-                  else cardRefs.current.delete(comp.id);
-                }}
-                className="min-w-0"
-              >
-                <CompetitionRangeCard
-                  competition={comp}
-                  draft={drafts[comp.id] || buildDraft(comp)}
-                  isEditing={Boolean(editingById[comp.id])}
-                  highlighted={highlightedCompId === comp.id}
-                  allCompetitions={competitions}
-                  allDrafts={drafts}
-                  saving={Boolean(savingById[comp.id])}
-                  status={statusById[comp.id]}
-                  onStartEdit={() => setEditingById((prev) => ({ ...prev, [comp.id]: true }))}
-                  onCancelEdit={() => handleCancelEdit(comp)}
-                  onOpenParticipants={() => setPanelCompetitionId(comp.id)}
-                  onChangeMain={(field, value) => handleMainChange(comp.id, field, value)}
-                  onChangeCategory={(catId, field, value) =>
-                    handleCategoryChange(comp.id, catId, field, value)
-                  }
-                  onSave={() => handleSave(comp)}
-                />
-              </div>
-            ))}
-          </div>
+        <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {competitions.map((comp) => (
+            <div
+              key={comp.id}
+              ref={(node) => {
+                if (node) cardRefs.current.set(comp.id, node);
+                else cardRefs.current.delete(comp.id);
+              }}
+              className="min-w-0"
+            >
+              <CompetitionRangeCard
+                competition={comp}
+                draft={drafts[comp.id] || buildDraft(comp)}
+                isEditing={Boolean(editingById[comp.id])}
+                highlighted={highlightedCompId === comp.id}
+                allCompetitions={competitions}
+                allDrafts={drafts}
+                saving={Boolean(savingById[comp.id])}
+                status={statusById[comp.id]}
+                onStartEdit={() => setEditingById((prev) => ({ ...prev, [comp.id]: true }))}
+                onCancelEdit={() => handleCancelEdit(comp)}
+                onOpenParticipants={() => setPanelCompetitionId(comp.id)}
+                onChangeMain={(field, value) => handleMainChange(comp.id, field, value)}
+                onChangeCategory={(catId, field, value) =>
+                  handleCategoryChange(comp.id, catId, field, value)
+                }
+                onSave={() => handleSave(comp)}
+              />
+            </div>
+          ))}
         </div>
       )}
 
