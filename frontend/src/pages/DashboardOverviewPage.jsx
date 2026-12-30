@@ -246,7 +246,7 @@ export function DashboardOverviewPage() {
   }).format(new Date());
 
   return (
-    <div className="mx-auto max-w-[90rem] space-y-6">
+    <div className="w-full space-y-6">
       <AdminPageHeader
         description={today}
         actions={

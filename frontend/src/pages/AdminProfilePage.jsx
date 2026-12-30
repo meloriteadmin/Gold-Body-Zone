@@ -11,7 +11,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { AdminButton, AdminToast, humanizeError } from '../components/admin/AdminUi.jsx';
+import { AdminButton, AdminPageHeader, AdminToast, humanizeError } from '../components/admin/AdminUi.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
 import { formatDateTime } from '../utils/formatters.js';
@@ -132,7 +132,8 @@ export function AdminProfilePage() {
     : '—';
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
+    <div className="w-full space-y-6">
+      <AdminPageHeader description="Your account details and password." />
       <section className="rounded-2xl border border-white/10 bg-[#1a1a1a] p-6">
         <div className="flex flex-col gap-5 border-b border-white/[0.08] pb-6 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
@@ -151,24 +152,9 @@ export function AdminProfilePage() {
             </div>
 
             <div>
-              {displayName ? (
-                <h2 className="font-display text-3xl font-extrabold tracking-wide text-white uppercase">
-                  {displayName}
-                </h2>
-              ) : (
-                <div className="flex flex-wrap items-baseline gap-3">
-                  <h2 className="text-xl font-bold text-white">{displayEmail || 'Admin'}</h2>
-                  {!isEditingProfile && (
-                    <button
-                      type="button"
-                      onClick={handleStartEditing}
-                      className="text-xs font-semibold text-[#fb784b] hover:underline"
-                    >
-                      Add your name
-                    </button>
-                  )}
-                </div>
-              )}
+              <h2 className={displayName ? 'font-display text-3xl font-extrabold tracking-wide text-white uppercase' : 'text-xl font-bold text-white'}>
+                {displayName || displayEmail || 'Admin'}
+              </h2>
               {displayName && displayEmail && (
                 <p className="mt-1 flex items-center gap-2 text-xs text-zinc-400">
                   <Mail className="h-3.5 w-3.5 text-[#F15A24]" />

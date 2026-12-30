@@ -17,6 +17,7 @@ import {
   AdminButton,
   AdminConfirmDialog,
   AdminEmptyState,
+  AdminPageHeader,
   AdminSearchBar,
   AdminSkeletonCard,
   AdminStatChip,
@@ -1165,7 +1166,8 @@ export function AssignTrunkNumberPage() {
   const totalAssigned = competitions.reduce((sum, c) => sum + (c.assignedCount || 0), 0);
 
   return (
-    <div className="space-y-6">
+    <div className="w-full space-y-6">
+      <AdminPageHeader description="Set number ranges and assign trunk numbers." />
       {/* Compact top bar: search left + 3 real-data stat chips right */}
       <section className="space-y-3">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">

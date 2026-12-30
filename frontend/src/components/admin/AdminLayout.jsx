@@ -55,6 +55,16 @@ const ROUTE_TITLES = {
   '/admin/profile': 'Admin Profile',
 };
 
+const ROUTE_DESCRIPTIONS = {
+  '/admin': "Today's overview.",
+  '/admin/competitions': 'Completed competitions move to History.',
+  '/admin/payment-verification': 'Verified paid participants.',
+  '/admin/trunk-numbers': 'Set number ranges and assign trunk numbers.',
+  '/admin/history': 'Competitions marked as completed.',
+  '/admin/judge': 'Manage check-in, judges and scoring.',
+  '/admin/profile': 'Your account details and password.',
+};
+
 const SIDEBAR_STORAGE_KEY = 'gbz_sidebar_collapsed';
 
 function readInitialSidebarCollapsed() {
@@ -101,6 +111,11 @@ export function AdminLayout() {
     ? 'Competitions'
     : ROUTE_TITLES[location.pathname] || 'Admin Dashboard';
 
+  const fallbackDescription = location.pathname.startsWith('/admin/competitions/')
+    ? 'Manage competition details, registrations and payments.'
+    : ROUTE_DESCRIPTIONS[location.pathname] || '';
+  const displayedDescription = headerDescription || fallbackDescription;
+
   const handleLogout = async () => {
     await signOut();
     navigate('/admin/login', { replace: true });
@@ -126,10 +141,10 @@ export function AdminLayout() {
           sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-72'
         } ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
-        {/* Brand Header */}
+        {/* Brand Header (exact same h-[84px] as top page header so bottom borders align) */}
         <div
-          className={`flex items-center border-b border-white/[0.08] py-5 ${
-            sidebarCollapsed ? 'justify-between px-4 lg:flex-col lg:gap-2 lg:px-2' : 'justify-between px-5'
+          className={`flex h-[84px] shrink-0 items-center border-b border-white/[0.08] ${
+            sidebarCollapsed ? 'justify-between px-4 lg:flex-col lg:justify-center lg:gap-1.5 lg:px-2' : 'justify-between px-5'
           }`}
         >
           <div className={`flex items-center gap-3 ${sidebarCollapsed ? 'lg:justify-center' : ''}`}>
@@ -232,7 +247,7 @@ export function AdminLayout() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#101010]/90 px-4 py-3.5 backdrop-blur-md lg:px-6 min-[1440px]:px-8">
+        <header className="sticky top-0 z-30 flex min-h-[84px] shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#101010]/90 px-4 py-3 backdrop-blur-md lg:h-[84px] lg:flex-nowrap lg:px-6 min-[1440px]:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -246,19 +261,19 @@ export function AdminLayout() {
               <h1 className="truncate font-display text-2xl leading-tight font-extrabold tracking-wide text-white uppercase sm:text-3xl">
                 {pageTitle}
               </h1>
-              {headerDescription && (
-                <p className="mt-0.5 truncate text-xs text-zinc-400">
-                  {headerDescription}
-                </p>
-              )}
+              <p className="mt-0.5 min-h-4 truncate text-xs leading-4 text-zinc-400">
+                {displayedDescription}
+              </p>
             </div>
           </div>
-          <div ref={setActionsSlot} className="flex flex-wrap items-center gap-2 empty:hidden" />
+          <div ref={setActionsSlot} className="flex shrink-0 flex-wrap items-center gap-2 empty:hidden" />
         </header>
 
         <AdminHeaderContext.Provider value={headerContextValue}>
           <main className="flex-1 p-4 lg:p-6 min-[1440px]:p-8">
-            <Outlet />
+            <div className="mx-auto w-full max-w-[90rem]">
+              <Outlet />
+            </div>
           </main>
         </AdminHeaderContext.Provider>
       </div>

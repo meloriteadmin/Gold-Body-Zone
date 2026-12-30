@@ -168,7 +168,7 @@ export function AdminJudgeHubPage() {
   }
 
   return (
-    <div className="ios-slide-enter mx-auto max-w-7xl space-y-6">
+    <div className="ios-slide-enter w-full space-y-6">
       <AdminPageHeader
         description="Manage check-in, judges and scoring."
         actions={

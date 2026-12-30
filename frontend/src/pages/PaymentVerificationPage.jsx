@@ -120,7 +120,7 @@ export function PaymentVerificationPage() {
   };
 
   return (
-    <div className="mx-auto max-w-[90rem] space-y-6">
+    <div className="w-full space-y-6">
       <AdminPageHeader description="Verified paid participants." />
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">

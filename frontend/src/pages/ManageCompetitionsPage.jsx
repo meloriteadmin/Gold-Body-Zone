@@ -138,7 +138,7 @@ export function ManageCompetitionsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
+    <div className="w-full space-y-6">
       <AdminPageHeader
         description="Completed competitions move to History."
         actions={
