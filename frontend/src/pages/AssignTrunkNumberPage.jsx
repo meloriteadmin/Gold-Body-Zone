@@ -16,7 +16,10 @@ import { Z_INDEX } from '../constants/zIndex.js';
 import {
   AdminButton,
   AdminConfirmDialog,
+  AdminEmptyState,
+  AdminSearchBar,
   AdminSkeletonCard,
+  AdminStatChip,
   AdminToast,
   humanizeError,
 } from '../components/admin/AdminUi.jsx';
@@ -1162,49 +1165,30 @@ export function AssignTrunkNumberPage() {
   const totalAssigned = competitions.reduce((sum, c) => sum + (c.assignedCount || 0), 0);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Compact top bar: search left + 3 real-data stat chips right */}
       <section className="space-y-3">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="relative w-full lg:max-w-[560px]">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#fb784b]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              maxLength={120}
-              autoComplete="off"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search participant by name, phone or registration code"
-              className="h-11 w-full rounded-xl border border-white/15 bg-[#171717] pr-10 pl-10 text-sm text-white placeholder:text-zinc-400 focus-visible:border-[#fb784b] focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput('')}
-                aria-label="Clear participant search"
-                className="absolute top-1/2 right-1 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            )}
-          </div>
+          <AdminSearchBar
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            onClear={() => setSearchInput('')}
+            ariaLabel="Search participants"
+            placeholder="Search participant by name, phone or registration code"
+          />
 
           {!loading && !loadError && (
-            <div className="flex flex-wrap items-center gap-2 text-xs font-medium tabular-nums">
-              <span className="rounded-full border border-white/10 bg-[#171717] px-3 py-1.5 text-zinc-300">
-                <strong className="font-semibold text-white">{competitions.length}</strong>{' '}
-                competition{competitions.length === 1 ? '' : 's'}
-              </span>
-              <span className="rounded-full border border-white/10 bg-[#171717] px-3 py-1.5 text-zinc-300">
-                <strong className="font-semibold text-white">{totalPaid}</strong> paid
-              </span>
-              <span className="rounded-full border border-white/10 bg-[#171717] px-3 py-1.5 text-zinc-300">
-                <strong className="font-semibold text-[#fb784b]">{totalAssigned}</strong>{' '}
-                number{totalAssigned === 1 ? '' : 's'} assigned
-              </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <AdminStatChip
+                value={competitions.length}
+                label={competitions.length === 1 ? 'competition' : 'competitions'}
+              />
+              <AdminStatChip value={totalPaid} label="paid" />
+              <AdminStatChip
+                value={totalAssigned}
+                label={totalAssigned === 1 ? 'number assigned' : 'numbers assigned'}
+                accent
+              />
             </div>
           )}
         </div>
@@ -1331,16 +1315,17 @@ export function AssignTrunkNumberPage() {
       )}
 
       {!loading && !loadError && competitions.length === 0 && (
-        <div role="status" className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#171717] px-6 py-12 text-center">
-          <p className="text-base font-semibold text-white">No active competitions</p>
-          <p className="mt-1.5 max-w-sm text-xs text-zinc-400">
-            Active competitions will appear here once they are published or open for registration.
-          </p>
-          <AdminButton variant="secondary" onClick={() => loadRanges()} className="mt-4">
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            Refresh
-          </AdminButton>
-        </div>
+        <AdminEmptyState
+          icon={Users}
+          title="No active competitions"
+          description="Active competitions will appear here once they are published or open for registration."
+          action={
+            <AdminButton variant="secondary" onClick={() => loadRanges()}>
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              Refresh
+            </AdminButton>
+          }
+        />
       )}
 
       {!loading && !loadError && competitions.length > 0 && (

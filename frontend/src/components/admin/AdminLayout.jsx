@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   BadgeCheck,
@@ -18,6 +18,7 @@ import {
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useAdminInactivity } from '../../hooks/useAdminInactivity.js';
 import { AdminSessionWarningModal } from './AdminSessionWarningModal.jsx';
+import { AdminHeaderContext } from './AdminUi.jsx';
 
 const NAV_ITEMS = [
   { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -70,9 +71,16 @@ function readInitialSidebarCollapsed() {
 export function AdminLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readInitialSidebarCollapsed);
+  const [headerDescription, setHeaderDescription] = useState('');
+  const [actionsSlot, setActionsSlot] = useState(null);
   const { signOut } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+
+  const headerContextValue = useMemo(
+    () => ({ setHeaderDescription, actionsSlot }),
+    [actionsSlot]
+  );
 
   const toggleSidebar = () => {
     setSidebarCollapsed((prev) => {
@@ -114,7 +122,7 @@ export function AdminLayout() {
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-white/[0.08] bg-[#171717] transition-all duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex h-screen w-72 shrink-0 flex-col border-r border-white/[0.08] bg-[#171717] transition-all duration-200 lg:sticky lg:top-0 lg:translate-x-0 ${
           sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-72'
         } ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
@@ -163,7 +171,7 @@ export function AdminLayout() {
         </div>
 
         <nav
-          className={`flex-1 space-y-1.5 py-6 ${sidebarCollapsed ? 'px-4 lg:px-2.5' : 'px-4'}`}
+          className={`min-h-0 flex-1 space-y-1.5 overflow-y-auto py-4 ${sidebarCollapsed ? 'px-4 lg:px-2.5' : 'px-4'}`}
           aria-label="Admin Navigation"
         >
           {NAV_ITEMS.map((item) => {
@@ -224,25 +232,35 @@ export function AdminLayout() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/[0.08] bg-[#101010]/90 px-4 py-4 backdrop-blur-md lg:px-6 min-[1440px]:px-8">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#101010]/90 px-4 py-3.5 backdrop-blur-md lg:px-6 min-[1440px]:px-8">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 bg-[#222222] text-white lg:hidden"
+              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#222222] text-white lg:hidden"
               aria-label="Open navigation"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <h1 className="font-display text-2xl font-extrabold tracking-wide text-white uppercase sm:text-3xl">
-              {pageTitle}
-            </h1>
+            <div className="min-w-0">
+              <h1 className="truncate font-display text-2xl leading-tight font-extrabold tracking-wide text-white uppercase sm:text-3xl">
+                {pageTitle}
+              </h1>
+              {headerDescription && (
+                <p className="mt-0.5 truncate text-xs text-zinc-400">
+                  {headerDescription}
+                </p>
+              )}
+            </div>
           </div>
+          <div ref={setActionsSlot} className="flex flex-wrap items-center gap-2 empty:hidden" />
         </header>
 
-        <main className="flex-1 p-4 lg:p-6 min-[1440px]:p-8">
-          <Outlet />
-        </main>
+        <AdminHeaderContext.Provider value={headerContextValue}>
+          <main className="flex-1 p-4 lg:p-6 min-[1440px]:p-8">
+            <Outlet />
+          </main>
+        </AdminHeaderContext.Provider>
       </div>
     </div>
   );

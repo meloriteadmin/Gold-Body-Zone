@@ -1,7 +1,140 @@
-import { useEffect, useRef } from 'react';
+import { createContext, useContext, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Search, X } from 'lucide-react';
 import { Z_INDEX } from '../../constants/zIndex.js';
+
+export const AdminHeaderContext = createContext({
+  setHeaderDescription: () => {},
+  actionsSlot: null,
+});
+
+/**
+ * Sets the single top-bar description line and portals page actions to the right of the header.
+ */
+export function AdminPageHeader({ description = '', actions = null }) {
+  const { setHeaderDescription, actionsSlot } = useContext(AdminHeaderContext);
+
+  useEffect(() => {
+    setHeaderDescription(description || '');
+    return () => setHeaderDescription('');
+  }, [description, setHeaderDescription]);
+
+  if (!actions || !actionsSlot) return null;
+  return createPortal(actions, actionsSlot);
+}
+
+/**
+ * Shared 48px search bar used across all admin pages and modals.
+ */
+export function AdminSearchBar({
+  id,
+  value,
+  onChange,
+  placeholder = 'Search',
+  ariaLabel,
+  onClear,
+  maxLength = 120,
+  className = '',
+}) {
+  return (
+    <div className={`relative w-full max-w-[640px] ${className}`}>
+      <Search
+        className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-zinc-400"
+        aria-hidden="true"
+      />
+      <input
+        id={id}
+        type="search"
+        maxLength={maxLength}
+        autoComplete="off"
+        aria-label={ariaLabel || placeholder}
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
+        className="h-12 w-full rounded-xl border border-white/15 bg-[#171717] pr-11 pl-11 text-sm text-white placeholder:text-zinc-400 transition-colors focus:border-[#F15A24] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/40 [&::-webkit-search-cancel-button]:hidden"
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={onClear}
+          aria-label="Clear search"
+          className="absolute top-1/2 right-1.5 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+        >
+          <X className="size-4" aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Neutral pill stat chip with bold tabular number.
+ */
+export function AdminStatChip({ value, label, accent = false, className = '' }) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-[#171717] px-3 py-1.5 text-xs font-medium text-zinc-300 tabular-nums ${className}`}
+    >
+      <strong className={`font-bold ${accent ? 'text-[#fb784b]' : 'text-white'}`}>
+        {value}
+      </strong>
+      <span>{label}</span>
+    </span>
+  );
+}
+
+const BADGE_TONES = {
+  green: {
+    pill: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+    dot: 'bg-emerald-400',
+  },
+  grey: {
+    pill: 'border-white/15 bg-white/[0.06] text-zinc-300',
+    dot: 'bg-zinc-400',
+  },
+  amber: {
+    pill: 'border-amber-500/35 bg-amber-500/10 text-amber-200',
+    dot: 'bg-amber-400',
+  },
+  red: {
+    pill: 'border-red-500/35 bg-red-500/10 text-red-200',
+    dot: 'bg-red-400',
+  },
+};
+
+/**
+ * Consistent sentence-case status badge: small pill, coloured dot + text.
+ */
+export function AdminStatusBadge({ tone = 'grey', children, className = '' }) {
+  const styles = BADGE_TONES[tone] || BADGE_TONES.grey;
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${styles.pill} ${className}`}
+    >
+      <span className={`size-1.5 rounded-full ${styles.dot}`} aria-hidden="true" />
+      <span>{children}</span>
+    </span>
+  );
+}
+
+/**
+ * Consistent empty state for all "no results" and "nothing yet" screens.
+ */
+export function AdminEmptyState({ icon: Icon, title, description, action = null, className = '' }) {
+  return (
+    <div
+      role="status"
+      className={`flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#171717] px-6 py-12 text-center ${className}`}
+    >
+      {Icon && <Icon className="mb-3 h-8 w-8 text-zinc-500" aria-hidden="true" />}
+      <p className="text-base font-semibold text-white">{title}</p>
+      {description && (
+        <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-zinc-400">{description}</p>
+      )}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
 
 /**
  * Converts raw Prisma / PostgreSQL / network error strings into plain language.

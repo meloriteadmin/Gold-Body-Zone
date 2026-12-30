@@ -3,17 +3,20 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  BadgeCheck,
   RefreshCw,
-  Search,
-  X,
 } from 'lucide-react';
 import {
   AdminButton,
+  AdminEmptyState,
+  AdminPageHeader,
+  AdminSearchBar,
   AdminSkeletonCard,
+  AdminStatChip,
+  AdminStatusBadge,
   humanizeError,
 } from '../components/admin/AdminUi.jsx';
 import { HighlightedText } from '../components/common/HighlightedText.jsx';
-import { StatusBadge } from '../components/common/StatusBadge.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
 import { formatDateTime, formatFee } from '../utils/formatters.js';
@@ -117,52 +120,28 @@ export function PaymentVerificationPage() {
   };
 
   return (
-    <div className="mx-auto max-w-[90rem] space-y-5">
-      <section className="space-y-3">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="relative w-full max-w-2xl">
-            <label htmlFor="payment-verification-search" className="sr-only">
-              Search paid participants
-            </label>
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#fb784b]"
-              aria-hidden="true"
-            />
-            <input
-              id="payment-verification-search"
-              type="search"
-              maxLength={120}
-              autoComplete="off"
-              value={input}
-              onChange={(event) => handleSearchChange(event.target.value)}
-              placeholder="Name, phone, registration code, order ID, or transaction ID"
-              className="h-11 w-full rounded-xl border border-white/15 bg-[#171717] pr-11 pl-10 text-sm text-white placeholder:text-zinc-400 focus-visible:border-[#fb784b] focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
-            />
-            {input && (
-              <button
-                type="button"
-                onClick={() => handleSearchChange('')}
-                aria-label="Clear payment verification search"
-                className="absolute top-1/2 right-1 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            )}
-          </div>
+    <div className="mx-auto max-w-[90rem] space-y-6">
+      <AdminPageHeader description="Verified paid participants." />
 
-          {current && !current.error && (
-            <div className="flex items-center gap-2 text-xs font-medium tabular-nums">
-              <span className="rounded-full border border-white/10 bg-[#171717] px-3.5 py-2 text-zinc-300">
-                <strong className="font-semibold text-white">{pagination.total}</strong>{' '}
-                {query ? 'matching results' : 'paid participants'}
-              </span>
-            </div>
-          )}
-        </div>
-        <p className="text-xs text-zinc-400">
-          Read-only record of verified paid participants across all competitions.
-        </p>
-      </section>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <AdminSearchBar
+          id="payment-verification-search"
+          value={input}
+          onChange={(event) => handleSearchChange(event.target.value)}
+          onClear={() => handleSearchChange('')}
+          ariaLabel="Search paid participants"
+          placeholder="Name, phone, registration code, order ID, or transaction ID"
+        />
+
+        {current && !current.error && (
+          <div className="flex flex-wrap items-center gap-2">
+            <AdminStatChip
+              value={pagination.total}
+              label={query ? 'matching' : 'paid'}
+            />
+          </div>
+        )}
+      </div>
 
       {loading && (
         <div aria-busy="true" aria-label="Loading paid participants" className="grid gap-3 md:grid-cols-2 lg:grid-cols-1">
@@ -186,24 +165,22 @@ export function PaymentVerificationPage() {
       )}
 
       {current && !current.error && registrations.length === 0 && (
-        <div
-          role="status"
-          className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#171717] px-6 py-12 text-center"
-        >
-          <p className="text-base font-semibold text-white">
-            {query ? 'No results found' : 'No paid participants yet'}
-          </p>
-          <p className="mt-1.5 max-w-sm text-xs text-zinc-400">
-            {query
+        <AdminEmptyState
+          icon={BadgeCheck}
+          title={query ? 'No results found' : 'No paid participants yet'}
+          description={
+            query
               ? 'Try checking the spelling, or search by registration code, order ID, or transaction ID.'
-              : 'Verified paid registrations will appear here automatically once payments are confirmed.'}
-          </p>
-          {query && (
-            <AdminButton variant="secondary" onClick={() => handleSearchChange('')} className="mt-4">
-              Clear search
-            </AdminButton>
-          )}
-        </div>
+              : 'Verified paid registrations will appear here automatically once payments are confirmed.'
+          }
+          action={
+            query ? (
+              <AdminButton variant="secondary" onClick={() => handleSearchChange('')}>
+                Clear search
+              </AdminButton>
+            ) : null
+          }
+        />
       )}
 
       {current && !current.error && registrations.length > 0 && (
@@ -219,16 +196,16 @@ export function PaymentVerificationPage() {
           {/* Desktop table */}
           <div className="hidden overflow-x-auto rounded-2xl border border-white/10 bg-[#1a1a1a] lg:block">
             <table className="w-full min-w-[960px] text-left text-sm">
-              <thead className="border-b border-white/10 bg-[#141414] text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+              <thead className="border-b border-white/10 bg-[#141414] text-xs font-semibold text-zinc-400">
                 <tr>
                   <th className="px-4 py-3.5">Participant</th>
                   <th className="px-4 py-3.5">Phone</th>
-                  <th className="px-4 py-3.5">Registration Code</th>
+                  <th className="px-4 py-3.5">Registration code</th>
                   <th className="px-4 py-3.5">Competition</th>
                   <th className="px-4 py-3.5">Amount</th>
                   <th className="px-4 py-3.5">Method</th>
                   <th className="px-4 py-3.5">Transaction ID</th>
-                  <th className="px-4 py-3.5">Paid Date</th>
+                  <th className="px-4 py-3.5">Paid date</th>
                   <th className="px-4 py-3.5">Status</th>
                 </tr>
               </thead>
@@ -273,7 +250,7 @@ export function PaymentVerificationPage() {
                       {getPaidDateLabel(reg)}
                     </td>
                     <td className="px-4 py-3.5">
-                      <StatusBadge variant="paid">Paid</StatusBadge>
+                      <AdminStatusBadge tone="green">Paid</AdminStatusBadge>
                     </td>
                   </tr>
                 ))}
@@ -308,7 +285,7 @@ export function PaymentVerificationPage() {
                       {reg.registrationCode || '—'}
                     </p>
                   </div>
-                  <StatusBadge variant="paid">Paid</StatusBadge>
+                  <AdminStatusBadge tone="green">Paid</AdminStatusBadge>
                 </div>
 
                 <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs">

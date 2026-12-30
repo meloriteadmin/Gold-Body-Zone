@@ -4,14 +4,16 @@ import {
   AlertCircle,
   Plus,
   RefreshCw,
-  Search,
   Trophy,
   UserPlus,
-  X,
 } from 'lucide-react';
 import {
   AdminButton,
+  AdminEmptyState,
+  AdminPageHeader,
+  AdminSearchBar,
   AdminSkeletonCard,
+  AdminStatChip,
   AdminToast,
   humanizeError,
 } from '../components/admin/AdminUi.jsx';
@@ -137,34 +139,30 @@ export function ManageCompetitionsPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
-      {/* Header Bar */}
-      <div className="flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#222222] p-5 sm:flex-row sm:items-center">
-        <div>
-          <p className="text-xs text-[#A1A1AA]">
-            All competitions stay here until you mark them completed. Completed competitions move to History.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <AdminButton
-            variant="secondary"
-            onClick={() => setManualRegistrationOpen(true)}
-            disabled={currentCompetitions.length === 0}
-          >
-            <UserPlus className="h-4 w-4 text-[#F15A24]" aria-hidden="true" />
-            Manual Registration
-          </AdminButton>
-          <AdminButton
-            onClick={() => {
-              setEditingCompetition(null);
-              setModalOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Add Competition</span>
-          </AdminButton>
-        </div>
-      </div>
+      <AdminPageHeader
+        description="Completed competitions move to History."
+        actions={
+          <>
+            <AdminButton
+              variant="secondary"
+              onClick={() => setManualRegistrationOpen(true)}
+              disabled={currentCompetitions.length === 0}
+            >
+              <UserPlus className="h-4 w-4 text-[#F15A24]" aria-hidden="true" />
+              Manual registration
+            </AdminButton>
+            <AdminButton
+              onClick={() => {
+                setEditingCompetition(null);
+                setModalOpen(true);
+              }}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Add competition</span>
+            </AdminButton>
+          </>
+        }
+      />
 
       <AdminToast message={successMsg} onClose={() => setSuccessMsg('')} />
 
@@ -185,26 +183,20 @@ export function ManageCompetitionsPage() {
       )}
 
       {competitions.length > 0 && (
-        <div className="relative block">
-          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Search competitions"
-            placeholder="Search competitions by name, type, or venue"
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <AdminSearchBar
             value={competitionSearch}
             onChange={(event) => setCompetitionSearch(event.target.value)}
-            className="h-11 w-full rounded-xl border border-white/10 bg-[#171717] pr-11 pl-10 text-sm text-white placeholder-zinc-400 focus-visible:border-[#fb784b] focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
+            onClear={() => setCompetitionSearch('')}
+            ariaLabel="Search competitions"
+            placeholder="Search competitions by name, type, or venue"
           />
-          {competitionSearch && (
-            <button
-              type="button"
-              onClick={() => setCompetitionSearch('')}
-              aria-label="Clear competition search"
-              className="absolute top-1/2 right-1 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <AdminStatChip
+              value={visibleCompetitions.length}
+              label={search ? 'matching' : visibleCompetitions.length === 1 ? 'competition' : 'competitions'}
+            />
+          </div>
         </div>
       )}
 
@@ -213,41 +205,39 @@ export function ManageCompetitionsPage() {
           {[1, 2, 3].map((n) => <AdminSkeletonCard key={n} rows={3} />)}
         </div>
       ) : visibleCompetitions.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#222222] px-6 py-16 text-center">
-          <Trophy className="h-10 w-10 text-[#F15A24]" aria-hidden="true" />
-          <h3 className="font-display mt-4 text-2xl font-bold tracking-wide text-white uppercase">
-            {search && competitions.length > 0
-              ? 'No Matching Competitions'
-              : 'No Competitions Yet'}
-          </h3>
-          <p className="mt-1.5 max-w-sm text-xs text-zinc-400">
-            {search && competitions.length > 0
+        <AdminEmptyState
+          icon={Trophy}
+          title={search && competitions.length > 0 ? 'No matching competitions' : 'No competitions yet'}
+          description={
+            search && competitions.length > 0
               ? 'Try another name, type, or venue, or clear your search.'
-              : 'Create your first competition to start accepting registrations.'}
-          </p>
-          {search && competitions.length > 0 ? (
-            <AdminButton variant="secondary" onClick={() => setCompetitionSearch('')} className="mt-4">
-              Clear search
-            </AdminButton>
-          ) : (
-            <AdminButton
-              onClick={() => {
-                setEditingCompetition(null);
-                setModalOpen(true);
-              }}
-              className="mt-4"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Add Competition
-            </AdminButton>
-          )}
-        </div>
+              : 'Create your first competition to start accepting registrations.'
+          }
+          action={
+            search && competitions.length > 0 ? (
+              <AdminButton variant="secondary" onClick={() => setCompetitionSearch('')}>
+                Clear search
+              </AdminButton>
+            ) : (
+              <AdminButton
+                onClick={() => {
+                  setEditingCompetition(null);
+                  setModalOpen(true);
+                }}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add competition
+              </AdminButton>
+            )
+          }
+        />
       ) : (
-        <div className="space-y-8">
+        <div className="space-y-6">
           {competitionGroups.filter((group) => group.competitions.length > 0).map((group) => (
             <section key={group.title} className="space-y-3">
-              <h3 className="font-display text-lg font-bold tracking-wide text-white uppercase">
-                {group.title} <span className="text-sm text-zinc-500">({group.competitions.length})</span>
+              <h3 className="text-sm font-semibold text-zinc-200">
+                {group.title}{' '}
+                <span className="font-normal text-zinc-400 tabular-nums">({group.competitions.length})</span>
               </h3>
               <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
                 {group.competitions.map((comp) => (

@@ -5,8 +5,13 @@ import {
   ChevronRight, ClipboardList, Gavel, HardDrive, Images, IndianRupee,
   Plus, RefreshCw, Trophy, Users,
 } from 'lucide-react';
-import { AdminButton, AdminSkeletonCard, humanizeError } from '../components/admin/AdminUi.jsx';
-import { StatusBadge } from '../components/common/StatusBadge.jsx';
+import {
+  AdminButton,
+  AdminPageHeader,
+  AdminSkeletonCard,
+  AdminStatusBadge,
+  humanizeError,
+} from '../components/admin/AdminUi.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
 import { formatDate, formatDateTime } from '../utils/formatters.js';
@@ -23,13 +28,13 @@ const eventFilters = [
 ];
 
 const eventStatuses = {
-  COMPLETED: ['completed', 'Completed'],
-  LIVE: ['accent', 'Live today'],
-  DRAFT: ['draft', 'Draft'],
-  UNPUBLISHED: ['draft', 'Unpublished'],
-  OPEN: ['published', 'Open for entries'],
-  CLOSING_SOON: ['pending', 'Closing soon'],
-  CLOSED: ['draft', 'Entries closed'],
+  COMPLETED: ['grey', 'Completed'],
+  LIVE: ['amber', 'Live today'],
+  DRAFT: ['grey', 'Draft'],
+  UNPUBLISHED: ['grey', 'Unpublished'],
+  OPEN: ['green', 'Open for entries'],
+  CLOSING_SOON: ['amber', 'Closing soon'],
+  CLOSED: ['grey', 'Entries closed'],
 };
 
 function Panel({ title, icon: Icon, action, children }) {
@@ -108,7 +113,7 @@ function CompetitionOverview({ competitions }) {
                     </p>
                   </div>
                   <div className="col-start-1 row-start-2 sm:col-auto sm:row-auto">
-                    <StatusBadge variant={variant}>{label}</StatusBadge>
+                    <AdminStatusBadge tone={variant}>{label}</AdminStatusBadge>
                   </div>
                   <div className="col-start-2 row-span-2 row-start-1 min-w-16 text-right sm:col-auto sm:row-span-1 sm:row-auto">
                     <p className="text-sm font-bold text-white tabular-nums">
@@ -236,28 +241,25 @@ export function DashboardOverviewPage() {
   }, [loadStorage]);
 
   const stats = dashboard?.stats;
-  const name = adminProfile?.fullName?.trim();
   const today = new Intl.DateTimeFormat('en-IN', {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   }).format(new Date());
 
   return (
-    <div className="mx-auto max-w-[90rem] space-y-5">
-      <section className="flex flex-wrap items-end justify-between gap-5 border-b border-white/10 pb-5">
-        <div>
-          <p className="flex items-center gap-2 text-xs font-semibold text-zinc-400"><CalendarDays className="size-4 text-[#fb784b]" aria-hidden="true" />{today}</p>
-          <h2 className="mt-2 text-4xl leading-none font-bold tracking-wide text-white sm:text-5xl">Event overview</h2>
-          {name && <p className="mt-2 text-sm text-zinc-400">Welcome back, {name}.</p>}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <AdminButton variant="secondary" disabled={loading} onClick={() => { loadDashboard(); loadStorage(); }}>
-            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
-          </AdminButton>
-          <Link to="/admin/competitions?add=1" className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-4 py-2 text-xs font-bold text-white shadow-lg shadow-[#F15A24]/20 hover:brightness-110">
-            <Plus className="size-4" aria-hidden="true" /> Add competition
-          </Link>
-        </div>
-      </section>
+    <div className="mx-auto max-w-[90rem] space-y-6">
+      <AdminPageHeader
+        description={today}
+        actions={
+          <>
+            <AdminButton variant="secondary" disabled={loading} onClick={() => { loadDashboard(); loadStorage(); }}>
+              <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
+            </AdminButton>
+            <Link to="/admin/competitions?add=1" className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-[#F15A24]/20 hover:brightness-110">
+              <Plus className="size-4" aria-hidden="true" /> Add competition
+            </Link>
+          </>
+        }
+      />
 
       {error && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/35 bg-red-500/10 p-4 text-sm text-red-200">

@@ -6,12 +6,11 @@ import {
   CalendarDays,
   Hash,
   Loader2,
-  Search,
   Users,
   X,
 } from 'lucide-react';
 import { Z_INDEX } from '../../constants/zIndex.js';
-import { humanizeError } from './AdminUi.jsx';
+import { AdminSearchBar, AdminStatChip, humanizeError } from './AdminUi.jsx';
 import { HighlightedText } from '../common/HighlightedText.jsx';
 import { apiClient } from '../../lib/apiClient.js';
 import { formatDate } from '../../utils/formatters.js';
@@ -257,13 +256,9 @@ export function CompetitionParticipantsPanel({
                   <strong className="text-white">{counts.total}</strong> paid
                 </span>
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-                <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-emerald-300 tabular-nums">
-                  {counts.assigned} assigned
-                </span>
-                <span className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-zinc-300 tabular-nums">
-                  {counts.unassigned} without trunk number
-                </span>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <AdminStatChip value={counts.assigned} label="assigned" accent />
+                <AdminStatChip value={counts.unassigned} label="without trunk number" />
               </div>
             </div>
 
@@ -319,31 +314,13 @@ export function CompetitionParticipantsPanel({
           </div>
 
           {/* Search input */}
-          <div className="relative mt-3">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#fb784b]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              maxLength={120}
-              autoComplete="off"
-              value={searchInput}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Search name, phone or registration code"
-              className="h-10 w-full rounded-xl border border-white/15 bg-[#111] pr-10 pl-10 text-sm text-white placeholder:text-zinc-400 focus-visible:border-[#fb784b] focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => handleSearchChange('')}
-                aria-label="Clear panel search"
-                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-              >
-                <X className="size-3.5" aria-hidden="true" />
-              </button>
-            )}
-          </div>
+          <AdminSearchBar
+            value={searchInput}
+            onChange={(e) => handleSearchChange(e.target.value)}
+            onClear={() => handleSearchChange('')}
+            placeholder="Search name, phone or registration code"
+            className="mt-3 max-w-none"
+          />
         </header>
 
         {/* Body (only scrolling area; flush on desktop so sticky header sits cleanly at top) */}
