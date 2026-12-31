@@ -46,8 +46,6 @@ export function AdminLoginPage() {
 
     if (!password) {
       errors.password = 'Password is required.';
-    } else if (password.length < 6) {
-      errors.password = 'Password must be at least 6 characters.';
     }
 
     setFieldErrors(errors);
@@ -81,7 +79,7 @@ export function AdminLoginPage() {
   const displayedError = submitError || authError;
 
   return (
-    <div className="relative flex min-h-screen flex-col justify-center overflow-hidden bg-[#101010] px-4 py-12 text-white">
+    <div className="admin-shell relative flex min-h-screen flex-col justify-center overflow-hidden bg-[#101010] px-4 py-12 text-white">
       {/* Subtle Orange/Red Radial Glow */}
       <div className="pointer-events-none absolute inset-x-0 -top-40 h-96 bg-[radial-gradient(ellipse_at_top,_rgba(241,90,36,0.22),_transparent_65%)]" />
 
@@ -148,7 +146,7 @@ export function AdminLoginPage() {
                     }
                   }}
                   placeholder="admin@domain.com"
-                  className="w-full rounded-xl border border-white/10 bg-[#222222] py-3 pr-4 pl-10 text-sm text-white placeholder-zinc-500 transition-colors focus:border-[#F15A24] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#222222] py-3 pr-4 pl-10 text-sm text-white placeholder-zinc-400 transition-colors focus:border-[#F15A24] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
                 />
               </div>
               {fieldErrors.email && (
@@ -179,12 +177,12 @@ export function AdminLoginPage() {
                     }
                   }}
                   placeholder="Enter your password"
-                  className="w-full rounded-xl border border-white/10 bg-[#222222] py-3 pr-11 pl-10 text-sm text-white placeholder-zinc-500 transition-colors focus:border-[#F15A24] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#222222] py-3 pr-12 pl-10 text-sm text-white placeholder-zinc-400 transition-colors focus:border-[#F15A24] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute top-1/2 right-3 -translate-y-1/2 rounded-md p-1 text-[#A1A1AA] transition-colors hover:text-white"
+                  className="absolute top-1/2 right-1 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-[#A1A1AA] transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? (

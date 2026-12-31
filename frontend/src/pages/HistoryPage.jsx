@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  CalendarDays,
   History,
-  Loader2,
+  RefreshCw,
   RotateCcw,
-  Search,
 } from 'lucide-react';
+import {
+  AdminButton,
+  AdminConfirmDialog,
+  AdminEmptyState,
+  AdminPageHeader,
+  AdminSearchBar,
+  AdminSkeletonCard,
+  AdminStatChip,
+  AdminToast,
+  humanizeError,
+} from '../components/admin/AdminUi.jsx';
 import { CompetitionCard } from '../components/admin/CompetitionCard.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
@@ -22,6 +33,8 @@ export function HistoryPage() {
   const [endDate, setEndDate] = useState('');
   const [uploadingId, setUploadingId] = useState('');
   const [success, setSuccess] = useState('');
+  const [restoreTarget, setRestoreTarget] = useState(null);
+  const [restoring, setRestoring] = useState(false);
   useEffect(() => {
     if (!success) return undefined;
     const timer = window.setTimeout(() => setSuccess(''), 3500);
@@ -37,7 +50,7 @@ export function HistoryPage() {
       });
       setCompetitions(res.competitions || []);
     } catch (err) {
-      if (!silent) setError(err.message || 'Failed to load completed competitions.');
+      if (!silent) setError(humanizeError(err.message, 'Failed to load completed competitions.'));
     } finally {
       if (!silent) setLoading(false);
     }
@@ -96,6 +109,19 @@ export function HistoryPage() {
     });
   }, [competitions, typeFilter, startDate, endDate, searchQuery]);
 
+  const hasActiveFilters = Boolean(searchQuery.trim() || typeFilter !== 'ALL' || startDate || endDate);
+
+  const formatDisplayDate = (ymd) => {
+    if (!ymd) return '';
+    const dt = new Date(`${ymd}T00:00:00`);
+    if (Number.isNaN(dt.getTime())) return ymd;
+    return new Intl.DateTimeFormat('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(dt);
+  };
+
   const resetFilters = () => {
     setSearchQuery('');
     setTypeFilter('ALL');
@@ -103,12 +129,20 @@ export function HistoryPage() {
     setEndDate('');
   };
   const restoreCompetition = async (competition) => {
-    if (!window.confirm(`Bring "${competition.name}" back to active competitions?`)) return;
+    setRestoreTarget(competition);
+  };
+  const confirmRestoreCompetition = async () => {
+    if (!restoreTarget) return;
+    setRestoring(true);
     try {
-      await apiClient.toggleCompetitionCompletion(accessToken, competition.id, false);
+      await apiClient.toggleCompetitionCompletion(accessToken, restoreTarget.id, false);
+      setSuccess(`Restored "${restoreTarget.name}" to active competitions.`);
+      setRestoreTarget(null);
       await loadHistory();
     } catch (err) {
-      setError(err.message || 'Could not restore competition.');
+      setError(humanizeError(err.message, 'Could not restore competition.'));
+    } finally {
+      setRestoring(false);
     }
   };
   const uploadHistoryPhotos = async (competition, files) => {
@@ -127,132 +161,128 @@ export function HistoryPage() {
       setSuccess(`${images.length} photo(s) added to ${competition.name}.`);
       await loadHistory();
     } catch (err) {
-      setError(err.message || 'Could not upload photos.');
+      setError(humanizeError(err.message, 'Could not upload photos.'));
     } finally {
       setUploadingId('');
     }
   };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
-      {/* Header Bar */}
-      <div className="flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#222222] p-5 sm:flex-row sm:items-center">
-        <div>
-          <h2 className="font-display text-2xl font-extrabold tracking-wide text-white uppercase">
-            Competition History
-          </h2>
-          <p className="mt-0.5 text-xs text-[#A1A1AA]">
-            Archive of concluded and completed bodybuilding events. Click on any
-            card to view details, registrations, and event photos.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-bold text-emerald-400">
-            {competitions.length} Completed Event(s)
-          </span>
-        </div>
-      </div>
+    <div className="w-full space-y-6">
+      <AdminPageHeader description="Competitions marked as completed." />
 
       {error && (
         <div
           role="alert"
-          className="flex items-center gap-2.5 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-200"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-200"
         >
-          <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
-          <span>{error}</span>
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+          <AdminButton variant="secondary" onClick={() => loadHistory()}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </AdminButton>
         </div>
       )}
-      {success && <div role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-300">{success}</div>}
+      <AdminToast message={success} onClose={() => setSuccess('')} />
 
-      {/* Filter Toolbar */}
-      <div className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#1a1a1a] p-4">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center">
-          {/* Search Box */}
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#A1A1AA]" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by name or venue..."
-              className="h-10 w-full rounded-xl border border-white/10 bg-[#222222] pr-4 pl-10 text-xs text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none"
-            />
-          </div>
+      {/* Search + Event Type + Date Range on one row */}
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <AdminSearchBar
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          onClear={() => setSearchQuery('')}
+          ariaLabel="Search completed competitions"
+          placeholder="Search by name or venue"
+        />
 
-          {/* Event Type Filter */}
+        <div className="flex flex-wrap items-center gap-2">
           <select
+            aria-label="Filter by event type"
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
-            className="h-10 rounded-xl border border-white/10 bg-[#222222] px-3 text-xs font-semibold text-white focus:border-[#F15A24] focus:outline-none"
+            className="h-12 rounded-xl border border-white/15 bg-[#171717] px-3 text-xs font-semibold text-white focus:border-[#F15A24] focus:outline-none"
           >
-            <option value="ALL">All Event Types</option>
+            <option value="ALL">All event types</option>
             <option value="Bodybuilding">Bodybuilding</option>
             <option value="Men's Physique">Men's Physique</option>
             <option value="Masters">Masters</option>
             <option value="Women's Competition">Women's Competition</option>
           </select>
 
-          {/* Reset Filters */}
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#222222] px-4 text-xs font-semibold text-zinc-300 transition-colors hover:text-white"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Reset Filters
-          </button>
-        </div>
-
-        {/* Custom Date Range Row */}
-        <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-3 text-xs text-[#A1A1AA]">
-          <span className="font-semibold uppercase tracking-wider text-[11px] text-zinc-300">
-            Date Range:
-          </span>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px]">From</span>
+          <label className="relative flex h-12 min-w-[136px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#171717] px-3 text-xs text-white transition-colors focus-within:border-[#F15A24] hover:border-white/25">
+            <CalendarDays className="size-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
+            <span className={startDate ? 'tabular-nums text-white' : 'text-zinc-400'}>
+              {startDate ? formatDisplayDate(startDate) : 'From date'}
+            </span>
             <input
+              id="history-date-from"
               type="date"
+              aria-label="From date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
-              className="h-9 rounded-lg border border-white/10 bg-[#222222] px-2.5 text-xs text-white focus:border-[#F15A24] focus:outline-none"
+              className="absolute inset-0 cursor-pointer opacity-0"
             />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px]">To</span>
+          </label>
+
+          <label className="relative flex h-12 min-w-[136px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#171717] px-3 text-xs text-white transition-colors focus-within:border-[#F15A24] hover:border-white/25">
+            <CalendarDays className="size-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
+            <span className={endDate ? 'tabular-nums text-white' : 'text-zinc-400'}>
+              {endDate ? formatDisplayDate(endDate) : 'To date'}
+            </span>
             <input
+              id="history-date-to"
               type="date"
+              aria-label="To date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
-              className="h-9 rounded-lg border border-white/10 bg-[#222222] px-2.5 text-xs text-white focus:border-[#F15A24] focus:outline-none"
+              className="absolute inset-0 cursor-pointer opacity-0"
             />
-          </div>
+          </label>
+
+          {hasActiveFilters && (
+            <AdminButton variant="secondary" onClick={resetFilters} className="h-12">
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Reset filters
+            </AdminButton>
+          )}
+
+          <AdminStatChip value={competitions.length} label="completed" />
         </div>
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-20">
-          <Loader2 className="h-8 w-8 animate-spin text-[#F15A24]" />
+        <div aria-busy="true" aria-label="Loading history" className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3].map((n) => <AdminSkeletonCard key={n} rows={3} />)}
         </div>
       ) : filteredCompetitions.length === 0 ? (
-        <div className="rounded-2xl border border-white/[0.08] bg-[#1a1a1a] p-12 text-center">
-          <History className="mx-auto h-10 w-10 text-zinc-600" />
-          <h3 className="font-display mt-3 text-lg font-bold text-white uppercase">
-            No Completed Competitions
-          </h3>
-          <p className="mt-1 text-sm text-[#A1A1AA]">
-            Only competitions explicitly marked as Completed by an administrator appear in History.
-          </p>
-        </div>
+        <AdminEmptyState
+          icon={History}
+          title={competitions.length > 0 ? 'No matching competitions' : 'No completed competitions'}
+          description={
+            competitions.length > 0
+              ? 'Try changing your search or date filters to see more events.'
+              : 'Only competitions explicitly marked as completed appear in History.'
+          }
+          action={
+            competitions.length > 0 ? (
+              <AdminButton variant="secondary" onClick={resetFilters}>
+                Reset filters
+              </AdminButton>
+            ) : null
+          }
+        />
       ) : (
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
           {filteredCompetitions.map((comp) => (
             <div key={comp.id} className="space-y-2">
               <CompetitionCard competition={comp} />
-              <button type="button" onClick={() => restoreCompetition(comp)} className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-bold text-white hover:border-[#F15A24]">
+              <button type="button" onClick={() => restoreCompetition(comp)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-bold text-white hover:border-[#F15A24]">
                 <RotateCcw className="h-4 w-4" /> Restore to active competitions
               </button>
-              <label className="ml-2 inline-flex cursor-pointer items-center rounded-lg border border-white/10 px-3 py-2 text-xs font-bold text-white hover:border-[#F15A24]">
+              <label className="ml-2 inline-flex min-h-[44px] cursor-pointer items-center rounded-lg border border-white/10 px-3 py-2 text-xs font-bold text-white hover:border-[#F15A24]">
                 {uploadingId === comp.id ? 'Uploading…' : 'Add event photos'}
                 <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only" disabled={Boolean(uploadingId)} onChange={(event) => { uploadHistoryPhotos(comp, event.target.files); event.target.value = ''; }} />
               </label>
@@ -260,6 +290,16 @@ export function HistoryPage() {
           ))}
         </div>
       )}
+      <AdminConfirmDialog
+        isOpen={Boolean(restoreTarget)}
+        title="Restore competition"
+        message={restoreTarget ? `Bring "${restoreTarget.name}" back to active competitions?` : ''}
+        confirmLabel="Restore"
+        tone="primary"
+        busy={restoring}
+        onConfirm={confirmRestoreCompetition}
+        onCancel={() => setRestoreTarget(null)}
+      />
     </div>
   );
 }

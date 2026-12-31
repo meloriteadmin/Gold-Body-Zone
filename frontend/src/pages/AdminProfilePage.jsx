@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
-  CheckCircle2,
   KeyRound,
   Loader2,
   Mail,
@@ -12,6 +11,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { AdminButton, AdminPageHeader, AdminToast, humanizeError } from '../components/admin/AdminUi.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
 import { formatDateTime } from '../utils/formatters.js';
@@ -73,7 +73,7 @@ export function AdminProfilePage() {
       setSuccessMessage('Profile updated successfully.');
       setIsEditingProfile(false);
     } catch (err) {
-      setError(err.message || 'Failed to update admin profile.');
+      setError(humanizeError(err.message, 'Failed to update admin profile.'));
     } finally {
       setSaving(false);
     }
@@ -97,7 +97,7 @@ export function AdminProfilePage() {
       setAdminProfile(res.profile);
       setSuccessMessage('Profile image updated.');
     } catch (err) {
-      setError(err.message || 'Failed to upload profile image.');
+      setError(humanizeError(err.message, 'Failed to upload profile image.'));
     } finally {
       setUploadingAvatar(false);
     }
@@ -115,22 +115,33 @@ export function AdminProfilePage() {
       await changePassword(currentPassword, newPassword);
       navigate('/admin/login', { replace: true });
     } catch (err) {
-      setPasswordError(err.message || 'Could not change password.');
+      setPasswordError(humanizeError(err.message, 'Could not change password.'));
     } finally {
       setChangingPassword(false);
     }
   };
 
+  const displayName = adminProfile?.fullName?.trim() || '';
+  const displayEmail = adminProfile?.email || '';
+  const formattedRole = adminProfile?.role
+    ? adminProfile.role
+        .toLowerCase()
+        .split('_')
+        .map((part, i) => (i === 0 ? part.charAt(0).toUpperCase() + part.slice(1) : part))
+        .join(' ')
+    : '—';
+
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <section className="rounded-2xl border border-white/[0.08] bg-[#222222] p-6">
+    <div className="w-full space-y-6">
+      <AdminPageHeader description="Your account details and password." />
+      <section className="rounded-2xl border border-white/10 bg-[#1a1a1a] p-6">
         <div className="flex flex-col gap-5 border-b border-white/[0.08] pb-6 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
             <div className="relative shrink-0">
               {adminProfile?.avatarUrl ? (
                 <img
                   src={adminProfile.avatarUrl}
-                  alt={adminProfile.fullName || 'Admin profile'}
+                  alt={displayName || displayEmail || 'Admin profile'}
                   className="h-20 w-20 rounded-2xl border border-white/15 object-cover"
                 />
               ) : (
@@ -141,21 +152,23 @@ export function AdminProfilePage() {
             </div>
 
             <div>
-              <h2 className="font-display text-3xl font-extrabold tracking-wide text-white uppercase">
-                {adminProfile?.fullName || 'Not Provided'}
+              <h2 className={displayName ? 'font-display text-3xl font-extrabold tracking-wide text-white uppercase' : 'text-xl font-bold text-white'}>
+                {displayName || displayEmail || 'Admin'}
               </h2>
-              <p className="mt-1 flex items-center gap-2 text-xs text-[#A1A1AA]">
-                <Mail className="h-3.5 w-3.5 text-[#F15A24]" />
-                {adminProfile?.email || 'Not Provided'}
-              </p>
+              {displayName && displayEmail && (
+                <p className="mt-1 flex items-center gap-2 text-xs text-zinc-400">
+                  <Mail className="h-3.5 w-3.5 text-[#F15A24]" />
+                  {displayEmail}
+                </p>
+              )}
 
-              <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-[#171717] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:border-[#F15A24]/50">
+              <label className="mt-3 inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-[#171717] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#F15A24]/50">
                 {uploadingAvatar ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F15A24]" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F15A24]" aria-hidden="true" />
                 ) : (
-                  <Upload className="h-3.5 w-3.5 text-[#F15A24]" />
+                  <Upload className="h-3.5 w-3.5 text-[#F15A24]" aria-hidden="true" />
                 )}
-                {uploadingAvatar ? 'Uploading...' : 'Update Profile Image'}
+                {uploadingAvatar ? 'Uploading…' : 'Update profile image'}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -168,14 +181,10 @@ export function AdminProfilePage() {
           </div>
 
           {!isEditingProfile && (
-            <button
-              type="button"
-              onClick={handleStartEditing}
-              className="inline-flex self-start sm:self-auto items-center gap-2 rounded-xl border border-white/15 bg-[#171717] px-4 py-2 text-xs font-bold tracking-wider text-white uppercase hover:border-[#F15A24] hover:text-[#F15A24]"
-            >
-              <Pencil className="h-3.5 w-3.5 text-[#F15A24]" />
-              Edit Profile
-            </button>
+            <AdminButton variant="secondary" onClick={handleStartEditing} className="self-start sm:self-auto">
+              <Pencil className="h-3.5 w-3.5 text-[#F15A24]" aria-hidden="true" />
+              Edit profile
+            </AdminButton>
           )}
         </div>
 
@@ -184,26 +193,27 @@ export function AdminProfilePage() {
             role="alert"
             className="mt-5 flex items-center gap-2.5 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-200"
           >
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
             <span>{error}</span>
           </div>
         )}
 
-        {successMessage && (
-          <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-200">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span>{successMessage}</span>
-          </div>
-        )}
+        <AdminToast message={successMessage} onClose={() => setSuccessMessage('')} />
 
         {/* Profile Details — Read-Only Mode or Editing Form */}
         {!isEditingProfile ? (
-          <div className="mt-6 rounded-xl border border-white/[0.06] bg-[#171717] p-5">
-            <p className="text-[11px] font-semibold tracking-wider text-[#A1A1AA] uppercase">
-              Full Name
-            </p>
+          <div className="mt-6 rounded-xl border border-white/[0.06] bg-[#141414] p-5">
+            <p className="text-xs font-medium text-zinc-400">Full name</p>
             <p className="mt-1 text-sm font-semibold text-white">
-              {adminProfile?.fullName || 'Not Provided'}
+              {displayName || (
+                <button
+                  type="button"
+                  onClick={handleStartEditing}
+                  className="font-medium text-[#fb784b] hover:underline"
+                >
+                  Add your name
+                </button>
+              )}
             </p>
           </div>
         ) : (
@@ -222,75 +232,53 @@ export function AdminProfilePage() {
                 value={fullNameDraft}
                 onChange={(e) => setFullNameDraft(e.target.value)}
                 placeholder="Enter admin full name"
-                className="w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white placeholder-zinc-400 focus:border-[#F15A24] focus:outline-none"
               />
             </div>
 
             <div className="flex items-center justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleCancelEditing}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-[#A1A1AA] hover:bg-white/5 hover:text-white disabled:opacity-50"
-              >
-                <X className="h-3.5 w-3.5" />
+              <AdminButton variant="secondary" disabled={saving} onClick={handleCancelEditing}>
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
                 Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-5 py-2.5 text-xs font-bold tracking-wider text-white uppercase shadow-lg shadow-[#F15A24]/25 transition-all hover:brightness-110 disabled:opacity-60"
-              >
-                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              </AdminButton>
+              <AdminButton type="submit" disabled={saving}>
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                 Save Changes
-              </button>
+              </AdminButton>
             </div>
           </form>
         )}
       </section>
 
       {/* Account Information */}
-      <section className="rounded-2xl border border-white/[0.08] bg-[#222222] p-6">
+      <section className="rounded-2xl border border-white/10 bg-[#1a1a1a] p-6">
         <div className="flex items-center gap-2 border-b border-white/[0.08] pb-4">
           <ShieldCheck className="h-5 w-5 text-[#F15A24]" />
-          <h3 className="font-display text-xl font-bold tracking-wide text-white uppercase">
-            Account Information
+          <h3 className="text-sm font-semibold text-white">
+            Account information
           </h3>
         </div>
 
-        <dl className="mt-4 grid grid-cols-1 gap-4 text-xs sm:grid-cols-2">
-          <div className="rounded-xl border border-white/[0.06] bg-[#171717] p-4">
-            <dt className="font-semibold tracking-wider text-[#A1A1AA] uppercase">
-              Role
-            </dt>
-            <dd className="mt-1 text-sm font-bold text-white">
-              {adminProfile?.role || 'Not Provided'}
-            </dd>
+        <dl className="mt-4 grid grid-cols-1 gap-4 text-xs sm:grid-cols-3">
+          <div className="rounded-xl border border-white/[0.06] bg-[#141414] p-4">
+            <dt className="font-medium text-zinc-400">Role</dt>
+            <dd className="mt-1 text-sm font-semibold text-white">{formattedRole}</dd>
           </div>
 
-          <div className="rounded-xl border border-white/[0.06] bg-[#171717] p-4">
-            <dt className="font-semibold tracking-wider text-[#A1A1AA] uppercase">
-              Email Address
-            </dt>
-            <dd className="mt-1 text-sm font-semibold text-white">
-              {adminProfile?.email || 'Not Provided'}
-            </dd>
+          <div className="rounded-xl border border-white/[0.06] bg-[#141414] p-4">
+            <dt className="font-medium text-zinc-400">Email address</dt>
+            <dd className="mt-1 text-sm font-semibold text-white">{displayEmail || '—'}</dd>
           </div>
 
-          <div className="rounded-xl border border-white/[0.06] bg-[#171717] p-4">
-            <dt className="font-semibold tracking-wider text-[#A1A1AA] uppercase">
-              Account Created
-            </dt>
-            <dd className="mt-1 text-sm text-white">
-              {formatDateTime(adminProfile?.createdAt)}
-            </dd>
+          <div className="rounded-xl border border-white/[0.06] bg-[#141414] p-4">
+            <dt className="font-medium text-zinc-400">Account created</dt>
+            <dd className="mt-1 text-sm text-white">{formatDateTime(adminProfile?.createdAt)}</dd>
           </div>
-
         </dl>
       </section>
 
       {/* Authenticated password change */}
-      <section className="rounded-2xl border border-white/[0.08] bg-[#222222] p-6">
+      <section className="rounded-2xl border border-white/10 bg-[#1a1a1a] p-6">
         <div className="flex items-center gap-2 border-b border-white/[0.08] pb-4">
           <KeyRound className="h-5 w-5 text-[#F15A24]" />
           <h3 className="font-display text-xl font-bold tracking-wide text-white uppercase">
@@ -299,7 +287,7 @@ export function AdminProfilePage() {
         </div>
 
         <p className="mt-4 text-xs leading-relaxed text-[#A1A1AA]">
-          Enter your current password to change it. If you cannot sign in, an authorized VPS administrator can recover your account locally.
+          Enter your current password to change it. Changing your password will sign you out of this session.
         </p>
 
         {passwordError && (
@@ -313,13 +301,13 @@ export function AdminProfilePage() {
         )}
 
         <form onSubmit={handleChangePassword} className="mt-5 space-y-3">
-          <input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} placeholder="Current password" aria-label="Current password" className="w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
-          <input type="password" autoComplete="new-password" required minLength={12} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="New password (12 or more characters)" aria-label="New password" className="w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
-          <input type="password" autoComplete="new-password" required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Confirm new password" aria-label="Confirm new password" className="w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
+          <input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} placeholder="Current password" aria-label="Current password" className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
+          <input type="password" autoComplete="new-password" required minLength={12} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="New password (12 or more characters)" aria-label="New password" className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
+          <input type="password" autoComplete="new-password" required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Confirm new password" aria-label="Confirm new password" className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#171717] px-4 py-2.5 text-sm text-white" />
           <button
             type="submit"
             disabled={changingPassword}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-5 py-2.5 text-xs font-bold tracking-wider text-white uppercase shadow-lg shadow-[#F15A24]/25 transition-all hover:brightness-110 disabled:opacity-60"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-gradient-to-r from-[#F15A24] to-[#E94B16] px-5 py-2.5 text-xs font-bold tracking-wider text-white uppercase shadow-lg shadow-[#F15A24]/25 transition-all hover:brightness-110 disabled:opacity-60"
           >
             {changingPassword ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

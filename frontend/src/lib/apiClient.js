@@ -440,6 +440,49 @@ export const apiClient = {
   },
 
   // Admin Trunk Numbers
+  fetchTrunkRanges: (token) =>
+    request('/admin/trunk-ranges', { token }),
+  saveCompetitionTrunkRanges: (token, competitionId, payload) =>
+    request(
+      `/admin/competitions/${encodeURIComponent(competitionId)}/trunk-ranges`,
+      {
+        method: 'PUT',
+        token,
+        body: payload,
+      }
+    ),
+  fetchCompetitionParticipants: (token, competitionId, params = {}) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') {
+        query.set(key, String(value));
+      }
+    }
+    const qs = query.toString();
+    return request(
+      `/admin/competitions/${encodeURIComponent(competitionId)}/participants${qs ? `?${qs}` : ''}`,
+      { token }
+    );
+  },
+  searchTrunkParticipants: (token, search) =>
+    request(
+      `/admin/trunk-numbers/participants?search=${encodeURIComponent(search)}`,
+      { token }
+    ),
+  fetchNextFreeTrunkNumber: (token, competitionId, categoryId) =>
+    request(
+      `/admin/trunk-numbers/next-free?competitionId=${encodeURIComponent(competitionId)}&categoryId=${encodeURIComponent(categoryId)}`,
+      { token }
+    ),
+  assignParticipantTrunk: (token, registrationId, payload) =>
+    request(
+      `/admin/trunk-numbers/participants/${encodeURIComponent(registrationId)}`,
+      {
+        method: 'PATCH',
+        token,
+        body: payload,
+      }
+    ),
   fetchCompetitionTrunkNumbers: (token, competitionId) =>
     request(
       `/admin/competitions/${encodeURIComponent(competitionId)}/trunk-numbers`,

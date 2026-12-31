@@ -7,7 +7,94 @@ import {
 } from '../services/trunkNumber.service.js';
 import { HttpError } from '../utils/httpError.js';
 import { REGISTRATION_INCLUDE, serializeRegistration } from '../utils/serializers.js';
-import { setCategoryTrunkRange } from '../services/trunkRange.service.js';
+import {
+  assignParticipantTrunk,
+  listActiveCompetitionTrunkRanges,
+  listCompetitionParticipants,
+  saveCompetitionTrunkRanges,
+  searchTrunkParticipants,
+  setCategoryTrunkRange,
+  suggestNextFreeTrunkNumber,
+} from '../services/trunkRange.service.js';
+
+export async function listCompetitionParticipantsHandler(req, res, next) {
+  try {
+    const data = await listCompetitionParticipants(req.params.id, {
+      categoryId: req.query.categoryId,
+      filter: req.query.filter,
+      search: req.query.search,
+      page: req.query.page,
+      limit: req.query.limit,
+    });
+    res.status(200).json(data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function searchTrunkParticipantsHandler(req, res, next) {
+  try {
+    const search = typeof req.query.search === 'string' ? req.query.search : '';
+    const data = await searchTrunkParticipants(search);
+    res.status(200).json(data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getNextFreeTrunkNumberHandler(req, res, next) {
+  try {
+    const competitionId = typeof req.query.competitionId === 'string' ? req.query.competitionId.trim() : '';
+    const categoryId = typeof req.query.categoryId === 'string' ? req.query.categoryId.trim() : '';
+    if (!competitionId || !categoryId) {
+      throw new HttpError(400, 'competitionId and categoryId are required.');
+    }
+    const data = await suggestNextFreeTrunkNumber(getPrismaClient(), competitionId, categoryId);
+    res.status(200).json(data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function assignParticipantTrunkHandler(req, res, next) {
+  try {
+    const result = await assignParticipantTrunk(req.params.registrationId, req.body || {}, req.admin);
+    const message = result.clearedTrunk
+      ? `Moved ${result.participant.participantName} and cleared previous trunk number.`
+      : result.participant.trunkNumber != null
+        ? `Assigned trunk #${result.participant.trunkNumber} to ${result.participant.participantName}.`
+        : `Saved ${result.participant.participantName}'s details. No trunk number assigned.`;
+    res.status(200).json({
+      success: true,
+      message,
+      ...result,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function listTrunkRangesHandler(_req, res, next) {
+  try {
+    const data = await listActiveCompetitionTrunkRanges();
+    res.status(200).json(data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function saveCompetitionTrunkRangesHandler(req, res, next) {
+  try {
+    const result = await saveCompetitionTrunkRanges(req.params.id, req.body || {});
+    res.status(200).json({
+      success: true,
+      message: `Trunk number ranges saved for ${result.competition.name}.`,
+      ...result,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
 
 export async function setCategoryTrunkRangeHandler(req, res, next) {
   try {

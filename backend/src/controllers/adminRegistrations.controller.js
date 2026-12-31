@@ -21,6 +21,7 @@ import {
   validatePublicRegistration,
   validateRegistrationStatusUpdate,
 } from '../utils/registrationValidation.js';
+import { queryRankedParticipantSearch } from '../services/adminSearch.service.js';
 import { serializeRegistration } from '../utils/serializers.js';
 
 const REGISTRATION_INCLUDE = {
@@ -58,6 +59,174 @@ async function buildRegistrationSummary(prisma, competitionId, source) {
   return { total: count, confirmed: count, paid: count };
 }
 
+function normalizeSearchText(value) {
+  return String(value ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function searchTokens(value) {
+  const normalized = normalizeSearchText(value);
+  return normalized ? normalized.split(' ') : [];
+}
+
+const SEARCH_SYNONYMS = new Map([
+  ['txn', 'transaction'],
+  ['trans', 'transaction'],
+  ['reg', 'registration'],
+  ['mob', 'mobile'],
+  ['phone', 'mobile'],
+]);
+
+function expandedSearchTokens(value) {
+  return searchTokens(value).map((token) => SEARCH_SYNONYMS.get(token) || token);
+}
+
+function characterNgramSimilarity(a, b) {
+  const left = normalizeSearchText(a);
+  const right = normalizeSearchText(b);
+  if (left.length < 3 || right.length < 3) return 0;
+  const grams = (value) => new Set(Array.from({ length: value.length - 2 }, (_, index) => value.slice(index, index + 3)));
+  const leftGrams = grams(left);
+  const rightGrams = grams(right);
+  const intersection = [...leftGrams].filter((gram) => rightGrams.has(gram)).length;
+  return (2 * intersection) / (leftGrams.size + rightGrams.size);
+}
+
+function editDistance(a, b) {
+  const previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      current[j] = Math.min(
+        current[j - 1] + 1,
+        previous[j] + 1,
+        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+    for (let j = 0; j <= b.length; j += 1) previous[j] = current[j];
+  }
+  return previous[b.length];
+}
+
+function soundex(value) {
+  const word = normalizeSearchText(value).replace(/\s+/g, '');
+  if (!word) return '';
+  const first = word[0].toUpperCase();
+  const codes = { b: '1', f: '1', p: '1', v: '1', c: '2', g: '2', j: '2', k: '2', q: '2', s: '2', x: '2', z: '2', d: '3', t: '3', l: '4', m: '5', n: '5', r: '6' };
+  let output = first;
+  let previous = codes[word[0]] || '';
+  for (const character of word.slice(1)) {
+    const code = codes[character] || '';
+    if (code && code !== previous) output += code;
+    previous = code;
+    if (output.length === 4) break;
+  }
+  return output.padEnd(4, '0');
+}
+
+function manualReference(payment) {
+  const confirmation = payment?.manualConfirmation;
+  return confirmation && typeof confirmation === 'object' && !Array.isArray(confirmation)
+    ? confirmation.reference
+    : '';
+}
+
+export function rankPaymentSearchRow(row, rawQuery, corpusStats = null) {
+  const query = normalizeSearchText(rawQuery);
+  const queryTokens = expandedSearchTokens(rawQuery);
+  if (!query || queryTokens.length === 0) return 0;
+
+  const fields = [
+    { value: row.participantName, weight: 5 },
+    { value: row.registrationCode, weight: 4 },
+    { value: row.email, weight: 3 },
+    { value: row.mobileNumber, weight: 3 },
+    { value: row.payment?.cashfreeOrderId, weight: 3 },
+    { value: row.payment?.cashfreePaymentId, weight: 3 },
+    { value: manualReference(row.payment), weight: 3 },
+  ].map((field) => ({ ...field, text: normalizeSearchText(field.value) }));
+
+  const allTokens = fields.flatMap((field) => searchTokens(field.text));
+  const allowedDistance = (token) => token.length <= 2 ? 0 : token.length <= 5 ? 1 : 2;
+  const shortPrefixQuery = queryTokens.length === 1 && queryTokens[0].length <= 2;
+  const nameTokens = searchTokens(row.participantName);
+
+  // One- and two-character queries are intentionally strict: they search the
+  // participant name by token prefix only. This prevents a name such as
+  // "Karan" from appearing because an unrelated email or reference contains
+  // the letter "a".
+  if (shortPrefixQuery && !nameTokens.some((token) => token.startsWith(queryTokens[0]))) return 0;
+
+  // Multi-word queries use AND semantics across the complete participant
+  // profile, as required by the search specification.
+  const everyTokenMatches = queryTokens.every((token) => {
+    if (allTokens.some((candidate) => candidate === token || candidate.startsWith(token))) return true;
+    const distance = allowedDistance(token);
+    return distance > 0 && allTokens.some((candidate) => editDistance(token, candidate) <= distance);
+  });
+  if (!everyTokenMatches) return 0;
+
+  let score = 0;
+  for (const field of fields) {
+    if (!field.text) continue;
+    const tokens = searchTokens(field.text);
+    if (shortPrefixQuery && field.weight !== 5) continue;
+    if (field.text === query) score = Math.max(score, 10 * field.weight);
+    else if (field.text.startsWith(query)) score = Math.max(score, 7 * field.weight);
+    else if (queryTokens.every((token) => tokens.some((candidate) => candidate.startsWith(token)))) {
+      score = Math.max(score, 5 * field.weight);
+    } else if (queryTokens.every((token) => {
+      const distance = allowedDistance(token);
+      return distance > 0 && tokens.some((candidate) => editDistance(token, candidate) <= distance);
+    })) {
+      score = Math.max(score, 2 * field.weight);
+    } else if (field.text.includes(query)) {
+      score = Math.max(score, field.weight);
+    }
+
+    // TF-IDF rewards rare, informative terms and normalizes long fields.
+    if (corpusStats) {
+      const termFrequency = new Map();
+      for (const token of tokens) termFrequency.set(token, (termFrequency.get(token) || 0) + 1);
+      const lexicalScore = queryTokens.reduce((sum, token) => {
+        const tf = termFrequency.get(token) || 0;
+        const documentFrequency = corpusStats.documentFrequency.get(token) || 0;
+        const idf = Math.log((corpusStats.documentCount + 1) / (documentFrequency + 1)) + 1;
+        return sum + (tf / Math.max(1, Math.sqrt(tokens.length))) * idf;
+      }, 0);
+      score += lexicalScore * field.weight;
+    }
+
+    score += characterNgramSimilarity(query, field.text) * field.weight;
+
+    // Phonetic matching is a lower-weight tie breaker for names only.
+    if (field.weight === 5 && queryTokens.length === 1 && soundex(tokens[0]) === soundex(queryTokens[0])) {
+      score = Math.max(score, 2 * field.weight);
+    }
+  }
+  // A multi-word query may intentionally span fields (for example, a name
+  // token plus an organization token). Keep that AND match visible even when
+  // no single field contains every token.
+  if (score === 0 && queryTokens.length > 1) score = 1;
+  return score;
+}
+
+function buildSearchCorpusStats(rows) {
+  const documentFrequency = new Map();
+  for (const row of rows) {
+    const values = [row.participantName, row.email, row.mobileNumber, row.registrationCode,
+      row.payment?.cashfreeOrderId, row.payment?.cashfreePaymentId, manualReference(row.payment)];
+    const uniqueTokens = new Set(values.flatMap((value) => searchTokens(value)));
+    for (const token of uniqueTokens) documentFrequency.set(token, (documentFrequency.get(token) || 0) + 1);
+  }
+  return { documentCount: rows.length, documentFrequency };
+}
+
 export async function listRegistrations(req, res, next) {
   try {
     const prisma = getPrismaClient();
@@ -80,7 +249,16 @@ export async function listRegistrations(req, res, next) {
       typeof req.query.source === 'string'
         ? req.query.source.trim().toUpperCase()
         : '';
-    const sortOrder = req.query.sort === 'oldest' ? 'asc' : 'desc';
+    const sort = typeof req.query.sort === 'string' ? req.query.sort.trim() : '';
+    const orderBy =
+      sort === 'oldest'
+        ? { createdAt: 'asc' }
+        : sort === 'paidAt'
+          ? [
+              { payment: { paidAt: { sort: 'desc', nulls: 'last' } } },
+              { createdAt: 'desc' },
+            ]
+          : { createdAt: 'desc' };
 
     const page = Math.max(1, Number.parseInt(req.query.page || '1', 10) || 1);
     const limit = Math.min(
@@ -89,15 +267,6 @@ export async function listRegistrations(req, res, next) {
     );
 
     const where = { ...CONFIRMED_PAID_WHERE };
-
-    if (search) {
-      where.OR = [
-        { participantName: { contains: search, mode: 'insensitive' } },
-        { email: { contains: search, mode: 'insensitive' } },
-        { mobileNumber: { contains: search, mode: 'insensitive' } },
-        { registrationCode: { contains: search, mode: 'insensitive' } },
-      ];
-    }
 
     if (competitionId) {
       where.competitionId = competitionId;
@@ -117,28 +286,73 @@ export async function listRegistrations(req, res, next) {
       where.isManual = true;
     }
 
-    const [total, registrations, summary] = await Promise.all([
-      prisma.registration.count({ where }),
-      prisma.registration.findMany({
-        where,
-        include: REGISTRATION_INCLUDE,
-        orderBy: { createdAt: sortOrder },
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-      competitionId ? buildRegistrationSummary(prisma, competitionId, source) : null,
-    ]);
+    let total;
+    let registrations;
+    let summary;
+    let searchMeta = { fuzzyOnly: false, query: '' };
+    let metaById = new Map();
+
+    if (search) {
+      const searchResult = await queryRankedParticipantSearch(prisma, {
+        rawQuery: search,
+        requireConfirmedPaid: true,
+        competitionId,
+        categoryId,
+        groupId,
+        source,
+        page,
+        limit,
+      });
+      total = searchResult.total;
+      metaById = searchResult.metaById;
+      searchMeta = {
+        fuzzyOnly: searchResult.fuzzyOnly,
+        query: search,
+      };
+      const pageRows = searchResult.ids.length
+        ? await prisma.registration.findMany({
+            where: { id: { in: searchResult.ids } },
+            include: REGISTRATION_INCLUDE,
+          })
+        : [];
+      const byId = new Map(pageRows.map((row) => [row.id, row]));
+      registrations = searchResult.ids.map((id) => byId.get(id)).filter(Boolean);
+      summary = competitionId ? await buildRegistrationSummary(prisma, competitionId, source) : null;
+    } else {
+      [total, registrations, summary] = await Promise.all([
+        prisma.registration.count({ where }),
+        prisma.registration.findMany({
+          where,
+          include: REGISTRATION_INCLUDE,
+          orderBy,
+          skip: (page - 1) * limit,
+          take: limit,
+        }),
+        competitionId ? buildRegistrationSummary(prisma, competitionId, source) : null,
+      ]);
+    }
 
     const totalPages = Math.max(1, Math.ceil(total / limit));
 
+    const safeRegistrations = registrations.map((row) => {
+      const serialized = serializeRegistration(row);
+      const matchMeta = metaById.get(row.id) || null;
+      if (serialized?.payment && 'cashfreeVerification' in serialized.payment) {
+        const { cashfreeVerification: _omit, ...paymentWithoutRaw } = serialized.payment;
+        return { ...serialized, payment: paymentWithoutRaw, ...(matchMeta && { matchMeta }) };
+      }
+      return { ...serialized, ...(matchMeta && { matchMeta }) };
+    });
+
     res.status(200).json({
-      registrations: registrations.map(serializeRegistration),
+      registrations: safeRegistrations,
       pagination: {
         page,
         limit,
         total,
         totalPages,
       },
+      searchMeta,
       // Overall counts for the whole competition (not only the current page).
       summary,
     });

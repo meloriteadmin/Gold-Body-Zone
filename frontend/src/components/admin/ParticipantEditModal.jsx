@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { Z_INDEX } from '../../constants/zIndex.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Hash, Loader2, Save, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { apiClient } from '../../lib/apiClient.js';
@@ -184,9 +186,9 @@ export function ParticipantEditModal({ participant, categories = [], onClose, on
     currentParticipant.registrationStatus !== 'CANCELLED' &&
     !currentParticipant.payment?.cashfreeOrderId && !currentParticipant.payment?.cashfreeVerification?.orders?.length;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm" role="dialog" aria-modal="true">
-      <div className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl">
+  return createPortal(
+    <div className={`fixed inset-0 ${Z_INDEX.MODAL_OVERLAY} flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm`} role="dialog" aria-modal="true">
+      <div className={`relative ${Z_INDEX.MODAL} flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl`}>
         <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] p-5">
           <div className="min-w-0">
             <p className="text-[10px] font-bold tracking-[0.2em] text-[#F15A24] uppercase">Verify &amp; Edit Participant</p>
@@ -417,6 +419,7 @@ export function ParticipantEditModal({ participant, categories = [], onClose, on
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
