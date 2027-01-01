@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, Loader2, RotateCcw } from 'lucide-react';
 import { AdminPageHeader, AdminToast, humanizeError } from '../components/admin/AdminUi.jsx';
+import { CategoryResultsStack } from '../components/admin/live/CategoryResultsStack.jsx';
 import { CategoryRoundButtons } from '../components/admin/live/CategoryRoundModals.jsx';
 import { ResetScoringDialog } from '../components/admin/live/JudgingOverview.jsx';
 import { GhostButton } from '../components/admin/live/liveUi.jsx';
@@ -17,6 +18,7 @@ export function JudgingControlRoom1CategoryPage() {
   const [flash, setFlash] = useState('');
   const [flashError, setFlashError] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [openModal, setOpenModal] = useState(null);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -168,11 +170,18 @@ export function JudgingControlRoom1CategoryPage() {
             dash={dash}
             busy={busy}
             showComparisonTile
+            openModal={openModal}
+            onOpenModalChange={setOpenModal}
             onGoCheckIn={() => navigate(`/admin/judging/${competitionId}/check-in?categoryId=${categoryId}`)}
             onOpenHeat={openLiveHeat}
             onCloseHeat={closeHeat}
             onReopenHeat={reopenHeat}
             onSaveAdvancements={(body) => saveAdvance(body.heatId, body.reset ? [] : body.registrationIds, { reset: body.reset })}
+          />
+
+          <CategoryResultsStack
+            division={division}
+            onOpenModal={(target) => setOpenModal(target)}
           />
 
           <ResetScoringDialog

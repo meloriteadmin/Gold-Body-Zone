@@ -1358,8 +1358,15 @@ export function CategoryRoundButtons({
   onReopenHeat,
   onSaveAdvancements,
   showComparisonTile = false,
+  openModal: controlledOpenModal = undefined,
+  onOpenModalChange = null,
 }) {
-  const [openModal, setOpenModal] = useState(null);
+  const [internalOpenModal, setInternalOpenModal] = useState(null);
+  const openModal = controlledOpenModal !== undefined ? controlledOpenModal : internalOpenModal;
+  const setOpenModal = (val) => {
+    if (onOpenModalChange) onOpenModalChange(val);
+    else setInternalOpenModal(val);
+  };
 
   const elimHeat = getLatestRoundHeat(division, 1);
   const rankHeat = getLatestRoundHeat(division, 2);
