@@ -1215,7 +1215,64 @@ async function resolveCategoryScopeParticipants(tx, competition, body, round = 1
       throw new HttpError(400, 'One or more selected participants are not verified/eligible in this category.');
     }
     participantIds = scoredRegs.filter((reg) => customIds.includes(reg.id)).map((reg) => reg.id);
-  } else if (round === 2 || round === 3 || (round === 1 && body.participantSource === 'LATEST_SAVED')) {
+  } else if (round === 3) {
+    // Title round uses athletes from the latest CLOSED Ranking of that category, in ranking order.
+    // Supports optional body.finalistCount to take the top N. Falls back to Ranking rule if no Ranking is closed.
+    const latestRanking = await tx.liveHeat.findFirst({
+      where: {
+        competitionId: competition.id,
+        categoryId,
+        groupId,
+        round: 2,
+        isTiebreak: false,
+        status: LIVE_HEAT_STATUS.CLOSED,
+      },
+      include: { submissions: { orderBy: { submittedAt: 'asc' } } },
+      orderBy: { openedAt: 'desc' },
+    });
+    if (latestRanking) {
+      const state = await getOrCreateState(tx, competition.id);
+      const rankingOverrides = asObject(state.rankingOverrides);
+      const byId = new Map(scoredRegs.map((reg) => [reg.id, reg]));
+      const r2 = computeRound2Results(latestRanking, [latestRanking], byId, asIdArray(rankingOverrides[latestRanking.id]));
+      const rankedIds = r2.rows
+        .map((row) => row.registrationId)
+        .filter((id) => byId.has(id));
+      if (rankedIds.length > 0) {
+        const rawTop = body.finalistCount;
+        if (rawTop !== undefined && rawTop !== null && rawTop !== '') {
+          const parsedTop = Number(rawTop);
+          if (!Number.isInteger(parsedTop) || parsedTop < 1 || parsedTop > rankedIds.length) {
+            throw new HttpError(400, `Finalists must be a whole number between 1 and ${rankedIds.length}.`);
+          }
+          participantIds = rankedIds.slice(0, parsedTop);
+        } else {
+          participantIds = rankedIds;
+        }
+      }
+    } else {
+      const closedElims = await tx.liveHeat.findMany({
+        where: {
+          competitionId: competition.id,
+          categoryId,
+          groupId,
+          round: 1,
+          isTiebreak: false,
+          status: LIVE_HEAT_STATUS.CLOSED,
+        },
+        orderBy: { openedAt: 'desc' },
+      });
+      if (closedElims.length > 0) {
+        const state = await getOrCreateState(tx, competition.id);
+        const advancements = asObject(state.round1Advancements);
+        const latestSaved = closedElims.find((h) => Object.hasOwn(advancements, h.id));
+        if (latestSaved) {
+          const saved = asIdArray(advancements[latestSaved.id]).filter((id) => scoredRegs.some((reg) => reg.id === id));
+          if (saved.length > 0) participantIds = saved;
+        }
+      }
+    }
+  } else if (round === 2 || (round === 1 && body.participantSource === 'LATEST_SAVED')) {
     // Use participants ticked as advancing in the latest closed Elimination round that has been SAVED.
     // If none is saved, fall back to all verified participants with trunk numbers.
     const closedElims = await tx.liveHeat.findMany({

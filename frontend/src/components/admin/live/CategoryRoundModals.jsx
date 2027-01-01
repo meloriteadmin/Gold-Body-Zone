@@ -289,6 +289,36 @@ function RoundModal({
     latestSavedElim && latestSavedCount > 1 ? 'LATEST_SAVED' : 'ALL'
   ));
 
+  const latestClosedRanking = useMemo(() => {
+    const closedRankings = (division?.rounds || []).filter((r) => r.round === 2 && r.status === 'CLOSED');
+    return closedRankings[closedRankings.length - 1] || null;
+  }, [division?.rounds]);
+
+  const rankedPool = useMemo(() => {
+    if (!latestClosedRanking) return [];
+    const byId = new Map(verifiedWithTrunk.map((p) => [p.id, p]));
+    return (latestClosedRanking.liveResults?.rows || [])
+      .map((r) => byId.get(r.registrationId))
+      .filter(Boolean);
+  }, [latestClosedRanking, verifiedWithTrunk]);
+
+  const [finalistCount, setFinalistCount] = useState(() => (
+    rankedPool.length > 0 ? String(rankedPool.length) : ''
+  ));
+
+  useEffect(() => {
+    if (round === 3 && rankedPool.length > 0 && finalistCount === '') {
+      setFinalistCount(String(rankedPool.length));
+    }
+  }, [round, rankedPool.length, finalistCount]);
+
+  const parsedFinalists = Number(finalistCount);
+  const finalistsValid =
+    round !== 3
+    || rankedPool.length === 0
+    || finalistCount.trim() === ''
+    || (Number.isInteger(parsedFinalists) && parsedFinalists >= 1 && parsedFinalists <= rankedPool.length);
+
   const nextRoundParticipants = useMemo(() => {
     if (round === 1) {
       if (participantSource === 'LATEST_SAVED' && latestSavedElim && latestSavedCount > 0) {
@@ -297,13 +327,30 @@ function RoundModal({
       }
       return verifiedWithTrunk;
     }
+    if (round === 3 && rankedPool.length > 0) {
+      if (finalistCount.trim() !== '' && finalistsValid) {
+        return rankedPool.slice(0, parsedFinalists);
+      }
+      return rankedPool;
+    }
     if (latestSavedElim) {
       const savedSet = new Set(latestSavedElim.advancementIds || []);
       const filtered = verifiedWithTrunk.filter((p) => savedSet.has(p.id));
       if (filtered.length > 0) return filtered;
     }
     return verifiedWithTrunk;
-  }, [round, participantSource, verifiedWithTrunk, latestSavedElim, latestSavedCount]);
+  }, [round, participantSource, verifiedWithTrunk, latestSavedElim, latestSavedCount, rankedPool, finalistCount, finalistsValid, parsedFinalists]);
+
+  const sourceLabel = useMemo(() => {
+    const fmt = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '');
+    if (round === 3 && rankedPool.length > 0) {
+      return `Participants (${nextRoundParticipants.length}): from Ranking${latestClosedRanking?.closedAt ? `, closed ${fmt(latestClosedRanking.closedAt)}` : ''}`;
+    }
+    if (latestSavedElim) {
+      return `Participants (${nextRoundParticipants.length}): from Elimination ${latestSavedElim.eliminationNumber}${latestSavedElim.savedAt ? `, saved ${fmt(latestSavedElim.savedAt)}` : ''}`;
+    }
+    return `Participants (${nextRoundParticipants.length}): all verified participants`;
+  }, [round, rankedPool.length, nextRoundParticipants.length, latestClosedRanking, latestSavedElim]);
 
   const maxSelect = round === 1 ? nextRoundParticipants.length : verifiedWithTrunk.length;
   const maxPick = Math.max(0, maxSelect - 1);
@@ -533,7 +580,12 @@ function RoundModal({
       body.selectionLimit = parsedLimit;
       body.participantSource = participantSource;
     }
-    if (round === 3) body.titles = [titleLabel.trim() || 'Category Winner'];
+    if (round === 3) {
+      body.titles = [titleLabel.trim() || 'Category Winner'];
+      if (rankedPool.length > 0 && finalistCount.trim() !== '' && finalistsValid) {
+        body.finalistCount = parsedFinalists;
+      }
+    }
     await onOpenHeat(body);
     setCreatingNewElim(false);
   };
@@ -751,17 +803,34 @@ function RoundModal({
                 </div>
               )}
               {!currentHeat && round === 3 && (
-                <label className="inline-flex items-center gap-2 text-xs text-zinc-300">
-                  <span>Title</span>
-                  <input
-                    type="text"
-                    maxLength={80}
-                    value={titleLabel}
-                    onChange={(e) => setTitleLabel(e.target.value)}
-                    placeholder="Category Winner"
-                    className="h-10 w-56 rounded-lg border border-white/15 bg-[#222222] px-3 text-sm text-white placeholder:text-zinc-500 focus:border-[#F15A24] focus:outline-none"
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-2 text-xs text-zinc-300">
+                    <span>Title</span>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={titleLabel}
+                      onChange={(e) => setTitleLabel(e.target.value)}
+                      placeholder="Category Winner"
+                      className="h-10 w-56 rounded-lg border border-white/15 bg-[#222222] px-3 text-sm text-white placeholder:text-zinc-500 focus:border-[#F15A24] focus:outline-none"
+                    />
+                  </label>
+                  {rankedPool.length > 0 && (
+                    <label className="inline-flex items-center gap-2 text-xs text-zinc-300">
+                      <span>Finalists</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={finalistCount}
+                        onChange={(e) => setFinalistCount(e.target.value.replace(/\D+/g, ''))}
+                        onFocus={(e) => e.target.select()}
+                        onClick={(e) => e.target.select()}
+                        className="h-10 w-16 rounded-lg border border-white/15 bg-[#222222] px-2 text-center text-sm font-semibold text-white tabular-nums focus:border-[#F15A24] focus:outline-none"
+                      />
+                    </label>
+                  )}
+                </div>
               )}
             </div>
 
@@ -829,6 +898,11 @@ function RoundModal({
             <p className="flex items-center gap-2 text-xs text-zinc-300">
               <span className="size-1.5 animate-pulse rounded-full bg-amber-400" aria-hidden="true" />
               Waiting for judges&apos; votes
+            </p>
+          )}
+          {!currentHeat && (round === 2 || round === 3) && (
+            <p className="text-xs font-medium text-zinc-300 tabular-nums">
+              {sourceLabel}
             </p>
           )}
           {!currentHeat && startDisabledReason && (
