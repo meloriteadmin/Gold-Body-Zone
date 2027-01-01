@@ -1,82 +1,188 @@
-import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, Gavel, Loader2 } from 'lucide-react';
-import { AdminEmptyState, AdminPageHeader, humanizeError } from '../components/admin/AdminUi.jsx';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { AlertTriangle, ArrowLeft, Loader2, RotateCcw } from 'lucide-react';
+import { AdminPageHeader, AdminToast, humanizeError } from '../components/admin/AdminUi.jsx';
+import { CategoryRoundButtons } from '../components/admin/live/CategoryRoundModals.jsx';
+import { ResetScoringDialog } from '../components/admin/live/JudgingOverview.jsx';
+import { GhostButton } from '../components/admin/live/liveUi.jsx';
 import { apiClient } from '../lib/apiClient.js';
 
 export function JudgingControlRoom1CategoryPage() {
   const { competitionId, categoryId } = useParams();
-  const [competitionName, setCompetitionName] = useState('');
-  const [categoryName, setCategoryName] = useState('');
-  const [readyCount, setReadyCount] = useState(0);
+  const navigate = useNavigate();
+  const [dash, setDash] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [flash, setFlash] = useState('');
+  const [flashError, setFlashError] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
+    try {
+      const data = await apiClient.fetchLiveDashboard(competitionId);
+      setDash(data);
+      setError('');
+    } catch (err) {
+      if (!silent) setError(humanizeError(err.message, 'Could not load category.'));
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [competitionId]);
 
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    apiClient
-      .fetchLiveDashboard(competitionId)
-      .then((data) => {
-        if (cancelled) return;
-        setCompetitionName(data.competition?.name || 'Competition');
-        const cat = (data.categories || []).find((c) => c.id === categoryId);
-        setCategoryName(cat?.name || 'Category');
-        setReadyCount(cat?.eligibleCount ?? 0);
-        setError('');
-      })
-      .catch((err) => {
-        if (!cancelled) setError(humanizeError(err.message, 'Could not load category.'));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [competitionId, categoryId]);
+    load();
+  }, [load]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) load({ silent: true });
+    }, dash?.openHeat ? 1500 : 5000);
+    return () => window.clearInterval(timer);
+  }, [load, dash?.openHeat]);
+
+  useEffect(() => {
+    if (!flash) return undefined;
+    const timer = window.setTimeout(() => { setFlash(''); setFlashError(false); }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [flash]);
+
+  const notify = (text, isError = false) => {
+    setFlashError(Boolean(isError));
+    setFlash(text);
+  };
+
+  const run = async (fn, successText) => {
+    setBusy(true);
+    try {
+      await fn();
+      if (successText) notify(successText);
+      await load({ silent: true });
+      return true;
+    } catch (err) {
+      notify(humanizeError(err.message, 'Action failed.'), true);
+      await load({ silent: true });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const division = useMemo(
+    () => (dash?.round1?.divisions || []).find((d) => d.categoryId === categoryId && !d.groupId) || null,
+    [dash, categoryId]
+  );
+  const category = useMemo(
+    () => (dash?.categories || []).find((c) => c.id === categoryId) || null,
+    [dash, categoryId]
+  );
+
+  const openLiveHeat = (body) =>
+    run(() => apiClient.openLiveHeat(competitionId, body), 'Form sent to judges’ screens.');
+
+  const closeHeat = (heat, { skipConfirm = false } = {}) => {
+    const heatId = heat?.id || heat?.heatId;
+    if (!heatId) return;
+    if (!skipConfirm && heat.submittedCount < heat.totalJudges) {
+      if (!window.confirm(`Only ${heat.submittedCount} of ${heat.totalJudges} judges submitted. Close anyway?`)) return;
+    }
+    run(() => apiClient.closeLiveHeat(heatId), 'Round closed.');
+  };
+
+  const reopenHeat = (heatId) =>
+    run(() => apiClient.reopenLiveHeat(heatId), 'Round reopened. Existing submissions are preserved.');
+
+  const saveAdvance = (heatId, ids, opts = {}) =>
+    run(
+      () => apiClient.setLiveAdvancements(competitionId, heatId, ids, opts),
+      opts?.reset ? 'Selection reset to automatic top by votes.' : `${ids.length} participant(s) saved for next round.`
+    );
+
+  const handleResetScoring = async () => {
+    setResetOpen(false);
+    await run(() => apiClient.resetLiveScoring(competitionId), 'Live scoring reset.');
+  };
+
+  const competition = dash?.competition;
+  const categoryName = division?.categoryName || category?.name || 'Category';
+  const readyCount = category?.eligibleCount ?? 0;
 
   return (
-    <div className="ios-slide-enter w-full space-y-6">
+    <div className="ios-slide-enter w-full space-y-5">
       <AdminPageHeader description="Manage check-in, judges and scoring." />
+      <AdminToast message={flash} tone={flashError ? 'error' : 'success'} onClose={() => setFlash('')} />
 
-      <div className="space-y-4">
-        <Link
-          to={`/admin/judging/${competitionId}`}
-          className="inline-flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-semibold text-zinc-300 transition-colors hover:text-[#fb784b]"
-        >
-          <ArrowLeft className="size-4" aria-hidden="true" />
-          {competitionName || 'Back to competition'}
-        </Link>
-
-        {loading ? (
-          <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-[#171717] py-20">
-            <Loader2 className="h-6 w-6 animate-spin text-[#F15A24]" aria-hidden="true" />
-          </div>
-        ) : error ? (
+      {loading && !dash ? (
+        <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-[#171717] py-20">
+          <Loader2 className="h-6 w-6 animate-spin text-[#F15A24]" aria-hidden="true" />
+        </div>
+      ) : error || !dash || !division ? (
+        <div className="space-y-4">
+          <Link
+            to={`/admin/judging/${competitionId}`}
+            className="inline-flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-semibold text-zinc-300 transition-colors hover:text-[#fb784b]"
+          >
+            <ArrowLeft className="size-4" aria-hidden="true" />
+            {competition?.name || 'Back to competition'}
+          </Link>
           <div role="alert" className="flex items-center gap-2 rounded-2xl border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-200">
             <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
-            {error}
+            {error || 'Category not found.'}
           </div>
-        ) : (
-          <div className="space-y-6">
-            <section className="rounded-2xl border border-white/10 bg-[#1a1a1a] p-5 sm:p-6">
-              <h2 className="font-display text-3xl leading-none font-extrabold tracking-wide text-white uppercase sm:text-4xl">
-                {categoryName}
-              </h2>
-              <p className="mt-2 text-sm text-zinc-400 tabular-nums">
-                {readyCount} verified and ready
-              </p>
-            </section>
+        </div>
+      ) : (
+        <>
+          {/* Header Card */}
+          <section className="rounded-2xl border border-white/10 bg-[#1a1a1a] p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0">
+                <Link
+                  to={`/admin/judging/${competitionId}`}
+                  className="-ml-1 inline-flex items-center gap-1.5 rounded-md p-1 text-xs font-semibold text-zinc-300 transition-colors hover:text-[#fb784b]"
+                >
+                  <ArrowLeft className="size-4" aria-hidden="true" />
+                  {competition.name}
+                </Link>
+                <h2 className="mt-2 font-display text-3xl leading-none font-extrabold tracking-wide text-white uppercase sm:text-4xl">
+                  {categoryName}
+                </h2>
+                <p className="mt-2 text-sm text-zinc-400 tabular-nums">
+                  {readyCount} verified and ready
+                </p>
+              </div>
+              <GhostButton
+                disabled={busy}
+                onClick={() => setResetOpen(true)}
+                className="min-h-10 border-red-500/30 text-red-300 hover:border-red-500/60 hover:bg-red-500/10 hover:text-red-200"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Reset scoring
+              </GhostButton>
+            </div>
+          </section>
 
-            <AdminEmptyState
-              icon={Gavel}
-              title="Round tools coming soon"
-              description="Elimination, Ranking, Title round, and participants tools will appear here."
-            />
-          </div>
-        )}
-      </div>
+          {/* 4 Round Tiles */}
+          <CategoryRoundButtons
+            competition={competition}
+            division={division}
+            dash={dash}
+            busy={busy}
+            onGoCheckIn={() => navigate(`/admin/judge?c=${competitionId}`)}
+            onOpenHeat={openLiveHeat}
+            onCloseHeat={closeHeat}
+            onReopenHeat={reopenHeat}
+            onSaveAdvancements={(body) => saveAdvance(body.heatId, body.reset ? [] : body.registrationIds, { reset: body.reset })}
+          />
+
+          <ResetScoringDialog
+            isOpen={resetOpen}
+            competitionName={categoryName}
+            busy={busy}
+            onConfirm={handleResetScoring}
+            onCancel={() => setResetOpen(false)}
+          />
+        </>
+      )}
     </div>
   );
 }
