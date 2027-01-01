@@ -1,5 +1,5 @@
 import {
-  Activity, ArrowLeft, ArrowUpRight, CalendarDays, CheckCircle2, ClipboardCheck,
+  Activity, ArrowLeft, ArrowUpRight, CalendarDays, CheckCircle2,
   Crown, Gavel, History, Layers, MapPin, RefreshCw, RotateCcw, ScrollText, Trophy,
 } from 'lucide-react';
 import { StatusBadge } from '../../common/StatusBadge.jsx';
@@ -101,9 +101,18 @@ export function JudgingOverview({
               <span className="inline-flex items-center gap-1.5"><MapPin className="size-4 text-[#fb784b]" aria-hidden="true" />{competition.venue || 'Venue to be set'}</span>
             </div>
           </div>
-          <GhostButton onClick={onRefresh} disabled={loading} className="min-h-10">
-            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
-          </GhostButton>
+          <div className="flex flex-wrap items-center gap-2">
+            <GhostButton onClick={() => onOpenView('JUDGES')} className="min-h-10">
+              <Gavel className="size-3.5 text-[#fb784b]" aria-hidden="true" />
+              Judges &amp; links
+              <span className="ml-0.5 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-zinc-200 tabular-nums">
+                {number.format(judges.length)}
+              </span>
+            </GhostButton>
+            <GhostButton onClick={onRefresh} disabled={loading} className="min-h-10">
+              <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
+            </GhostButton>
+          </div>
         </div>
         <dl className="grid grid-cols-2 gap-px border-t border-white/10 bg-white/10 sm:grid-cols-4">
           {stats.map(({ label, value }) => (
@@ -129,15 +138,6 @@ export function JudgingOverview({
           </span>
         </button>
       )}
-
-      <OverviewSection title="Check-in & setup">
-        <div className="grid grid-cols-2 gap-3 sm:gap-5">
-          <ActionTile icon={ClipboardCheck} title="Check-in & attendance" description="Confirm arrivals and enter trunk numbers."
-            badge={`${number.format(present)} present`} variant={present ? 'confirmed' : 'draft'} onClick={() => onOpenView('CHECKIN')} />
-          <ActionTile icon={Gavel} title="Judges & links" description="Manage the panel and copy private scoring links."
-            badge={`${number.format(judges.length)} assigned`} variant={judges.length ? 'completed' : 'pending'} onClick={() => onOpenView('JUDGES')} />
-        </div>
-      </OverviewSection>
 
       <OverviewSection title="Category judging">
         {divisions.length ? (
