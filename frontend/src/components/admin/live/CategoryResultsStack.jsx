@@ -2,6 +2,15 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, ExternalLink, Layers, Swords } from 'lucide-react';
 import { AdminButton, AdminEmptyState, AdminStatusBadge } from '../AdminUi.jsx';
 
+export function computeCutoffTieSet(rows, limit) {
+  const active = (rows || []).filter((r) => !r.eliminated);
+  if (!limit || limit <= 0 || active.length <= limit) return new Set();
+  const cutVotes = active[limit - 1]?.votes;
+  const nextVotes = active[limit]?.votes;
+  if (cutVotes == null || cutVotes !== nextVotes) return new Set();
+  return new Set(active.filter((r) => r.votes === cutVotes).map((r) => r.registrationId));
+}
+
 function formatTime(iso) {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -19,7 +28,7 @@ function getCardMeta(entry) {
     };
   }
   const roundTitle = entry.round === 1
-    ? 'Elimination round'
+    ? (entry.eliminationNumber ? `Elimination ${entry.eliminationNumber}` : 'Elimination round')
     : entry.round === 2
       ? 'Ranking'
       : 'Title round';
@@ -36,11 +45,16 @@ function getCardRows(entry) {
   if (!hasVotes) return [];
   if (entry.kind === 'COMPARISON' || entry.round === 1) {
     const rawRows = entry.liveResults?.rows || [];
+    // Tie badge ONLY when crossing the cut-off
+    const cutoffTieSet = computeCutoffTieSet(rawRows, entry.target);
     const advSet = new Set(
       entry.kind === 'ROUND' && entry.round === 1
         ? entry.decisionSaved
           ? entry.advancementIds || []
-          : rawRows.slice(0, entry.target || 0).map((r) => r.registrationId)
+          : rawRows
+            .filter((r) => !r.eliminated && !cutoffTieSet.has(r.registrationId))
+            .slice(0, entry.target || 0)
+            .map((r) => r.registrationId)
         : []
     );
     return rawRows.map((r) => ({
@@ -49,7 +63,7 @@ function getCardRows(entry) {
       trunkNumber: r.participant?.trunkNumber,
       name: r.participant?.participantName || '—',
       score: r.votes,
-      isTied: Boolean(r.isTied),
+      isTied: cutoffTieSet.has(r.registrationId),
       advances: advSet.has(r.registrationId),
     }));
   }
@@ -64,7 +78,6 @@ function getCardRows(entry) {
       advances: false,
     }));
   }
-  // Round 3: Title round (first title summary)
   const titleList = Array.isArray(entry.liveResults) ? entry.liveResults : [];
   const firstTitle = titleList[0];
   if (!firstTitle) return [];
@@ -99,7 +112,6 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
         isLive ? 'border-[#F15A24]/50 ring-1 ring-[#F15A24]/20' : 'border-white/10'
       }`}
     >
-      {/* Header row — clickable to expand/collapse */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
         <button
           type="button"
@@ -135,7 +147,6 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
         </AdminButton>
       </div>
 
-      {/* Expanded compact read-only table */}
       {expanded && (
         <div className="border-t border-white/[0.08]">
           {!hasVotes ? (

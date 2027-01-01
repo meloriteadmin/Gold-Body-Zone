@@ -750,7 +750,14 @@ export async function getLiveDashboard(competitionId) {
     const voteOverrides = asObject(state.voteOverrides);
     const rankingOverrides = asObject(state.rankingOverrides);
 
-    const buildRoundEntry = (root, idx) => {
+    const savedAtByHeatId = new Map();
+    for (const row of auditRows) {
+      if (row.action === 'ROUND_ADVANCEMENT' && row.heatId && !savedAtByHeatId.has(row.heatId)) {
+        savedAtByHeatId.set(row.heatId, toIso(row.createdAt));
+      }
+    }
+
+    const buildRoundEntry = (root, idx, eliminationNumber = null) => {
       const isClosed = root.status === LIVE_HEAT_STATUS.CLOSED;
       let liveResults = null;
       if (root.round === 1) liveResults = computeRound1Results(root, heats, participantsById, asObject(voteOverrides[root.id]));
@@ -770,6 +777,7 @@ export async function getLiveDashboard(competitionId) {
         }));
       return {
         roundNumber: idx + 1,
+        ...(eliminationNumber != null ? { eliminationNumber } : {}),
         heatId: root.id,
         round: root.round,
         roundType: root.round === 1 ? 'ELIMINATION' : root.round === 2 ? 'RANKING' : 'TITLE',
@@ -786,6 +794,7 @@ export async function getLiveDashboard(competitionId) {
         tiebreaks: childTiebreaks,
         advancementIds: asIdArray(advancements[root.id]),
         decisionSaved: Object.hasOwn(advancements, root.id),
+        savedAt: savedAtByHeatId.get(root.id) || null,
         openedAt: toIso(root.openedAt),
         closedAt: toIso(root.closedAt),
       };
@@ -861,7 +870,28 @@ export async function getLiveDashboard(competitionId) {
           closedAt: toIso(h.closedAt),
         };
       });
-      const rounds = mainHeats.map((root, idx) => buildRoundEntry(root, idx));
+      // Permanent Elimination numbering: count ALL MAIN round-1 heats (including CANCELLED) in openedAt order
+      const allElimHeats = heats
+        .filter((h) => h.categoryId === d.categoryId && (h.groupId || null) === (d.groupId || null) && !h.isTiebreak && h.round === 1)
+        .sort((a, b) => new Date(a.openedAt) - new Date(b.openedAt));
+      const elimNumberById = new Map(allElimHeats.map((h, i) => [h.id, i + 1]));
+      const eliminationHistory = allElimHeats.map((h, i) => {
+        if (h.status === LIVE_HEAT_STATUS.CANCELLED) {
+          return {
+            heatId: h.id,
+            eliminationNumber: i + 1,
+            round: 1,
+            status: 'CANCELLED',
+            label: h.label,
+            openedAt: toIso(h.openedAt),
+            closedAt: toIso(h.closedAt),
+          };
+        }
+        return buildRoundEntry(h, i, i + 1);
+      });
+      const rounds = mainHeats.map((root, idx) =>
+        buildRoundEntry(root, idx, root.round === 1 ? (elimNumberById.get(root.id) || null) : null)
+      );
       const closedMain = mainHeats.filter((h) => h.status === LIVE_HEAT_STATUS.CLOSED);
       const closedElim = closedMain.filter((h) => h.round === 1);
       const stageRoots = [1, 2, 3].map((stage) => [...closedElim].reverse().find((h) => round1Stage(h) === stage) || null);
@@ -907,6 +937,7 @@ export async function getLiveDashboard(competitionId) {
         groupName: group?.name || null,
         status,
         eliminationSkipped,
+        eliminationHistory,
         comparisons,
         participants: divParticipants,
         rootHeatId: rootHeat?.id || null,
@@ -1184,10 +1215,10 @@ async function resolveCategoryScopeParticipants(tx, competition, body, round = 1
       throw new HttpError(400, 'One or more selected participants are not verified/eligible in this category.');
     }
     participantIds = scoredRegs.filter((reg) => customIds.includes(reg.id)).map((reg) => reg.id);
-  } else if (round === 2 || round === 3) {
-    // Ranking and Title round use participants ticked as advancing in the latest closed Elimination round.
-    // If there is none, fall back to all verified participants with trunk numbers.
-    const latestElim = await tx.liveHeat.findFirst({
+  } else if (round === 2 || round === 3 || (round === 1 && body.participantSource === 'LATEST_SAVED')) {
+    // Use participants ticked as advancing in the latest closed Elimination round that has been SAVED.
+    // If none is saved, fall back to all verified participants with trunk numbers.
+    const closedElims = await tx.liveHeat.findMany({
       where: {
         competitionId: competition.id,
         categoryId,
@@ -1198,11 +1229,12 @@ async function resolveCategoryScopeParticipants(tx, competition, body, round = 1
       },
       orderBy: { openedAt: 'desc' },
     });
-    if (latestElim) {
+    if (closedElims.length > 0) {
       const state = await getOrCreateState(tx, competition.id);
       const advancements = asObject(state.round1Advancements);
-      if (Object.hasOwn(advancements, latestElim.id)) {
-        const saved = asIdArray(advancements[latestElim.id]).filter((id) => scoredRegs.some((reg) => reg.id === id));
+      const latestSaved = closedElims.find((h) => Object.hasOwn(advancements, h.id));
+      if (latestSaved) {
+        const saved = asIdArray(advancements[latestSaved.id]).filter((id) => scoredRegs.some((reg) => reg.id === id));
         if (saved.length > 0) participantIds = saved;
       }
     }
@@ -1219,22 +1251,26 @@ async function buildCategoryRoundHeat(tx, competition, round, body) {
   const catLabel = `${category.name}${group ? ` (${group.name})` : ''}`;
 
   if (round === 1) {
+    const allElimCount = await tx.liveHeat.count({
+      where: { competitionId: competition.id, categoryId, groupId, round: 1, isTiebreak: false },
+    });
+    const eliminationNumber = allElimCount + 1;
     const rawLimit = body.selectionLimit;
     if (rawLimit === undefined || rawLimit === null || rawLimit === '') {
       throw new HttpError(400, 'Enter how many participants judges must select (at least 1).');
     }
     const parsed = Number(rawLimit);
     if (!Number.isInteger(parsed) || parsed < 1) {
-      throw new HttpError(400, 'Judges select must be a whole number of 1 or more.');
+      throw new HttpError(400, 'Picks per judge must be a whole number of 1 or more.');
     }
-    if (parsed > participantIds.length) {
-      throw new HttpError(400, `Judges select cannot be more than ${participantIds.length} verified participant(s).`);
+    if (parsed >= participantIds.length) {
+      throw new HttpError(400, `Picks per judge must be between 1 and ${Math.max(1, participantIds.length - 1)}.`);
     }
     return {
       categoryId,
       groupId,
       isTiebreak: false,
-      label: `${catLabel} · Round ${roundNumber} · Elimination`,
+      label: `${catLabel} · Elimination ${eliminationNumber}`,
       selectionLimit: parsed,
       participantIds,
       titles: [],
@@ -1696,6 +1732,7 @@ export async function setRound1Advancements(competitionId, body = {}, admin = nu
         round1Advancements: { ...previous, [root.id]: ids },
         decisionLog: [...(Array.isArray(state.decisionLog) ? state.decisionLog : []), { at: new Date().toISOString(), adminId, action: 'ROUND_ADVANCEMENT', heatId: root.id, before: previous[root.id] || [], after: ids }],
       } });
+      const savedAt = new Date().toISOString();
       await recordLiveHeatAudit(tx, {
         heatId: root.id,
         competitionId,
@@ -1703,9 +1740,9 @@ export async function setRound1Advancements(competitionId, body = {}, admin = nu
         admin: adminObj,
         action: 'ROUND_ADVANCEMENT',
         oldValues: { advancementIds: previous[root.id] || [] },
-        newValues: { advancementIds: ids, mode: 'MANUAL' },
+        newValues: { advancementIds: ids, mode: 'MANUAL', savedAt },
       });
-      return { heatId: root.id, advancementIds: ids, decisionSaved: true };
+      return { heatId: root.id, advancementIds: ids, decisionSaved: true, savedAt };
     });
   });
 }
@@ -2177,7 +2214,7 @@ export async function submitJudgeScores(token, body = {}) {
       }
 
       const [panel, subs] = await Promise.all([
-        getCompetitionPanel(assignment.competitionId, tx),
+        getCompetitionPanel(heat.competitionId, tx),
         tx.liveHeatSubmission.findMany({ where: { heatId }, select: { judgeId: true } }),
       ]);
       const autoClosed = shouldAutoCloseHeat(

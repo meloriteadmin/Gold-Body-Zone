@@ -243,11 +243,31 @@ function RoundModal({
   onSaveAdvancements,
 }) {
   const meta = ROUND_META[round];
-  const elimHeat = getLatestRoundHeat(division, 1);
+  const elimHistory = useMemo(() => division?.eliminationHistory || [], [division?.eliminationHistory]);
+  const nonCancelledElims = useMemo(
+    () => (division?.rounds || []).filter((r) => r.round === 1),
+    [division?.rounds]
+  );
+  const latestElimHeat = nonCancelledElims.find((r) => r.status === 'OPEN')
+    || nonCancelledElims[nonCancelledElims.length - 1]
+    || null;
+  const latestClosedElim = [...nonCancelledElims].reverse().find((r) => r.status === 'CLOSED') || null;
+  const latestSavedElim = [...nonCancelledElims].reverse().find((r) => r.status === 'CLOSED' && r.decisionSaved) || null;
+
+  const [viewingElimId, setViewingElimId] = useState(() => latestElimHeat?.heatId || null);
+  const [creatingNewElim, setCreatingNewElim] = useState(false);
+
+  const selectedElimHeat = round === 1
+    ? (creatingNewElim ? null : (elimHistory.find((h) => h.heatId === viewingElimId) || latestElimHeat))
+    : latestElimHeat;
+  const elimHeat = latestElimHeat;
   const rankHeat = getLatestRoundHeat(division, 2);
   const titleHeat = getLatestRoundHeat(division, 3);
-  const currentHeat = round === 1 ? elimHeat : round === 2 ? rankHeat : titleHeat;
-  const badgeInfo = roundBadge(currentHeat);
+  const currentHeat = round === 1 ? selectedElimHeat : round === 2 ? rankHeat : titleHeat;
+  const isCancelledElim = currentHeat?.status === 'CANCELLED';
+  const badgeInfo = isCancelledElim
+    ? { tone: 'grey', label: 'Cancelled' }
+    : roundBadge(currentHeat);
   const judges = useMemo(() => dash?.judges || [], [dash?.judges]);
   const submittedJudgeSet = useMemo(
     () => new Set(currentHeat?.submittedJudgeIds || []),
@@ -259,27 +279,51 @@ function RoundModal({
     [division?.participants]
   );
 
+  const latestSavedCount = useMemo(() => {
+    if (!latestSavedElim) return 0;
+    const savedSet = new Set(latestSavedElim.advancementIds || []);
+    return verifiedWithTrunk.filter((p) => savedSet.has(p.id)).length;
+  }, [latestSavedElim, verifiedWithTrunk]);
+
+  const [participantSource, setParticipantSource] = useState(() => (
+    latestSavedElim && latestSavedCount > 1 ? 'LATEST_SAVED' : 'ALL'
+  ));
+
   const nextRoundParticipants = useMemo(() => {
-    if (round === 1) return verifiedWithTrunk;
-    if (elimHeat?.status === 'CLOSED' && elimHeat.decisionSaved) {
-      const savedSet = new Set(elimHeat.advancementIds || []);
+    if (round === 1) {
+      if (participantSource === 'LATEST_SAVED' && latestSavedElim && latestSavedCount > 0) {
+        const savedSet = new Set(latestSavedElim.advancementIds || []);
+        return verifiedWithTrunk.filter((p) => savedSet.has(p.id));
+      }
+      return verifiedWithTrunk;
+    }
+    if (latestSavedElim) {
+      const savedSet = new Set(latestSavedElim.advancementIds || []);
       const filtered = verifiedWithTrunk.filter((p) => savedSet.has(p.id));
       if (filtered.length > 0) return filtered;
     }
     return verifiedWithTrunk;
-  }, [round, verifiedWithTrunk, elimHeat]);
+  }, [round, participantSource, verifiedWithTrunk, latestSavedElim, latestSavedCount]);
 
-  const maxSelect = verifiedWithTrunk.length;
+  const maxSelect = round === 1 ? nextRoundParticipants.length : verifiedWithTrunk.length;
   const maxPick = Math.max(0, maxSelect - 1);
   const defaultLimit = maxPick >= 1 ? String(Math.min(6, maxPick)) : '';
   const [selectionLimit, setSelectionLimit] = useState(defaultLimit);
   const [pickTouched, setPickTouched] = useState(false);
+  const [draftIds, setDraftIds] = useState(null);
+  const [isDirty, setIsDirty] = useState(false);
   const [preSelectedIds, setPreSelectedIds] = useState(() => new Set());
   const [preManualChanged, setPreManualChanged] = useState(false);
   const [titleLabel, setTitleLabel] = useState('Category Winner');
   const [activeTitleTab, setActiveTitleTab] = useState(0);
   const [confirmState, setConfirmState] = useState(null);
   const [savingSelection, setSavingSelection] = useState(false);
+
+  // Reset local draft when switching viewed elimination heat
+  useEffect(() => {
+    setDraftIds(null);
+    setIsDirty(false);
+  }, [currentHeat?.heatId]);
 
   const otherOpenCat = getOpenHeatCategoryName(dash, division.categoryId);
   const isThisRoundLive = currentHeat?.status === 'OPEN';
@@ -322,7 +366,7 @@ function RoundModal({
 
   const submitted = currentHeat?.judgesSubmitted ?? 0;
   const totalJudges = currentHeat?.totalJudges ?? judges.length;
-  const hasVotes = Boolean(currentHeat && submitted > 0);
+  const hasVotes = Boolean(currentHeat && !isCancelledElim && submitted > 0);
   const targetN = currentHeat?.target ?? (limitValid ? parsedLimit : Math.min(6, maxPick));
 
   const tieInfo = useMemo(() => (hasVotes ? detectTie(currentHeat) : null), [hasVotes, currentHeat]);
@@ -331,14 +375,15 @@ function RoundModal({
     [round, hasVotes, currentHeat]
   );
 
-  const isManualSelection = round === 1 && (currentHeat ? Boolean(currentHeat.decisionSaved) : preManualChanged);
+  const isManualSelection = round === 1 && (currentHeat ? (Boolean(currentHeat.decisionSaved) || isDirty) : preManualChanged);
   const activeSelectedSet = useMemo(() => {
     if (round !== 1) return new Set();
     if (!currentHeat) return preSelectedIds;
+    if (draftIds !== null) return new Set(draftIds);
     if (currentHeat.decisionSaved) return new Set(currentHeat.advancementIds || []);
     if (!hasVotes) return new Set();
     return elimAuto?.autoSelectedSet || new Set();
-  }, [round, currentHeat, hasVotes, preSelectedIds, elimAuto]);
+  }, [round, currentHeat, draftIds, hasVotes, preSelectedIds, elimAuto]);
 
   const titleResults = Array.isArray(currentHeat?.liveResults) ? currentHeat.liveResults : [];
   const selectedTitleResult = titleResults[activeTitleTab] || titleResults[0] || null;
@@ -356,19 +401,22 @@ function RoundModal({
         advances: round === 1 && preSelectedIds.has(p.id),
       }));
     }
-    if (round === 1) {
-      return (currentHeat.liveResults?.rows || []).map((r) => ({
+  if (round === 1) {
+    // Only show Tie badge when tied athletes CROSS the cut-off (not all above or all below)
+    return {
+      returnRows: (currentHeat.liveResults?.rows || []).map((r) => ({
         registrationId: r.registrationId,
         position: hasVotes ? r.position : null,
         participant: r.participant,
         score: hasVotes ? r.votes : null,
         votedByJudgeIds: r.votedByJudgeIds || [],
-        isTied: hasVotes ? Boolean(r.isTied) : false,
-        tieBadge: hasVotes && r.isTied ? 'Tie' : null,
+        isTied: hasVotes ? Boolean(elimAuto?.tiedCutoffSet?.has(r.registrationId)) : false,
+        tieBadge: hasVotes && elimAuto?.tiedCutoffSet?.has(r.registrationId) ? 'Tie' : null,
         advances: activeSelectedSet.has(r.registrationId),
         eliminated: hasVotes ? r.eliminated : false,
-      }));
-    }
+      })),
+    }.returnRows;
+  }
     if (round === 2) {
       return (currentHeat.liveResults?.rows || []).map((r) => ({
         registrationId: r.registrationId,
@@ -399,8 +447,8 @@ function RoundModal({
   const selectedCount = activeSelectedSet.size;
   const countMismatch = round === 1 && targetN > 0 && selectedCount !== targetN && (hasVotes || isManualSelection);
 
-  const toggleParticipant = async (registrationId) => {
-    if (round !== 1 || savingSelection) return;
+  const toggleParticipant = (registrationId) => {
+    if (round !== 1 || savingSelection || isCancelledElim) return;
     if (!currentHeat) {
       setPreSelectedIds((prev) => {
         const next = new Set(prev);
@@ -414,15 +462,42 @@ function RoundModal({
     const next = new Set(activeSelectedSet);
     if (next.has(registrationId)) next.delete(registrationId);
     else next.add(registrationId);
+    setDraftIds([...next]);
+    setIsDirty(true);
+  };
+
+  const performSaveResults = async () => {
+    if (!currentHeat || !isThisRoundClosed || savingSelection) return;
     setSavingSelection(true);
     try {
-      await onSaveAdvancements?.({
+      const ok = await onSaveAdvancements?.({
         heatId: currentHeat.heatId,
-        registrationIds: [...next],
+        registrationIds: [...activeSelectedSet],
       });
+      if (ok !== false) {
+        setDraftIds(null);
+        setIsDirty(false);
+      }
     } finally {
       setSavingSelection(false);
     }
+  };
+
+  const handleSaveClick = () => {
+    if (!currentHeat || !isThisRoundClosed) return;
+    if (targetN > 0 && selectedCount !== targetN) {
+      setConfirmState({ type: 'SAVE_MISMATCH' });
+      return;
+    }
+    performSaveResults();
+  };
+
+  const requestClose = () => {
+    if (round === 1 && isDirty) {
+      setConfirmState({ type: 'DISCARD' });
+      return;
+    }
+    onClose?.();
   };
 
   const resetToAuto = async () => {
@@ -432,14 +507,18 @@ function RoundModal({
       setPreManualChanged(false);
       return;
     }
-    setSavingSelection(true);
-    try {
-      await onSaveAdvancements?.({
-        heatId: currentHeat.heatId,
-        reset: true,
-      });
-    } finally {
-      setSavingSelection(false);
+    setDraftIds(null);
+    setIsDirty(false);
+    if (currentHeat.decisionSaved) {
+      setSavingSelection(true);
+      try {
+        await onSaveAdvancements?.({
+          heatId: currentHeat.heatId,
+          reset: true,
+        });
+      } finally {
+        setSavingSelection(false);
+      }
     }
   };
 
@@ -450,9 +529,13 @@ function RoundModal({
       categoryId: division.categoryId,
       ...(division.groupId ? { groupId: division.groupId } : {}),
     };
-    if (round === 1) body.selectionLimit = parsedLimit;
+    if (round === 1) {
+      body.selectionLimit = parsedLimit;
+      body.participantSource = participantSource;
+    }
     if (round === 3) body.titles = [titleLabel.trim() || 'Category Winner'];
     await onOpenHeat(body);
+    setCreatingNewElim(false);
   };
 
   const handleCloseConfirmed = async () => {
@@ -481,23 +564,51 @@ function RoundModal({
     ? `${submitted} of ${totalJudges} judges submitted. Close anyway? Results will be locked.`
     : `All ${totalJudges} judges submitted. Close this round and lock the results?`;
 
+  const modalTitle = round === 1 && currentHeat?.eliminationNumber
+    ? `Elimination ${currentHeat.eliminationNumber}`
+    : meta.title;
+  const savedTimeLabel = currentHeat?.savedAt
+    ? new Date(currentHeat.savedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+    : '';
+  const hasUnsavedLatestElim = Boolean(
+    (round === 2 || round === 3)
+    && latestClosedElim
+    && !latestClosedElim.decisionSaved
+  );
+  const startConfirmMessage = hasUnsavedLatestElim
+    ? latestSavedElim
+      ? `Elimination ${latestClosedElim.eliminationNumber} is closed but not saved. ${meta.title} will use Elimination ${latestSavedElim.eliminationNumber}'s advancing list (${latestSavedCount} athletes). Continue?`
+      : `Elimination ${latestClosedElim.eliminationNumber} is closed but not saved. ${meta.title} will use all verified participants (${verifiedWithTrunk.length} athletes). Continue?`
+    : round === 1
+      ? `Open Elimination ${elimHistory.length + 1} for ${division.categoryName}. Each judge must select exactly ${parsedLimit} participant(s).`
+      : `This opens the ${meta.title.toLowerCase()} on all judges' private scoring screens for ${division.categoryName}.`;
+
   return (
     <>
       <SharedPortalModal
-        title={meta.title}
+        title={modalTitle}
         subtitle={`${competition.name} · ${division.categoryName}${division.groupName ? ` (${division.groupName})` : ''}`}
         badge={<AdminStatusBadge tone={badgeInfo.tone}>{badgeInfo.label}</AdminStatusBadge>}
-        onClose={onClose}
+        onClose={requestClose}
         footer={(
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 tabular-nums">
             <span>
               Judges submitted: <strong className="text-white">{submitted} / {totalJudges}</strong>
             </span>
-            {round === 1 && (hasVotes || isManualSelection) && (
-              <span className="inline-flex items-center gap-3">
-                <span className={countMismatch ? 'font-semibold text-amber-300' : 'text-zinc-200'}>
-                  {selectedCount} of {targetN || '—'} selected
-                </span>
+            {round === 1 && currentHeat && !isCancelledElim && (
+              <span className="inline-flex flex-wrap items-center gap-3">
+                {isDirty ? (
+                  <span className="font-semibold text-amber-300">Unsaved changes</span>
+                ) : currentHeat.decisionSaved ? (
+                  <span className="font-medium text-emerald-400">
+                    Saved{savedTimeLabel ? ` · ${savedTimeLabel}` : ''}
+                  </span>
+                ) : null}
+                {(hasVotes || isManualSelection) && (
+                  <span className={countMismatch ? 'font-semibold text-amber-300' : 'text-zinc-200'}>
+                    {selectedCount} of {targetN || '—'} selected
+                  </span>
+                )}
                 {isManualSelection && (
                   <button
                     type="button"
@@ -508,9 +619,21 @@ function RoundModal({
                     Reset to top {targetN} by votes
                   </button>
                 )}
+                {isThisRoundClosed ? (
+                  <AdminButton
+                    variant="primary"
+                    disabled={savingSelection || busy}
+                    onClick={handleSaveClick}
+                    className="min-h-9 px-3.5 py-1.5"
+                  >
+                    {savingSelection ? 'Saving…' : 'Save results'}
+                  </AdminButton>
+                ) : isThisRoundLive ? (
+                  <span className="text-zinc-400">Close the round to save results</span>
+                ) : null}
               </span>
             )}
-            {round === 1 && currentHeat && !hasVotes && !isManualSelection && (
+            {round === 1 && currentHeat && !hasVotes && !isManualSelection && !isCancelledElim && (
               <span className="text-zinc-400">Waiting for judges&apos; votes</span>
             )}
             {isThisRoundLive && (
@@ -524,6 +647,72 @@ function RoundModal({
       >
         {/* Action bar */}
         <div className="shrink-0 space-y-3 border-b border-white/[0.08] bg-[#141414]/60 px-5 py-3.5 md:px-6">
+          {round === 1 && elimHistory.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {elimHistory.map((h) => {
+                const isSelected = !creatingNewElim && currentHeat?.heatId === h.heatId;
+                const label = h.status === 'CANCELLED'
+                  ? `Elimination ${h.eliminationNumber} · Cancelled`
+                  : `Elimination ${h.eliminationNumber}`;
+                return (
+                  <button
+                    key={h.heatId}
+                    type="button"
+                    onClick={() => { setCreatingNewElim(false); setViewingElimId(h.heatId); }}
+                    className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                      isSelected
+                        ? 'border-[#F15A24] bg-[#F15A24]/15 text-[#fb784b]'
+                        : h.status === 'CANCELLED'
+                          ? 'border-white/10 bg-white/[0.03] text-zinc-500'
+                          : 'border-white/10 bg-[#222222] text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+              {creatingNewElim && (
+                <span className="rounded-full border border-[#F15A24] bg-[#F15A24]/15 px-3 py-1 text-xs font-medium text-[#fb784b]">
+                  Elimination {elimHistory.length + 1} (New)
+                </span>
+              )}
+            </div>
+          )}
+
+          {round === 1 && !currentHeat && (
+            <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-300">
+              <span className="font-medium text-zinc-400">Participants:</span>
+              {latestSavedElim && latestSavedCount > 0 && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="elim-source"
+                    checked={participantSource === 'LATEST_SAVED'}
+                    onChange={() => setParticipantSource('LATEST_SAVED')}
+                    className="accent-[#F15A24]"
+                  />
+                  <span>Advancing from Elimination {latestSavedElim.eliminationNumber} ({latestSavedCount})</span>
+                </label>
+              )}
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  name="elim-source"
+                  checked={participantSource === 'ALL' || !latestSavedElim}
+                  onChange={() => setParticipantSource('ALL')}
+                  className="accent-[#F15A24]"
+                />
+                <span>All verified participants ({verifiedWithTrunk.length})</span>
+              </label>
+            </div>
+          )}
+
+          {round === 1 && isThisRoundLive && currentHeat?.decisionSaved && (
+            <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-200">
+              Reopened: save again to update results. Ranking keeps using the last saved list until you save again.
+            </p>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               {round === 1 && !currentHeat && (
@@ -577,6 +766,27 @@ function RoundModal({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {round === 1 && creatingNewElim && (
+                <AdminButton
+                  variant="secondary"
+                  onClick={() => setCreatingNewElim(false)}
+                >
+                  Cancel
+                </AdminButton>
+              )}
+              {round === 1 && currentHeat && isThisRoundClosed && currentHeat.decisionSaved && !isOtherHeatOpen && (
+                <AdminButton
+                  variant="primary"
+                  disabled={busy}
+                  onClick={() => {
+                    setParticipantSource(latestSavedElim && latestSavedCount > 1 ? 'LATEST_SAVED' : 'ALL');
+                    setCreatingNewElim(true);
+                  }}
+                >
+                  <Play className="size-4" aria-hidden="true" />
+                  New elimination round
+                </AdminButton>
+              )}
               {!currentHeat && (
                 <AdminButton
                   variant="primary"
@@ -825,14 +1035,32 @@ function RoundModal({
 
       <AdminConfirmDialog
         isOpen={confirmState?.type === 'START'}
-        title={`Start ${meta.title}?`}
-        message={round === 1
-          ? `Open ${meta.title.toLowerCase()} for ${division.categoryName}. Each judge must select exactly ${parsedLimit} participant(s).`
-          : `This opens the ${meta.title.toLowerCase()} on all judges' private scoring screens for ${division.categoryName}.`}
+        title={`Start ${round === 1 ? `Elimination ${elimHistory.length + 1}` : meta.title}?`}
+        message={startConfirmMessage}
         confirmLabel="Start round"
         tone="primary"
         busy={busy}
         onConfirm={handleStartConfirmed}
+        onCancel={() => setConfirmState(null)}
+      />
+      <AdminConfirmDialog
+        isOpen={confirmState?.type === 'SAVE_MISMATCH'}
+        title="Save selection?"
+        message={`${selectedCount} selected, picks per judge is ${targetN}. Save anyway?`}
+        confirmLabel="Save results"
+        tone="primary"
+        busy={savingSelection}
+        onConfirm={() => { setConfirmState(null); performSaveResults(); }}
+        onCancel={() => setConfirmState(null)}
+      />
+      <AdminConfirmDialog
+        isOpen={confirmState?.type === 'DISCARD'}
+        title="Discard changes?"
+        message="You have unsaved changes to who advances. Close without saving?"
+        confirmLabel="Discard changes"
+        tone="danger"
+        busy={false}
+        onConfirm={() => { setConfirmState(null); setIsDirty(false); setDraftIds(null); onClose?.(); }}
         onCancel={() => setConfirmState(null)}
       />
       <AdminConfirmDialog
@@ -1380,8 +1608,17 @@ export function CategoryRoundButtons({
       ? { tone: 'green', label: `${closedCompCount} done` }
       : { tone: 'grey', label: 'Not started' };
 
+  const elimHistory = useMemo(() => division?.eliminationHistory || [], [division?.eliminationHistory]);
+  const liveElim = (division?.rounds || []).find((r) => r.round === 1 && r.status === 'OPEN') || null;
+  const closedElims = (division?.rounds || []).filter((r) => r.round === 1 && r.status === 'CLOSED');
+  const closedElimCount = closedElims.length;
+  const elimBadge = liveElim
+    ? { tone: 'amber', label: `Elimination ${liveElim.eliminationNumber || 1} · Live` }
+    : closedElimCount > 0
+      ? { tone: 'green', label: `${closedElimCount} done` }
+      : { tone: 'grey', label: 'Not started' };
   const buttons = [
-    { id: 1, label: 'Elimination round', icon: Vote, badge: roundBadge(elimHeat) },
+    { id: 1, label: 'Elimination round', icon: Vote, badge: elimBadge },
     { id: 2, label: 'Ranking', icon: ListOrdered, badge: roundBadge(rankHeat) },
     { id: 3, label: 'Title round', icon: Crown, badge: roundBadge(titleHeat) },
     ...(showComparisonTile
