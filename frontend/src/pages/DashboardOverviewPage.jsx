@@ -312,7 +312,7 @@ export function DashboardOverviewPage() {
                     <div className="pl-4"><dt className="text-xs text-zinc-400">Open heats</dt><dd className="mt-2 text-2xl font-bold text-white tabular-nums">{number.format(stats.openHeats)}</dd></div>
                   </dl>
                 )}
-                <Link to="/admin/judge" className="flex items-center justify-between gap-2 border-t border-white/10 px-5 py-3.5 text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.03] hover:text-white">
+                <Link to="/admin/judging" className="flex items-center justify-between gap-2 border-t border-white/10 px-5 py-3.5 text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.03] hover:text-white">
                   Open judging control room <ArrowRight className="size-4" aria-hidden="true" />
                 </Link>
               </Panel>

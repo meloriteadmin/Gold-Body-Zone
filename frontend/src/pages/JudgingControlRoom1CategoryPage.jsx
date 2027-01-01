@@ -168,7 +168,7 @@ export function JudgingControlRoom1CategoryPage() {
             dash={dash}
             busy={busy}
             showComparisonTile
-            onGoCheckIn={() => navigate(`/admin/judge?c=${competitionId}`)}
+            onGoCheckIn={() => navigate(`/admin/judging/${competitionId}/check-in?categoryId=${categoryId}`)}
             onOpenHeat={openLiveHeat}
             onCloseHeat={closeHeat}
             onReopenHeat={reopenHeat}

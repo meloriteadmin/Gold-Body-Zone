@@ -25,8 +25,10 @@ import {
   AdminToast,
   humanizeError,
 } from '../components/admin/AdminUi.jsx';
+import { FinalResultsSlide } from '../components/admin/live/FinalResultsSlide.jsx';
 import { ResetScoringDialog } from '../components/admin/live/JudgingOverview.jsx';
-import { GhostButton, IosNavBar, SectionCard, TrunkBadge, participantLabel } from '../components/admin/live/liveUi.jsx';
+import { RoundRunnerView } from '../components/admin/live/RoundRunnerView.jsx';
+import { GhostButton, IosNavBar } from '../components/admin/live/liveUi.jsx';
 import { apiClient } from '../lib/apiClient.js';
 import { formatDate } from '../utils/formatters.js';
 
@@ -55,7 +57,7 @@ export function JudgingControlRoom1DetailPage() {
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState('');
   const [flashError, setFlashError] = useState(false);
-  const [subView, setSubView] = useState('HUB'); // 'HUB' | 'RESULTS' | 'HISTORY' | 'LOG'
+  const [subView, setSubView] = useState('HUB'); // 'HUB' | 'FINALS' | 'RESULTS' | 'HISTORY' | 'LOG'
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
@@ -183,48 +185,54 @@ export function JudgingControlRoom1DetailPage() {
     { label: 'Assigned judges', value: judges.length },
   ];
 
-  if (subView === 'RESULTS') {
-    const displayAwards = overallTitleAwards.length ? overallTitleAwards : titleAwards;
+  const run = async (fn, successText) => {
+    setBusy(true);
+    try {
+      await fn();
+      if (successText) notify(successText);
+      await load({ silent: true });
+      return true;
+    } catch (err) {
+      notify(humanizeError(err.message, 'Action failed.'), true);
+      await load({ silent: true });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (subView === 'FINALS') {
     return (
-      <div className="ios-slide-enter w-full space-y-5">
+      <div className="w-full space-y-5">
         <AdminPageHeader description="Manage check-in, judges and scoring." />
-        <IosNavBar backLabel={competition.name} onBack={() => setSubView('HUB')} title="Final Results" subtitle="Summary of titles, finals ranking, and category prizes." />
-        <SectionCard title={`${competition.name} — Official Results`} icon={Trophy}>
-          <div className="grid gap-5 xl:grid-cols-2">
-            <div>
-              <p className="mb-2 text-[11px] font-bold tracking-wider text-[#F15A24] uppercase">Overall Titles</p>
-              {displayAwards.length === 0 ? (
-                <p className="text-xs text-zinc-500">No overall titles awarded yet.</p>
-              ) : (
-                <div className="space-y-2">
-                  {displayAwards.map((a) => (
-                    <div key={`${a.categoryId || 'ALL'}:${a.title}`} className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#141416] p-3">
-                      {a.participant?.trunkNumber != null && <TrunkBadge value={a.participant.trunkNumber} size="sm" />}
-                      <span className="flex-1 truncate text-sm font-bold text-white">{a.participant ? participantLabel(a.participant) : 'Removed participant'}</span>
-                      <AdminStatusBadge tone="green">{a.title}</AdminStatusBadge>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div>
-              <p className="mb-2 text-[11px] font-bold tracking-wider text-[#F15A24] uppercase">Finals Ranking</p>
-              {!round2?.results ? (
-                <p className="text-xs text-zinc-500">No Finals ranking round completed yet.</p>
-              ) : (
-                <ol className="space-y-1.5">
-                  {round2.results.rows.map((r) => (
-                    <li key={r.registrationId} className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#141416] px-3 py-2 text-sm">
-                      <span className="w-8 font-display text-xl font-extrabold text-white">{r.position}</span>
-                      <TrunkBadge value={r.participant?.trunkNumber} size="sm" />
-                      <span className="font-bold text-white">{r.participant?.participantName}</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </div>
-          </div>
-        </SectionCard>
+        <AdminToast message={flash} tone={flashError ? 'error' : 'success'} onClose={() => setFlash('')} />
+        <RoundRunnerView
+          scope="FINALS"
+          competition={competition}
+          dash={dash}
+          busy={busy}
+          onBack={() => setSubView('HUB')}
+          onGoResults={() => setSubView('RESULTS')}
+          onOpenHeat={(body) => run(() => apiClient.openLiveHeat(competition.id, body), 'Form sent to judges’ screens.')}
+          onCloseHeat={(heat) => run(() => apiClient.closeLiveHeat(heat.id || heat.heatId), 'Form closed.')}
+          onReopenHeat={(heatId) => run(() => apiClient.reopenLiveHeat(heatId), 'Round reopened.')}
+          onCancelHeat={(heat) => run(() => apiClient.cancelLiveHeat(heat.id || heat.heatId), 'Form cancelled.')}
+          onUnlockSheet={(heatId, judgeId) => run(() => apiClient.unlockLiveJudgeSubmission(heatId, judgeId), 'Judge sheet reopened.')}
+          onAdvance={(heatId, ids, opts = {}) => run(() => apiClient.setLiveAdvancements(competition.id, heatId, ids, opts), 'Selection saved.')}
+          onSaveVoteTotals={(heatId, totals, reason, title = null) => run(() => apiClient.setLiveVoteTotals(competition.id, heatId, totals, reason, title), 'Adjusted votes saved.')}
+          onSaveRanking={(heatId, ids, reason) => run(() => apiClient.setLiveRanking(competition.id, heatId, ids, reason), 'Ranking saved.')}
+          onSaveTitleAwards={(awards) => run(() => apiClient.setLiveTitleAwards(competition.id, awards), 'Winners saved.')}
+          actionError={flashError ? flash : ''}
+        />
+      </div>
+    );
+  }
+
+  if (subView === 'RESULTS') {
+    return (
+      <div className="w-full space-y-5">
+        <AdminPageHeader description="Manage check-in, judges and scoring." />
+        <FinalResultsSlide dash={dash} onBack={() => setSubView('HUB')} />
       </div>
     );
   }
@@ -323,8 +331,8 @@ export function JudgingControlRoom1DetailPage() {
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => { setMenuOpen(false); navigate(`/admin/judge?c=${competition.id}`); }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-zinc-200 hover:bg-white/[0.06] hover:text-white lg:hidden"
+                    onClick={() => { setMenuOpen(false); setSubView('FINALS'); }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-zinc-200 hover:bg-white/[0.06] hover:text-white"
                   >
                     <Crown className="size-4 text-[#fb784b]" aria-hidden="true" /> Finals
                   </button>
@@ -332,7 +340,7 @@ export function JudgingControlRoom1DetailPage() {
                     type="button"
                     role="menuitem"
                     onClick={() => { setMenuOpen(false); setSubView('RESULTS'); }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-zinc-200 hover:bg-white/[0.06] hover:text-white lg:hidden"
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-zinc-200 hover:bg-white/[0.06] hover:text-white"
                   >
                     <Trophy className="size-4 text-[#fb784b]" aria-hidden="true" /> Results
                   </button>
