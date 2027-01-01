@@ -320,12 +320,13 @@ function RoundModal({
 
   const submitted = currentHeat?.judgesSubmitted ?? 0;
   const totalJudges = currentHeat?.totalJudges ?? judges.length;
+  const hasVotes = Boolean(currentHeat && submitted > 0);
   const targetN = currentHeat?.target ?? (limitValid ? parsedLimit : Math.min(6, maxPick));
 
-  const tieInfo = useMemo(() => detectTie(currentHeat), [currentHeat]);
+  const tieInfo = useMemo(() => (hasVotes ? detectTie(currentHeat) : null), [hasVotes, currentHeat]);
   const elimAuto = useMemo(
-    () => (round === 1 ? computeEliminationAutoSelection(currentHeat) : null),
-    [round, currentHeat]
+    () => (round === 1 && hasVotes ? computeEliminationAutoSelection(currentHeat) : null),
+    [round, hasVotes, currentHeat]
   );
 
   const isManualSelection = round === 1 && (currentHeat ? Boolean(currentHeat.decisionSaved) : preManualChanged);
@@ -333,8 +334,9 @@ function RoundModal({
     if (round !== 1) return new Set();
     if (!currentHeat) return preSelectedIds;
     if (currentHeat.decisionSaved) return new Set(currentHeat.advancementIds || []);
+    if (!hasVotes) return new Set();
     return elimAuto?.autoSelectedSet || new Set();
-  }, [round, currentHeat, preSelectedIds, elimAuto]);
+  }, [round, currentHeat, hasVotes, preSelectedIds, elimAuto]);
 
   const titleResults = Array.isArray(currentHeat?.liveResults) ? currentHeat.liveResults : [];
   const selectedTitleResult = titleResults[activeTitleTab] || titleResults[0] || null;
@@ -355,14 +357,14 @@ function RoundModal({
     if (round === 1) {
       return (currentHeat.liveResults?.rows || []).map((r) => ({
         registrationId: r.registrationId,
-        position: r.position,
+        position: hasVotes ? r.position : null,
         participant: r.participant,
-        score: r.votes,
+        score: hasVotes ? r.votes : null,
         votedByJudgeIds: r.votedByJudgeIds || [],
-        isTied: Boolean(r.isTied),
-        tieBadge: r.isTied ? 'Tie' : null,
+        isTied: hasVotes ? Boolean(r.isTied) : false,
+        tieBadge: hasVotes && r.isTied ? 'Tie' : null,
         advances: activeSelectedSet.has(r.registrationId),
-        eliminated: r.eliminated,
+        eliminated: hasVotes ? r.eliminated : false,
       }));
     }
     if (round === 2) {
@@ -393,7 +395,7 @@ function RoundModal({
   }, [currentHeat, round, nextRoundParticipants, preSelectedIds, activeSelectedSet, tieInfo, selectedTitleResult]);
 
   const selectedCount = activeSelectedSet.size;
-  const countMismatch = round === 1 && targetN > 0 && selectedCount !== targetN && (Boolean(currentHeat) || preManualChanged);
+  const countMismatch = round === 1 && targetN > 0 && selectedCount !== targetN && (hasVotes || isManualSelection);
 
   const toggleParticipant = async (registrationId) => {
     if (round !== 1 || savingSelection) return;
@@ -489,7 +491,7 @@ function RoundModal({
             <span>
               Judges submitted: <strong className="text-white">{submitted} / {totalJudges}</strong>
             </span>
-            {round === 1 && (
+            {round === 1 && (hasVotes || isManualSelection) && (
               <span className="inline-flex items-center gap-3">
                 <span className={countMismatch ? 'font-semibold text-amber-300' : 'text-zinc-200'}>
                   {selectedCount} of {targetN || '—'} selected
@@ -505,6 +507,9 @@ function RoundModal({
                   </button>
                 )}
               </span>
+            )}
+            {round === 1 && currentHeat && !hasVotes && !isManualSelection && (
+              <span className="text-zinc-400">Waiting for judges&apos; votes</span>
             )}
             {isThisRoundLive && (
               <span className="inline-flex items-center gap-1.5 text-amber-300">
@@ -586,10 +591,10 @@ function RoundModal({
                 <AdminButton
                   variant="danger"
                   disabled={busy || submitted === 0}
-                  title={submitted === 0 ? 'Wait for at least 1 judge submission before closing.' : 'Close and lock results'}
+                  title={submitted === 0 ? 'Available after the first judge submits' : 'Close and lock results'}
                   onClick={() => setConfirmState({ type: 'CLOSE' })}
                 >
-                  <Square className="size-3.5" aria-hidden="true" />
+                  <Square className="size-3.5 fill-current" aria-hidden="true" />
                   Close round
                 </AdminButton>
               )}
@@ -608,6 +613,12 @@ function RoundModal({
             </div>
           </div>
 
+          {isThisRoundLive && !hasVotes && (
+            <p className="flex items-center gap-2 text-xs text-zinc-300">
+              <span className="size-1.5 animate-pulse rounded-full bg-amber-400" aria-hidden="true" />
+              Waiting for judges&apos; votes
+            </p>
+          )}
           {!currentHeat && startDisabledReason && (
             <p className="flex items-center gap-2 text-xs text-amber-300">
               <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
@@ -856,7 +867,7 @@ function RoundModal({
   );
 }
 
-function ParticipantsListModal({ competition, division, onClose }) {
+function ParticipantsListModal({ competition, division, onClose, onGoCheckIn }) {
   const [search, setSearch] = useState('');
   const allParticipants = useMemo(() => division?.participants || [], [division?.participants]);
   const elimHeat = getLatestRoundHeat(division, 1);
@@ -887,7 +898,7 @@ function ParticipantsListModal({ competition, division, onClose }) {
         </div>
       )}
     >
-      <div className="shrink-0 border-b border-white/[0.08] bg-[#141414]/60 px-5 py-3.5 md:px-6">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#141414]/60 px-5 py-3.5 md:px-6">
         <AdminSearchBar
           id="category-participants-search"
           value={search}
@@ -895,6 +906,17 @@ function ParticipantsListModal({ competition, division, onClose }) {
           onClear={() => setSearch('')}
           placeholder="Search by name, phone, or trunk number"
         />
+        {onGoCheckIn && (
+          <AdminButton
+            variant="secondary"
+            onClick={() => {
+              onClose();
+              onGoCheckIn();
+            }}
+          >
+            Edit attendance
+          </AdminButton>
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {filtered.length === 0 ? (
@@ -1024,6 +1046,7 @@ export function CategoryRoundButtons({
           competition={competition}
           division={division}
           onClose={() => setOpenModal(null)}
+          onGoCheckIn={onGoCheckIn}
         />
       )}
     </>

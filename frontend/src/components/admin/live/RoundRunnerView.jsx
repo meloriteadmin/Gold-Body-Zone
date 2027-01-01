@@ -14,6 +14,7 @@ import {
   Loader2,
   Play,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   Swords,
@@ -23,6 +24,8 @@ import {
   Vote,
   X,
 } from 'lucide-react';
+import { CategoryRoundButtons } from './CategoryRoundModals.jsx';
+import { ResetScoringDialog } from './JudgingOverview.jsx';
 import {
   Banner,
   GhostButton,
@@ -1529,6 +1532,7 @@ export function RoundRunnerView({
   onGoResults,
   onOpenHeat,
   onCloseHeat,
+  onReopenHeat,
   onCancelHeat,
   onUnlockSheet,
   onAdvance,
@@ -1538,12 +1542,14 @@ export function RoundRunnerView({
   onSavePlacements,
   onSaveCategoryPrizes,
   onSaveTitleAwards,
+  onReset,
   actionError = '',
 }) {
   const { judges, openHeat, titleAwards = [], standardTitles = [] } = dash;
   const [startOpen, setStartOpen] = useState(false);
   const [startInitialChoice, setStartInitialChoice] = useState('');
   const [showLineup, setShowLineup] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
 
   // Scope-specific participants
   const allVerifiedTrunked = useMemo(
@@ -1731,24 +1737,62 @@ export function RoundRunnerView({
         onBack={onBack}
         title={navTitle}
         subtitle={navSubtitle}
-        right={!canShowStartButton ? null : hasTopPerformer ? (
-          <GhostButton
-            disabled={busy}
-            onClick={() => openStartRound('')}
-            className="min-h-10 px-3.5 text-xs"
-          >
-            <Play className="h-3.5 w-3.5" /> Start Another Round
-          </GhostButton>
-        ) : (
-          <PrimaryButton
-            disabled={busy}
-            onClick={() => openStartRound('')}
-            className="min-h-10 px-4"
-          >
-            <Play className="h-3.5 w-3.5" /> Start Round {rounds.length + 1}
-          </PrimaryButton>
+        right={(
+          <div className="flex flex-wrap items-center gap-2">
+            {scope === 'CATEGORY' && onReset && (
+              <GhostButton
+                disabled={busy}
+                onClick={() => setResetOpen(true)}
+                className="min-h-10 border-red-500/30 text-red-300 hover:border-red-500/60 hover:bg-red-500/10 hover:text-red-200"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Reset scoring
+              </GhostButton>
+            )}
+            {!canShowStartButton ? null : hasTopPerformer ? (
+              <GhostButton
+                disabled={busy}
+                onClick={() => openStartRound('')}
+                className="min-h-10 px-3.5 text-xs"
+              >
+                <Play className="h-3.5 w-3.5" /> Start Another Round
+              </GhostButton>
+            ) : (
+              <PrimaryButton
+                disabled={busy}
+                onClick={() => openStartRound('')}
+                className="min-h-10 px-4"
+              >
+                <Play className="h-3.5 w-3.5" /> Start Round {rounds.length + 1}
+              </PrimaryButton>
+            )}
+          </div>
         )}
       />
+
+      <ResetScoringDialog
+        isOpen={resetOpen}
+        competitionName={competition.name}
+        busy={busy}
+        onConfirm={() => {
+          setResetOpen(false);
+          onReset?.({ skipConfirm: true });
+        }}
+        onCancel={() => setResetOpen(false)}
+      />
+
+      {scope === 'CATEGORY' && division && (
+        <CategoryRoundButtons
+          competition={competition}
+          division={division}
+          dash={dash}
+          busy={busy}
+          onGoCheckIn={onGoCheckIn}
+          onOpenHeat={onOpenHeat}
+          onCloseHeat={onCloseHeat}
+          onReopenHeat={onReopenHeat}
+          onSaveAdvancements={(body) => onAdvance?.(body.heatId, body.reset ? [] : body.registrationIds, { reset: body.reset })}
+        />
+      )}
 
       {needsAdvanceSave && (
         <Banner tone="warn">
@@ -1831,7 +1875,8 @@ export function RoundRunnerView({
         </Banner>
       )}
 
-      {/* Line-up Card */}
+      {/* Line-up Card (Finals only — category pages use the Participants list popup) */}
+      {scope === 'FINALS' && (
       <div className="rounded-2xl border border-white/[0.08] bg-[#1c1c1e] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -1903,6 +1948,7 @@ export function RoundRunnerView({
           </div>
         )}
       </div>
+      )}
 
       {/* Prominent Top Performer & Category Winners Card (ONLY inside this category) */}
       {scope === 'CATEGORY' && (division?.placements?.length > 0 || division?.qualifiers?.length > 0) && (
