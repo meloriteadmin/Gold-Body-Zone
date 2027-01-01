@@ -1,0 +1,1031 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  AlertTriangle,
+  Crown,
+  ListOrdered,
+  Play,
+  RotateCcw,
+  Square,
+  Swords,
+  Users,
+  Vote,
+  X,
+} from 'lucide-react';
+import {
+  AdminButton,
+  AdminConfirmDialog,
+  AdminEmptyState,
+  AdminSearchBar,
+  AdminStatusBadge,
+} from '../AdminUi.jsx';
+import { Z_INDEX } from '../../../constants/zIndex.js';
+
+const ROUND_META = {
+  1: { key: 'ELIMINATION', title: 'Elimination round', icon: Vote },
+  2: { key: 'RANKING', title: 'Ranking', icon: ListOrdered },
+  3: { key: 'TITLE', title: 'Title round', icon: Crown },
+};
+
+function ordinal(n) {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  if (n % 10 === 1) return `${n}st`;
+  if (n % 10 === 2) return `${n}nd`;
+  if (n % 10 === 3) return `${n}rd`;
+  return `${n}th`;
+}
+
+function roundBadge(heat) {
+  if (!heat) return { tone: 'grey', label: 'Not started' };
+  if (heat.status === 'OPEN') return { tone: 'amber', label: 'Live' };
+  if (heat.status === 'CLOSED') return { tone: 'green', label: 'Closed' };
+  return { tone: 'grey', label: 'Not started' };
+}
+
+function getLatestRoundHeat(division, round) {
+  const matching = (division?.rounds || []).filter((r) => r.round === round);
+  if (matching.length === 0) return null;
+  return matching.find((r) => r.status === 'OPEN') || matching[matching.length - 1];
+}
+
+function getOpenHeatCategoryName(dash, currentCategoryId) {
+  const open = dash?.openHeat;
+  if (!open) return null;
+  if (open.categoryId && open.categoryId === currentCategoryId) return null;
+  if (open.categoryId) {
+    const cat = (dash?.categories || []).find((c) => c.id === open.categoryId);
+    return cat?.name || open.categoryName || 'another category';
+  }
+  return open.label || 'Finals';
+}
+
+function computeEliminationAutoSelection(heat) {
+  if (!heat || !heat.liveResults) {
+    return {
+      autoSelectedSet: new Set(),
+      tiedCutoffSet: new Set(),
+      tiePosition: null,
+      tieLabel: null,
+      tieParticipantIds: [],
+      tieSelectionLimit: null,
+    };
+  }
+  const rows = (heat.liveResults.rows || []).filter((r) => !r.eliminated);
+  const limit = heat.target;
+  if (!limit || limit <= 0) {
+    return {
+      autoSelectedSet: new Set(rows.filter((r) => r.votes > 0).map((r) => r.registrationId)),
+      tiedCutoffSet: new Set(),
+      tiePosition: null,
+      tieLabel: null,
+      tieParticipantIds: [],
+      tieSelectionLimit: null,
+    };
+  }
+  if (rows.length > limit) {
+    const cutVotes = rows[limit - 1]?.votes;
+    const nextVotes = rows[limit]?.votes;
+    if (cutVotes != null && cutVotes === nextVotes) {
+      const clearlyAbove = rows.filter((r) => r.votes > cutVotes);
+      const tied = rows.filter((r) => r.votes === cutVotes);
+      const tiePosition = clearlyAbove.length + 1;
+      const needed = Math.max(1, limit - clearlyAbove.length);
+      return {
+        autoSelectedSet: new Set(clearlyAbove.map((r) => r.registrationId)),
+        tiedCutoffSet: new Set(tied.map((r) => r.registrationId)),
+        tiePosition,
+        tieLabel: `Tie at ${ordinal(tiePosition)} place`,
+        tieParticipantIds: tied.map((r) => r.registrationId),
+        tieSelectionLimit: needed,
+      };
+    }
+  }
+  return {
+    autoSelectedSet: new Set(rows.slice(0, limit).map((r) => r.registrationId)),
+    tiedCutoffSet: new Set(),
+    tiePosition: null,
+    tieLabel: null,
+    tieParticipantIds: [],
+    tieSelectionLimit: null,
+  };
+}
+
+function detectTie(heat) {
+  if (!heat || !heat.liveResults) return null;
+  if (heat.round === 1) {
+    const info = computeEliminationAutoSelection(heat);
+    if (info.tieLabel) {
+      return {
+        label: `${info.tieLabel}. Select who advances.`,
+        participantIds: info.tieParticipantIds,
+        selectionLimit: info.tieSelectionLimit,
+        tiedSet: info.tiedCutoffSet,
+        tiePosition: info.tiePosition,
+        tieBadge: info.tieLabel,
+      };
+    }
+    return { label: null, participantIds: [], selectionLimit: null, tiedSet: new Set(), tiePosition: null, tieBadge: null };
+  }
+
+  if (heat.round === 2) {
+    const rows = heat.liveResults.rows || [];
+    const firstPlace = rows.filter((r) => r.position === 1);
+    const tiedSet = new Set(rows.filter((r) => r.isTied).map((r) => r.registrationId));
+    if (firstPlace.length > 1) {
+      return {
+        label: `Tie for 1st place (${firstPlace[0]?.total ?? 0} pts)`,
+        participantIds: firstPlace.map((r) => r.registrationId),
+        selectionLimit: null,
+        tiedSet,
+        tiePosition: 1,
+        tieBadge: 'Tie',
+      };
+    }
+    return { label: null, participantIds: [], selectionLimit: null, tiedSet, tiePosition: null, tieBadge: null };
+  }
+
+  const titleResults = Array.isArray(heat.liveResults) ? heat.liveResults : [];
+  const tiedTitle = titleResults.find((t) => t.isTied && (t.tieRegistrationIds || []).length > 1);
+  if (tiedTitle) {
+    return {
+      label: `Tie for "${tiedTitle.title}"`,
+      title: tiedTitle.title,
+      participantIds: tiedTitle.tieRegistrationIds,
+      selectionLimit: null,
+      tiedSet: new Set(tiedTitle.tieRegistrationIds),
+      tiePosition: 1,
+      tieBadge: 'Tie',
+    };
+  }
+  return { label: null, participantIds: [], selectionLimit: null, tiedSet: new Set(), tiePosition: null, tieBadge: null };
+}
+
+function SharedPortalModal({ title, subtitle, badge = null, onClose, children, footer = null }) {
+  const closeRef = useRef(null);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeRef.current?.focus();
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      className={`fixed inset-0 ${Z_INDEX.MODAL_OVERLAY} flex items-center justify-center bg-black/75 p-0 backdrop-blur-sm md:p-4`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+    >
+      <div
+        className={`relative ${Z_INDEX.MODAL} flex h-full w-full flex-col overflow-hidden bg-[#171717] text-white shadow-2xl md:h-[88vh] md:max-h-[900px] md:w-[1160px] md:max-w-[94vw] md:rounded-2xl md:border md:border-white/10`}
+      >
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-white/10 px-5 py-4 md:px-6">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h3 className="font-display text-2xl font-bold tracking-wide text-white uppercase">
+                {title}
+              </h3>
+              {badge}
+            </div>
+            {subtitle && (
+              <p className="mt-1 truncate text-xs text-zinc-400">{subtitle}</p>
+            )}
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#222222] text-zinc-300 transition-colors hover:border-white/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {children}
+
+        {footer && (
+          <div className="shrink-0 border-t border-white/10 bg-[#141414] px-5 py-3 md:px-6">
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function RoundModal({
+  round,
+  competition,
+  division,
+  dash,
+  busy,
+  onClose,
+  onGoCheckIn,
+  onOpenHeat,
+  onCloseHeat,
+  onReopenHeat,
+  onSaveAdvancements,
+}) {
+  const meta = ROUND_META[round];
+  const elimHeat = getLatestRoundHeat(division, 1);
+  const rankHeat = getLatestRoundHeat(division, 2);
+  const titleHeat = getLatestRoundHeat(division, 3);
+  const currentHeat = round === 1 ? elimHeat : round === 2 ? rankHeat : titleHeat;
+  const badgeInfo = roundBadge(currentHeat);
+  const judges = useMemo(() => dash?.judges || [], [dash?.judges]);
+  const submittedJudgeSet = useMemo(
+    () => new Set(currentHeat?.submittedJudgeIds || []),
+    [currentHeat?.submittedJudgeIds]
+  );
+
+  const verifiedWithTrunk = useMemo(
+    () => (division?.participants || []).filter((p) => p.isVerified && p.trunkNumber != null),
+    [division?.participants]
+  );
+
+  const nextRoundParticipants = useMemo(() => {
+    if (round === 1) return verifiedWithTrunk;
+    if (elimHeat?.status === 'CLOSED' && elimHeat.decisionSaved) {
+      const savedSet = new Set(elimHeat.advancementIds || []);
+      const filtered = verifiedWithTrunk.filter((p) => savedSet.has(p.id));
+      if (filtered.length > 0) return filtered;
+    }
+    return verifiedWithTrunk;
+  }, [round, verifiedWithTrunk, elimHeat]);
+
+  const maxSelect = verifiedWithTrunk.length;
+  const maxPick = Math.max(0, maxSelect - 1);
+  const defaultLimit = maxPick >= 1 ? String(Math.min(6, maxPick)) : '';
+  const [selectionLimit, setSelectionLimit] = useState(defaultLimit);
+  const [pickTouched, setPickTouched] = useState(false);
+  const [preSelectedIds, setPreSelectedIds] = useState(() => new Set());
+  const [preManualChanged, setPreManualChanged] = useState(false);
+  const [titleLabel, setTitleLabel] = useState('Category Winner');
+  const [activeTitleTab, setActiveTitleTab] = useState(0);
+  const [confirmState, setConfirmState] = useState(null);
+  const [savingSelection, setSavingSelection] = useState(false);
+
+  const otherOpenCat = getOpenHeatCategoryName(dash, division.categoryId);
+  const isThisRoundLive = currentHeat?.status === 'OPEN';
+  const isThisRoundClosed = currentHeat?.status === 'CLOSED';
+  const isOtherHeatOpen = Boolean(dash?.openHeat) && !isThisRoundLive;
+
+  const parsedLimit = Number(selectionLimit);
+  const limitValid =
+    round !== 1
+    || (maxPick >= 1
+      && selectionLimit.trim() !== ''
+      && Number.isInteger(parsedLimit)
+      && parsedLimit >= 1
+      && parsedLimit <= maxPick);
+
+  const pickError =
+    round === 1 && !currentHeat && maxPick >= 1 && !limitValid && pickTouched
+      ? `Must be between 1 and ${maxPick}`
+      : '';
+
+  let startDisabledReason = '';
+  if (isOtherHeatOpen && otherOpenCat) {
+    startDisabledReason = `Close the round in ${otherOpenCat} first.`;
+  } else if (isOtherHeatOpen && dash?.openHeat) {
+    startDisabledReason = `Close "${dash.openHeat.label || 'the open round'}" first.`;
+  } else if (round === 1 && maxSelect === 0) {
+    startDisabledReason = 'No verified participants with trunk numbers.';
+  } else if (round === 1 && maxPick < 1) {
+    startDisabledReason = 'At least 2 verified participants are required for elimination.';
+  } else if (round === 1 && !limitValid) {
+    startDisabledReason = `Must be between 1 and ${maxPick}.`;
+  } else if (round === 3 && !titleLabel.trim()) {
+    startDisabledReason = 'Enter a title name before starting.';
+  }
+
+  let reopenDisabledReason = '';
+  if (isThisRoundClosed && isOtherHeatOpen && otherOpenCat) {
+    reopenDisabledReason = `Close the round in ${otherOpenCat} first.`;
+  }
+
+  const submitted = currentHeat?.judgesSubmitted ?? 0;
+  const totalJudges = currentHeat?.totalJudges ?? judges.length;
+  const targetN = currentHeat?.target ?? (limitValid ? parsedLimit : Math.min(6, maxPick));
+
+  const tieInfo = useMemo(() => detectTie(currentHeat), [currentHeat]);
+  const elimAuto = useMemo(
+    () => (round === 1 ? computeEliminationAutoSelection(currentHeat) : null),
+    [round, currentHeat]
+  );
+
+  const isManualSelection = round === 1 && (currentHeat ? Boolean(currentHeat.decisionSaved) : preManualChanged);
+  const activeSelectedSet = useMemo(() => {
+    if (round !== 1) return new Set();
+    if (!currentHeat) return preSelectedIds;
+    if (currentHeat.decisionSaved) return new Set(currentHeat.advancementIds || []);
+    return elimAuto?.autoSelectedSet || new Set();
+  }, [round, currentHeat, preSelectedIds, elimAuto]);
+
+  const titleResults = Array.isArray(currentHeat?.liveResults) ? currentHeat.liveResults : [];
+  const selectedTitleResult = titleResults[activeTitleTab] || titleResults[0] || null;
+
+  const rows = useMemo(() => {
+    if (!currentHeat) {
+      return nextRoundParticipants.map((p) => ({
+        registrationId: p.id,
+        position: null,
+        participant: p,
+        score: null,
+        votedByJudgeIds: [],
+        isTied: false,
+        tieBadge: null,
+        advances: round === 1 && preSelectedIds.has(p.id),
+      }));
+    }
+    if (round === 1) {
+      return (currentHeat.liveResults?.rows || []).map((r) => ({
+        registrationId: r.registrationId,
+        position: r.position,
+        participant: r.participant,
+        score: r.votes,
+        votedByJudgeIds: r.votedByJudgeIds || [],
+        isTied: Boolean(r.isTied),
+        tieBadge: r.isTied ? 'Tie' : null,
+        advances: activeSelectedSet.has(r.registrationId),
+        eliminated: r.eliminated,
+      }));
+    }
+    if (round === 2) {
+      return (currentHeat.liveResults?.rows || []).map((r) => ({
+        registrationId: r.registrationId,
+        position: r.position,
+        participant: r.participant,
+        score: r.total,
+        votedByJudgeIds: [],
+        isTied: Boolean(tieInfo?.tiedSet?.has(r.registrationId)),
+        tieBadge: tieInfo?.tiedSet?.has(r.registrationId) ? 'Tie' : null,
+        advances: false,
+      }));
+    }
+    const list = selectedTitleResult?.votes || [];
+    const topVotes = list[0]?.votes || 0;
+    const isTied = Boolean(selectedTitleResult?.isTied);
+    return list.map((r, idx) => ({
+      registrationId: r.registrationId,
+      position: idx + 1,
+      participant: r.participant,
+      score: r.votes,
+      votedByJudgeIds: r.votedByJudgeIds || [],
+      isTied: isTied && r.votes === topVotes && topVotes > 0,
+      tieBadge: isTied && r.votes === topVotes && topVotes > 0 ? 'Tie' : null,
+      advances: !isTied && selectedTitleResult?.winnerId === r.registrationId,
+    }));
+  }, [currentHeat, round, nextRoundParticipants, preSelectedIds, activeSelectedSet, tieInfo, selectedTitleResult]);
+
+  const selectedCount = activeSelectedSet.size;
+  const countMismatch = round === 1 && targetN > 0 && selectedCount !== targetN && (Boolean(currentHeat) || preManualChanged);
+
+  const toggleParticipant = async (registrationId) => {
+    if (round !== 1 || savingSelection) return;
+    if (!currentHeat) {
+      setPreSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(registrationId)) next.delete(registrationId);
+        else next.add(registrationId);
+        return next;
+      });
+      setPreManualChanged(true);
+      return;
+    }
+    const next = new Set(activeSelectedSet);
+    if (next.has(registrationId)) next.delete(registrationId);
+    else next.add(registrationId);
+    setSavingSelection(true);
+    try {
+      await onSaveAdvancements?.({
+        heatId: currentHeat.heatId,
+        registrationIds: [...next],
+      });
+    } finally {
+      setSavingSelection(false);
+    }
+  };
+
+  const resetToAuto = async () => {
+    if (round !== 1 || savingSelection) return;
+    if (!currentHeat) {
+      setPreSelectedIds(new Set());
+      setPreManualChanged(false);
+      return;
+    }
+    setSavingSelection(true);
+    try {
+      await onSaveAdvancements?.({
+        heatId: currentHeat.heatId,
+        reset: true,
+      });
+    } finally {
+      setSavingSelection(false);
+    }
+  };
+
+  const handleStartConfirmed = async () => {
+    setConfirmState(null);
+    const body = {
+      round,
+      categoryId: division.categoryId,
+      ...(division.groupId ? { groupId: division.groupId } : {}),
+    };
+    if (round === 1) body.selectionLimit = parsedLimit;
+    if (round === 3) body.titles = [titleLabel.trim() || 'Category Winner'];
+    await onOpenHeat(body);
+  };
+
+  const handleCloseConfirmed = async () => {
+    setConfirmState(null);
+    if (currentHeat?.heatId) await onCloseHeat(currentHeat, { skipConfirm: true });
+  };
+
+  const handleReopenConfirmed = async () => {
+    setConfirmState(null);
+    if (currentHeat?.heatId) await onReopenHeat(currentHeat.heatId);
+  };
+
+  const handleTieBreakConfirmed = async () => {
+    setConfirmState(null);
+    const body = {
+      round,
+      parentHeatId: currentHeat.heatId,
+      participantIds: tieInfo.participantIds,
+      ...(round === 1 && tieInfo.selectionLimit ? { selectionLimit: tieInfo.selectionLimit } : {}),
+      ...(round === 3 && tieInfo.title ? { title: tieInfo.title } : {}),
+    };
+    await onOpenHeat(body);
+  };
+
+  const closeWarning = submitted < totalJudges
+    ? `${submitted} of ${totalJudges} judges submitted. Close anyway? Results will be locked.`
+    : `All ${totalJudges} judges submitted. Close this round and lock the results?`;
+
+  return (
+    <>
+      <SharedPortalModal
+        title={meta.title}
+        subtitle={`${competition.name} · ${division.categoryName}${division.groupName ? ` (${division.groupName})` : ''}`}
+        badge={<AdminStatusBadge tone={badgeInfo.tone}>{badgeInfo.label}</AdminStatusBadge>}
+        onClose={onClose}
+        footer={(
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 tabular-nums">
+            <span>
+              Judges submitted: <strong className="text-white">{submitted} / {totalJudges}</strong>
+            </span>
+            {round === 1 && (
+              <span className="inline-flex items-center gap-3">
+                <span className={countMismatch ? 'font-semibold text-amber-300' : 'text-zinc-200'}>
+                  {selectedCount} of {targetN || '—'} selected
+                </span>
+                {isManualSelection && (
+                  <button
+                    type="button"
+                    disabled={savingSelection || busy}
+                    onClick={resetToAuto}
+                    className="font-semibold text-[#fb784b] underline-offset-2 hover:underline disabled:opacity-50"
+                  >
+                    Reset to top {targetN} by votes
+                  </button>
+                )}
+              </span>
+            )}
+            {isThisRoundLive && (
+              <span className="inline-flex items-center gap-1.5 text-amber-300">
+                <span className="size-1.5 animate-pulse rounded-full bg-amber-400" aria-hidden="true" />
+                Updating live
+              </span>
+            )}
+          </div>
+        )}
+      >
+        {/* Action bar */}
+        <div className="shrink-0 space-y-3 border-b border-white/[0.08] bg-[#141414]/60 px-5 py-3.5 md:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              {round === 1 && !currentHeat && (
+                <div className="space-y-1">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-300">
+                    <span>Picks per judge</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      required
+                      value={selectionLimit}
+                      onChange={(e) => setSelectionLimit(e.target.value.replace(/\D+/g, ''))}
+                      onFocus={(e) => e.target.select()}
+                      onClick={(e) => e.target.select()}
+                      onBlur={() => setPickTouched(true)}
+                      disabled={maxPick < 1}
+                      aria-invalid={Boolean(pickError)}
+                      className={`h-10 w-16 rounded-lg border bg-[#222222] px-2 text-center text-sm font-semibold text-white tabular-nums focus:outline-none disabled:opacity-50 ${
+                        pickError ? 'border-red-500/70 focus:border-red-400' : 'border-white/15 focus:border-[#F15A24]'
+                      }`}
+                    />
+                  </label>
+                  <p className="text-[11px] text-zinc-400">How many athletes each judge selects.</p>
+                  {pickError && (
+                    <p className="text-[11px] font-medium text-red-400">{pickError}</p>
+                  )}
+                </div>
+              )}
+              {round === 1 && currentHeat && (
+                <div className="space-y-0.5">
+                  <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#222222] px-3 py-1.5 text-xs font-medium text-zinc-300 tabular-nums">
+                    Picks per judge: <strong className="text-white">{currentHeat.target ?? '—'}</strong>
+                  </span>
+                  <p className="pl-1 text-[11px] text-zinc-400">How many athletes each judge selects.</p>
+                </div>
+              )}
+              {!currentHeat && round === 3 && (
+                <label className="inline-flex items-center gap-2 text-xs text-zinc-300">
+                  <span>Title</span>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={titleLabel}
+                    onChange={(e) => setTitleLabel(e.target.value)}
+                    placeholder="Category Winner"
+                    className="h-10 w-56 rounded-lg border border-white/15 bg-[#222222] px-3 text-sm text-white placeholder:text-zinc-500 focus:border-[#F15A24] focus:outline-none"
+                  />
+                </label>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!currentHeat && (
+                <AdminButton
+                  variant="primary"
+                  disabled={busy || Boolean(startDisabledReason)}
+                  title={startDisabledReason || `Start ${meta.title}`}
+                  onClick={() => setConfirmState({ type: 'START' })}
+                >
+                  <Play className="size-4" aria-hidden="true" />
+                  Start round
+                </AdminButton>
+              )}
+
+              {isThisRoundLive && (
+                <AdminButton
+                  variant="danger"
+                  disabled={busy || submitted === 0}
+                  title={submitted === 0 ? 'Wait for at least 1 judge submission before closing.' : 'Close and lock results'}
+                  onClick={() => setConfirmState({ type: 'CLOSE' })}
+                >
+                  <Square className="size-3.5" aria-hidden="true" />
+                  Close round
+                </AdminButton>
+              )}
+
+              {isThisRoundClosed && (
+                <AdminButton
+                  variant="secondary"
+                  disabled={busy || Boolean(reopenDisabledReason)}
+                  title={reopenDisabledReason || 'Reopen this round'}
+                  onClick={() => setConfirmState({ type: 'REOPEN' })}
+                >
+                  <RotateCcw className="size-4" aria-hidden="true" />
+                  Reopen round
+                </AdminButton>
+              )}
+            </div>
+          </div>
+
+          {!currentHeat && startDisabledReason && (
+            <p className="flex items-center gap-2 text-xs text-amber-300">
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+              {startDisabledReason}
+            </p>
+          )}
+          {isThisRoundClosed && reopenDisabledReason && (
+            <p className="text-xs text-zinc-400">{reopenDisabledReason}</p>
+          )}
+          {countMismatch && (
+            <p className="flex items-center gap-2 text-xs text-amber-300">
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+              {selectedCount} of {targetN} selected. You can still adjust or save this selection.
+            </p>
+          )}
+          {tieInfo?.label && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5">
+              <span className="flex items-center gap-2 text-xs font-medium text-amber-200">
+                <AlertTriangle className="size-4 shrink-0 text-amber-400" aria-hidden="true" />
+                {tieInfo.label}
+              </span>
+              {!isThisRoundLive && (
+                <AdminButton
+                  variant="secondary"
+                  disabled={busy || isOtherHeatOpen}
+                  onClick={() => setConfirmState({ type: 'TIEBREAK' })}
+                  className="min-h-9 px-3 py-1.5"
+                >
+                  <Swords className="size-3.5 text-[#F15A24]" aria-hidden="true" />
+                  Start tie-break
+                </AdminButton>
+              )}
+            </div>
+          )}
+          {round === 3 && titleResults.length > 1 && (
+            <div className="flex flex-wrap gap-2">
+              {titleResults.map((tr, idx) => (
+                <button
+                  key={tr.title}
+                  type="button"
+                  onClick={() => setActiveTitleTab(idx)}
+                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    idx === activeTitleTab
+                      ? 'border-[#F15A24] bg-[#F15A24]/15 text-[#fb784b]'
+                      : 'border-white/10 bg-[#222222] text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  {tr.title}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Scrollable matrix table area */}
+        <div className="min-h-0 flex-1 overflow-auto">
+          {rows.length === 0 ? (
+            <div className="p-6">
+              <AdminEmptyState
+                icon={Users}
+                title="No verified participants ready"
+                description="Mark participants checked in and assign trunk numbers to include them in this round."
+                action={onGoCheckIn ? (
+                  <AdminButton
+                    variant="primary"
+                    onClick={() => {
+                      onClose();
+                      onGoCheckIn();
+                    }}
+                  >
+                    Go to check-in
+                  </AdminButton>
+                ) : null}
+              />
+            </div>
+          ) : round === 1 ? (
+            <table className="w-full min-w-max border-collapse text-left text-sm">
+              <thead className="sticky top-0 z-20 border-b border-white/10 bg-[#1a1a1a] text-xs font-medium text-zinc-400">
+                <tr>
+                  <th className="sticky left-0 z-30 w-[48px] bg-[#1a1a1a] px-3 py-3 text-center">Adv</th>
+                  <th className="sticky left-[48px] z-30 w-[56px] bg-[#1a1a1a] px-3 py-3">#</th>
+                  <th className="sticky left-[104px] z-30 w-[88px] bg-[#1a1a1a] px-3 py-3">Trunk no.</th>
+                  <th className="sticky left-[192px] z-30 w-[200px] min-w-[160px] border-r border-white/10 bg-[#1a1a1a] px-3 py-3">Name</th>
+                  {judges.map((judge) => {
+                    const hasSubmitted = currentHeat && submittedJudgeSet.has(judge.id);
+                    return (
+                      <th key={judge.id} className="w-[120px] min-w-[110px] px-3 py-2.5 text-center">
+                        <div className="truncate font-semibold text-zinc-200" title={judge.name}>
+                          {judge.name}
+                        </div>
+                        <div className={`mt-0.5 text-[10px] font-medium ${hasSubmitted ? 'text-emerald-400' : 'text-amber-300'}`}>
+                          {hasSubmitted ? 'Submitted' : 'Waiting'}
+                        </div>
+                      </th>
+                    );
+                  })}
+                  <th className="sticky right-0 z-30 w-[124px] border-l border-white/10 bg-[#1a1a1a] px-3 py-3 text-right">
+                    Total votes
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {rows.map((row) => {
+                  const judgeVoteSet = new Set(row.votedByJudgeIds || []);
+                  return (
+                    <tr key={row.registrationId} className="group hover:bg-[#1f1f1f]">
+                      <td className="sticky left-0 z-10 w-[48px] bg-[#171717] px-3 py-3 text-center group-hover:bg-[#1f1f1f]">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(row.advances)}
+                          disabled={savingSelection || busy}
+                          onChange={() => toggleParticipant(row.registrationId)}
+                          aria-label={`Select ${row.participant?.participantName || 'participant'} to advance`}
+                          className="h-4 w-4 cursor-pointer accent-[#F15A24] disabled:cursor-not-allowed disabled:opacity-40"
+                        />
+                      </td>
+                      <td className="sticky left-[48px] z-10 w-[56px] bg-[#171717] px-3 py-3 font-semibold text-white tabular-nums group-hover:bg-[#1f1f1f]">
+                        {row.position != null ? row.position : '—'}
+                      </td>
+                      <td className="sticky left-[104px] z-10 w-[88px] bg-[#171717] px-3 py-3 font-semibold text-[#fb784b] tabular-nums group-hover:bg-[#1f1f1f]">
+                        #{row.participant?.trunkNumber ?? '—'}
+                      </td>
+                      <td
+                        className="sticky left-[192px] z-10 w-[200px] min-w-[160px] truncate border-r border-white/10 bg-[#171717] px-3 py-3 font-medium text-white group-hover:bg-[#1f1f1f]"
+                        title={row.participant?.participantName}
+                      >
+                        {row.participant?.participantName || '—'}
+                      </td>
+                      {judges.map((judge) => {
+                        const hasSubmitted = currentHeat && submittedJudgeSet.has(judge.id);
+                        const marked = judgeVoteSet.has(judge.id);
+                        return (
+                          <td key={judge.id} className="px-3 py-3 text-center tabular-nums">
+                            {!hasSubmitted ? (
+                              <span className="sr-only">Waiting</span>
+                            ) : marked ? (
+                              <span className="font-bold text-emerald-400">✓</span>
+                            ) : (
+                              <span className="text-zinc-500">—</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td className="sticky right-0 z-10 w-[124px] border-l border-white/10 bg-[#171717] px-3 py-3 text-right font-semibold text-white tabular-nums group-hover:bg-[#1f1f1f]">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {row.tieBadge && (
+                            <AdminStatusBadge tone="amber">{row.tieBadge}</AdminStatusBadge>
+                          )}
+                          <span>{row.score != null ? row.score : '—'}</span>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full table-fixed border-collapse text-left text-sm">
+              <thead className="sticky top-0 z-10 border-b border-white/10 bg-[#1a1a1a] text-xs font-medium text-zinc-400">
+                <tr>
+                  <th className="w-20 px-4 py-3">#</th>
+                  <th className="w-24 px-4 py-3">Trunk no.</th>
+                  <th className="px-4 py-3">Name</th>
+                  <th className="w-24 px-4 py-3 text-right">
+                    {round === 2 ? 'Score' : 'Votes'}
+                  </th>
+                  <th className="w-36 px-4 py-3 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {rows.map((row) => (
+                  <tr key={row.registrationId} className="hover:bg-white/[0.03]">
+                    <td className="px-4 py-3 font-semibold text-white tabular-nums">
+                      {row.position != null ? row.position : '—'}
+                    </td>
+                    <td className="px-4 py-3 font-semibold text-[#fb784b] tabular-nums">
+                      #{row.participant?.trunkNumber ?? '—'}
+                    </td>
+                    <td className="truncate px-4 py-3 font-medium text-white" title={row.participant?.participantName}>
+                      {row.participant?.participantName || '—'}
+                    </td>
+                    <td className="px-4 py-3 text-right font-semibold text-white tabular-nums">
+                      {row.score != null ? row.score : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {row.tieBadge && (
+                          <AdminStatusBadge tone="amber">{row.tieBadge}</AdminStatusBadge>
+                        )}
+                        {row.advances && (
+                          <AdminStatusBadge tone="green">Winner</AdminStatusBadge>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </SharedPortalModal>
+
+      <AdminConfirmDialog
+        isOpen={confirmState?.type === 'START'}
+        title={`Start ${meta.title}?`}
+        message={round === 1
+          ? `Open ${meta.title.toLowerCase()} for ${division.categoryName}. Each judge must select exactly ${parsedLimit} participant(s).`
+          : `This opens the ${meta.title.toLowerCase()} on all judges' private scoring screens for ${division.categoryName}.`}
+        confirmLabel="Start round"
+        tone="primary"
+        busy={busy}
+        onConfirm={handleStartConfirmed}
+        onCancel={() => setConfirmState(null)}
+      />
+      <AdminConfirmDialog
+        isOpen={confirmState?.type === 'CLOSE'}
+        title={`Close ${meta.title}?`}
+        message={closeWarning}
+        confirmLabel="Close round"
+        tone="danger"
+        busy={busy}
+        onConfirm={handleCloseConfirmed}
+        onCancel={() => setConfirmState(null)}
+      />
+      <AdminConfirmDialog
+        isOpen={confirmState?.type === 'REOPEN'}
+        title={`Reopen ${meta.title}?`}
+        message="Existing judge submissions will be kept. Judges who already submitted stay submitted, and the others can submit. This action is recorded in the audit log."
+        confirmLabel="Reopen round"
+        tone="primary"
+        busy={busy}
+        onConfirm={handleReopenConfirmed}
+        onCancel={() => setConfirmState(null)}
+      />
+      <AdminConfirmDialog
+        isOpen={confirmState?.type === 'TIEBREAK'}
+        title="Start tie-break round?"
+        message={`Open a tie-break heat on judges' screens for the ${tieInfo?.participantIds?.length || 0} tied participants.`}
+        confirmLabel="Start tie-break"
+        tone="primary"
+        busy={busy}
+        onConfirm={handleTieBreakConfirmed}
+        onCancel={() => setConfirmState(null)}
+      />
+    </>
+  );
+}
+
+function ParticipantsListModal({ competition, division, onClose }) {
+  const [search, setSearch] = useState('');
+  const allParticipants = useMemo(() => division?.participants || [], [division?.participants]);
+  const elimHeat = getLatestRoundHeat(division, 1);
+  const rankHeat = getLatestRoundHeat(division, 2);
+  const titleHeat = getLatestRoundHeat(division, 3);
+  const activeHeat = [titleHeat, rankHeat, elimHeat].find((h) => h && h.status !== 'CANCELLED') || null;
+  const activeSet = useMemo(() => new Set(activeHeat?.participantIds || []), [activeHeat?.participantIds]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return allParticipants;
+    return allParticipants.filter((p) =>
+      String(p.participantName || '').toLowerCase().includes(q)
+      || String(p.phone || '').toLowerCase().includes(q)
+      || String(p.trunkNumber ?? '').includes(q)
+    );
+  }, [allParticipants, search]);
+
+  return (
+    <SharedPortalModal
+      title="Participants list"
+      subtitle={`${competition.name} · ${division.categoryName}${division.groupName ? ` (${division.groupName})` : ''}`}
+      badge={<AdminStatusBadge tone="grey">{allParticipants.length} paid</AdminStatusBadge>}
+      onClose={onClose}
+      footer={(
+        <div className="text-xs text-zinc-400 tabular-nums">
+          Showing {filtered.length} of {allParticipants.length} paid participants
+        </div>
+      )}
+    >
+      <div className="shrink-0 border-b border-white/[0.08] bg-[#141414]/60 px-5 py-3.5 md:px-6">
+        <AdminSearchBar
+          id="category-participants-search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          onClear={() => setSearch('')}
+          placeholder="Search by name, phone, or trunk number"
+        />
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {filtered.length === 0 ? (
+          <div className="p-6">
+            <AdminEmptyState
+              icon={Users}
+              title={search ? 'No participants found' : 'No paid participants yet'}
+              description={search ? 'Try a different name, phone number, or trunk number.' : 'Confirmed paid participants in this category will appear here.'}
+            />
+          </div>
+        ) : (
+          <table className="w-full table-fixed border-collapse text-left text-sm">
+            <thead className="sticky top-0 z-10 border-b border-white/10 bg-[#1a1a1a] text-xs font-medium text-zinc-400">
+              <tr>
+                <th className="w-28 px-4 py-3">Trunk</th>
+                <th className="px-4 py-3">Participant</th>
+                <th className="w-40 px-4 py-3">Check-in</th>
+                <th className="w-40 px-4 py-3 text-right">Round status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.06]">
+              {filtered.map((p) => {
+                const inCurrentRound = activeHeat && activeSet.has(p.id);
+                const readyForRound = p.isVerified && p.trunkNumber != null;
+                return (
+                  <tr key={p.id} className="hover:bg-white/[0.03]">
+                    <td className="px-4 py-3 font-semibold tabular-nums">
+                      {p.trunkNumber != null
+                        ? <span className="text-[#fb784b]">#{p.trunkNumber}</span>
+                        : <span className="text-zinc-500">Not assigned</span>}
+                    </td>
+                    <td className="truncate px-4 py-3 font-medium text-white" title={p.participantName}>
+                      {p.participantName}
+                    </td>
+                    <td className="px-4 py-3">
+                      <AdminStatusBadge tone={readyForRound ? 'green' : 'amber'}>
+                        {readyForRound ? 'Ready' : 'No trunk no.'}
+                      </AdminStatusBadge>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {inCurrentRound ? (
+                        <AdminStatusBadge tone="green">In {ROUND_META[activeHeat.round]?.title.toLowerCase()}</AdminStatusBadge>
+                      ) : readyForRound ? (
+                        <AdminStatusBadge tone="grey">Ready</AdminStatusBadge>
+                      ) : (
+                        <AdminStatusBadge tone="grey">Not ready</AdminStatusBadge>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </SharedPortalModal>
+  );
+}
+
+/**
+ * 4-button row under the category header:
+ * Elimination round, Ranking, Title round, and Participants list.
+ */
+export function CategoryRoundButtons({
+  competition,
+  division,
+  dash,
+  busy,
+  onGoCheckIn,
+  onOpenHeat,
+  onCloseHeat,
+  onReopenHeat,
+  onSaveAdvancements,
+}) {
+  const [openModal, setOpenModal] = useState(null);
+
+  const elimHeat = getLatestRoundHeat(division, 1);
+  const rankHeat = getLatestRoundHeat(division, 2);
+  const titleHeat = getLatestRoundHeat(division, 3);
+
+  const buttons = [
+    { id: 1, label: 'Elimination round', icon: Vote, badge: roundBadge(elimHeat) },
+    { id: 2, label: 'Ranking', icon: ListOrdered, badge: roundBadge(rankHeat) },
+    { id: 3, label: 'Title round', icon: Crown, badge: roundBadge(titleHeat) },
+    { id: 'PARTICIPANTS', label: 'Participants list', icon: Users, badge: { tone: 'grey', label: `${(division?.participants || []).length}` } },
+  ];
+
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {buttons.map(({ id, label, icon: Icon, badge }) => (
+          <button
+            key={String(id)}
+            type="button"
+            onClick={() => setOpenModal(id)}
+            className="flex min-h-[60px] items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#1a1a1a] px-4 py-3 text-left transition-colors hover:border-[#F15A24]/60 hover:bg-[#202020] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F15A24]/12 text-[#fb784b]">
+                <Icon className="size-4" aria-hidden="true" />
+              </span>
+              <span className="truncate text-sm font-semibold text-white">{label}</span>
+            </span>
+            <AdminStatusBadge tone={badge.tone}>{badge.label}</AdminStatusBadge>
+          </button>
+        ))}
+      </div>
+
+      {(openModal === 1 || openModal === 2 || openModal === 3) && (
+        <RoundModal
+          round={openModal}
+          competition={competition}
+          division={division}
+          dash={dash}
+          busy={busy}
+          onClose={() => setOpenModal(null)}
+          onGoCheckIn={onGoCheckIn}
+          onOpenHeat={onOpenHeat}
+          onCloseHeat={onCloseHeat}
+          onReopenHeat={onReopenHeat}
+          onSaveAdvancements={onSaveAdvancements}
+        />
+      )}
+
+      {openModal === 'PARTICIPANTS' && (
+        <ParticipantsListModal
+          competition={competition}
+          division={division}
+          onClose={() => setOpenModal(null)}
+        />
+      )}
+    </>
+  );
+}
