@@ -304,14 +304,6 @@ export function JudgingControlRoom1DetailPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
-            <GhostButton onClick={() => navigate(`/admin/judge?c=${competition.id}`)} className="hidden min-h-10 lg:inline-flex">
-              <Crown className="size-3.5 text-[#fb784b]" aria-hidden="true" />
-              Finals
-            </GhostButton>
-            <GhostButton onClick={() => setSubView('RESULTS')} className="hidden min-h-10 lg:inline-flex">
-              <Trophy className="size-3.5 text-[#fb784b]" aria-hidden="true" />
-              Results
-            </GhostButton>
             <GhostButton onClick={() => load()} disabled={loading} className="min-h-10">
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
             </GhostButton>
