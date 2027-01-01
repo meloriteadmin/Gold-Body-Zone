@@ -15,6 +15,8 @@ import { ContactPage } from '../pages/ContactPage.jsx';
 import { DashboardOverviewPage } from '../pages/DashboardOverviewPage.jsx';
 import { HistoryPage } from '../pages/HistoryPage.jsx';
 import { AdminJudgeHubPage } from '../pages/AdminJudgeHubPage.jsx';
+import { JudgingControlRoom1Page } from '../pages/JudgingControlRoom1Page.jsx';
+import { JudgingControlRoom1DetailPage } from '../pages/JudgingControlRoom1DetailPage.jsx';
 import { JudgeScoringPage } from '../pages/JudgeScoringPage.jsx';
 import { JudgeSessionPage } from '../pages/JudgeSessionPage.jsx';
 import { ManageCompetitionsPage } from '../pages/ManageCompetitionsPage.jsx';
@@ -84,6 +86,8 @@ export function AppRouter() {
               <Route path="registrations" element={<LegacyRegistrationsRedirect />} />
               <Route path="history" element={<HistoryPage />} />
               <Route path="judge" element={<AdminJudgeHubPage />} />
+              <Route path="judging" element={<JudgingControlRoom1Page />} />
+              <Route path="judging/:competitionId" element={<JudgingControlRoom1DetailPage />} />
               <Route path="profile" element={<AdminProfilePage />} />
               <Route path="*" element={<Navigate to="/admin" replace />} />
             </Route>

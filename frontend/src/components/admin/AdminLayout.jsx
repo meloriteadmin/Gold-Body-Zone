@@ -37,6 +37,7 @@ const NAV_ITEMS = [
     end: false,
   },
   { to: '/admin/judge', label: 'Judging Control Room', icon: Gavel, end: false },
+  { to: '/admin/judging', label: 'Judging Control Room 1', icon: Gavel, end: false },
   {
     to: '/admin/profile',
     label: 'Admin Profile',
@@ -52,6 +53,7 @@ const ROUTE_TITLES = {
   '/admin/trunk-numbers': 'Assign Trunk Number',
   '/admin/history': 'Competition History',
   '/admin/judge': 'Judging Control Room',
+  '/admin/judging': 'Judging Control Room 1',
   '/admin/profile': 'Admin Profile',
 };
 
@@ -62,6 +64,7 @@ const ROUTE_DESCRIPTIONS = {
   '/admin/trunk-numbers': 'Set number ranges and assign trunk numbers.',
   '/admin/history': 'Competitions marked as completed.',
   '/admin/judge': 'Manage check-in, judges and scoring.',
+  '/admin/judging': 'Manage check-in, judges and scoring.',
   '/admin/profile': 'Your account details and password.',
 };
 
@@ -109,11 +112,15 @@ export function AdminLayout() {
 
   const pageTitle = location.pathname.startsWith('/admin/competitions/')
     ? 'Competitions'
-    : ROUTE_TITLES[location.pathname] || 'Admin Dashboard';
+    : location.pathname.startsWith('/admin/judging')
+      ? 'Judging Control Room 1'
+      : ROUTE_TITLES[location.pathname] || 'Admin Dashboard';
 
   const fallbackDescription = location.pathname.startsWith('/admin/competitions/')
     ? 'Manage competition details, registrations and payments.'
-    : ROUTE_DESCRIPTIONS[location.pathname] || '';
+    : location.pathname.startsWith('/admin/judging')
+      ? 'Manage check-in, judges and scoring.'
+      : ROUTE_DESCRIPTIONS[location.pathname] || '';
   const displayedDescription = headerDescription || fallbackDescription;
 
   const handleLogout = async () => {

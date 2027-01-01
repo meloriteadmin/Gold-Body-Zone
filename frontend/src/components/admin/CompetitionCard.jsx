@@ -38,7 +38,9 @@ export function CompetitionCard({
   return (
     <Link
       to={to}
-      className="group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#1a1a1a] text-left shadow-lg transition-all duration-200 hover:-translate-y-1 hover:border-[#F15A24]/50 hover:shadow-xl hover:shadow-[#F15A24]/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F15A24]"
+      className={`group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-2xl border bg-[#1a1a1a] text-left shadow-lg transition-all duration-200 hover:-translate-y-1 hover:border-[#F15A24]/50 hover:shadow-xl hover:shadow-[#F15A24]/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F15A24] ${
+        live ? 'border-[#F15A24]/60 ring-1 ring-[#F15A24]/25' : 'border-white/[0.08]'
+      }`}
     >
       {/* Poster Container — always fixed 16:10 aspect ratio */}
       <div className="relative aspect-[16/10] w-full shrink-0 overflow-hidden bg-[#121212]">
