@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  Gavel,
   RefreshCw,
   Trophy,
   UserPlus,
@@ -17,7 +18,7 @@ import {
   humanizeError,
 } from '../components/admin/AdminUi.jsx';
 import { CompetitionCard } from '../components/admin/CompetitionCard.jsx';
-import { CreateJudgeModal } from '../components/admin/live/LiveJudgesPanel.jsx';
+import { CreateJudgeModal, LiveJudgesPanel } from '../components/admin/live/LiveJudgesPanel.jsx';
 import { LiveScoringWorkspace } from '../components/admin/live/LiveScoringWorkspace.jsx';
 import { IosNavBar } from '../components/admin/live/liveUi.jsx';
 import { apiClient } from '../lib/apiClient.js';
@@ -96,16 +97,27 @@ export function AdminJudgeHubPage() {
   const tab = params.get('tab') || '';
   const competitionId = params.get('c') || '';
   const [competitions, setCompetitions] = useState([]);
+  const [judges, setJudges] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [flash, setFlash] = useState('');
+  const [flashError, setFlashError] = useState(false);
 
   useEffect(() => {
     if (!flash) return undefined;
-    const timer = window.setTimeout(() => setFlash(''), 3500);
+    const timer = window.setTimeout(() => { setFlash(''); setFlashError(false); }, 3500);
     return () => window.clearTimeout(timer);
   }, [flash]);
+
+  const loadJudges = useCallback(async () => {
+    try {
+      const data = await apiClient.fetchAdminJudges(null, { activeOnly: true });
+      setJudges(data.judges || []);
+    } catch {
+      /* keep last known judges list */
+    }
+  }, []);
 
   const loadCompetitions = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -122,16 +134,20 @@ export function AdminJudgeHubPage() {
 
   useEffect(() => {
     loadCompetitions();
-  }, [loadCompetitions]);
+    loadJudges();
+  }, [loadCompetitions, loadJudges]);
 
   useEffect(() => {
-    const refresh = () => loadCompetitions({ silent: true });
+    const refresh = () => {
+      loadCompetitions({ silent: true });
+      loadJudges();
+    };
     window.addEventListener('admin-data-changed', refresh);
     return () => window.removeEventListener('admin-data-changed', refresh);
-  }, [loadCompetitions]);
+  }, [loadCompetitions, loadJudges]);
 
   useEffect(() => {
-    if (tab === 'classic' || competitionId) return undefined;
+    if (tab === 'classic' || tab === 'judges' || competitionId) return undefined;
     const timer = window.setInterval(() => {
       if (!document.hidden) loadCompetitions({ silent: true });
     }, 15000);
@@ -145,7 +161,18 @@ export function AdminJudgeHubPage() {
     next.delete('tab');
     return next;
   };
+  const openJudgesView = () => {
+    const next = new URLSearchParams(params);
+    next.delete('c');
+    next.set('tab', 'judges');
+    setParams(next);
+  };
   const backToCompetitions = () => setParams(competitionParams(''));
+
+  const handleJudgeMessage = (text, isError = false) => {
+    setFlashError(Boolean(isError));
+    setFlash(text);
+  };
 
   if (competitionId && tab === 'classic') {
     return (
@@ -167,13 +194,67 @@ export function AdminJudgeHubPage() {
     );
   }
 
+  if (tab === 'judges') {
+    return (
+      <div className="ios-slide-enter w-full space-y-5">
+        <AdminToast message={flash} tone={flashError ? 'error' : 'success'} onClose={() => setFlash('')} />
+        <IosNavBar
+          backLabel="All competitions"
+          onBack={backToCompetitions}
+          title="Active judges"
+          subtitle="Copy or WhatsApp each judge’s private scoring link for all competitions."
+          right={
+            <AdminButton onClick={() => setCreateOpen(true)} className="min-h-10">
+              <UserPlus className="h-4 w-4" aria-hidden="true" /> Create judge
+            </AdminButton>
+          }
+        />
+        <LiveJudgesPanel
+          competition={null}
+          judges={judges}
+          competitions={competitions}
+          onChanged={async () => {
+            await loadJudges();
+            await loadCompetitions({ silent: true });
+            window.dispatchEvent(new Event('admin-data-changed'));
+          }}
+          onMessage={handleJudgeMessage}
+        />
+        {createOpen && (
+          <CreateJudgeModal
+            competitions={competitions}
+            defaultCompetitionId=""
+            onClose={() => setCreateOpen(false)}
+            onCreated={async (judge, _compId, assignedCount) => {
+              handleJudgeMessage(
+                assignedCount > 1
+                  ? `Judge "${judge.name}" created and assigned to all ${assignedCount} active competitions.`
+                  : `Judge "${judge.name}" created.`
+              );
+              await loadJudges();
+              await loadCompetitions({ silent: true });
+              window.dispatchEvent(new Event('admin-data-changed'));
+            }}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="ios-slide-enter w-full space-y-6">
       <AdminPageHeader
         description="Manage check-in, judges and scoring."
         actions={
           <>
-            <AdminButton variant="secondary" onClick={() => loadCompetitions()}>
+            <AdminButton variant="secondary" onClick={openJudgesView}>
+              <Gavel className="h-3.5 w-3.5 text-[#fb784b]" aria-hidden="true" />
+              Active judges
+              <span className="ml-0.5 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-zinc-200 tabular-nums">
+                {judges.length}
+              </span>
+            </AdminButton>
+            <AdminButton variant="secondary" onClick={() => { loadCompetitions(); loadJudges(); }}>
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
             </AdminButton>
             <AdminButton onClick={() => setCreateOpen(true)}>
@@ -183,7 +264,7 @@ export function AdminJudgeHubPage() {
         }
       />
 
-      <AdminToast message={flash} onClose={() => setFlash('')} />
+      <AdminToast message={flash} tone={flashError ? 'error' : 'success'} onClose={() => setFlash('')} />
       {error && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-200">
           <span className="flex items-center gap-2">
@@ -208,11 +289,13 @@ export function AdminJudgeHubPage() {
           competitions={competitions}
           defaultCompetitionId=""
           onClose={() => setCreateOpen(false)}
-          onCreated={async (judge, compId, assignedCount) => {
-            const comp = competitions.find((c) => c.id === compId);
-            setFlash(assignedCount > 1
-              ? `Judge "${judge.name}" created and assigned to all ${assignedCount} active competitions. Open a competition → "Judges & Links" to copy their link.`
-              : `Judge "${judge.name}" created for ${comp?.name || 'the competition'}. Open it → "Judges & Links" to copy their link.`);
+          onCreated={async (judge, _compId, assignedCount) => {
+            handleJudgeMessage(
+              assignedCount > 1
+                ? `Judge "${judge.name}" created and assigned to all ${assignedCount} active competitions. Open "Active judges" to copy their link.`
+                : `Judge "${judge.name}" created. Open "Active judges" to copy their link.`
+            );
+            await loadJudges();
             await loadCompetitions({ silent: true });
             window.dispatchEvent(new Event('admin-data-changed'));
           }}

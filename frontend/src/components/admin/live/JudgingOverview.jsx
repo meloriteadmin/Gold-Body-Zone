@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity, ArrowLeft, ArrowUpRight, CalendarDays, CheckCircle2,
-  Crown, Gavel, History, Layers, MapPin, MoreHorizontal, RefreshCw,
+  Crown, History, Layers, MapPin, MoreHorizontal, RefreshCw,
   RotateCcw, ScrollText, Trophy,
 } from 'lucide-react';
 import { AdminButton, AdminConfirmDialog } from '../AdminUi.jsx';
@@ -49,7 +49,7 @@ function CategoryCard({ category, division, isLive, onClick }) {
         </span>
         <span>
           <span className="block text-lg font-bold text-white tabular-nums sm:text-2xl">{number.format(category?.unverifiedCount ?? 0)}</span>
-          <span className="text-xs text-zinc-400">Awaiting check-in</span>
+          <span className="text-xs text-zinc-400">No trunk no.</span>
         </span>
       </span>
     </button>
@@ -181,13 +181,6 @@ export function JudgingOverview({
             <GhostButton onClick={() => onOpenView('RESULTS')} className="hidden min-h-10 lg:inline-flex">
               <Trophy className="size-3.5 text-[#fb784b]" aria-hidden="true" />
               Results
-            </GhostButton>
-            <GhostButton onClick={() => onOpenView('JUDGES')} className="min-h-10">
-              <Gavel className="size-3.5 text-[#fb784b]" aria-hidden="true" />
-              Judges &amp; links
-              <span className="ml-0.5 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-zinc-200 tabular-nums">
-                {number.format(judges.length)}
-              </span>
             </GhostButton>
             <GhostButton onClick={onRefresh} disabled={loading} className="min-h-10">
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
