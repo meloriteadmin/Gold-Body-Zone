@@ -1395,15 +1395,15 @@ export function CategoryRoundButtons({
             key={String(id)}
             type="button"
             onClick={() => setOpenModal(id)}
-            className="flex min-h-[60px] items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#1a1a1a] px-4 py-3 text-left transition-colors hover:border-[#F15A24]/60 hover:bg-[#202020] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+            className="flex h-full min-h-[76px] items-start gap-3 rounded-2xl border border-white/10 bg-[#1a1a1a] px-4 py-3.5 text-left transition-colors hover:border-[#F15A24]/60 hover:bg-[#202020] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
           >
-            <span className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F15A24]/12 text-[#fb784b]">
-                <Icon className="size-4" aria-hidden="true" />
-              </span>
-              <span className="truncate text-sm font-semibold text-white">{label}</span>
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F15A24]/12 text-[#fb784b]">
+              <Icon className="size-4" aria-hidden="true" />
             </span>
-            <AdminStatusBadge tone={badge.tone}>{badge.label}</AdminStatusBadge>
+            <span className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+              <span className="text-[15px] leading-snug font-semibold text-white">{label}</span>
+              <AdminStatusBadge tone={badge.tone} className="text-[11px]">{badge.label}</AdminStatusBadge>
+            </span>
           </button>
         ))}
       </div>
