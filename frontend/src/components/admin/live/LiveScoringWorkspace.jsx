@@ -251,12 +251,16 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
   // Actions
   const openLiveHeat = (body) =>
     run(() => apiClient.openLiveHeat(competition.id, body), 'Form sent to judges’ screens.');
-  const closeHeat = (heat) => {
-    if (heat.submittedCount < heat.totalJudges) {
+  const closeHeat = (heat, { skipConfirm = false } = {}) => {
+    const heatId = heat?.id || heat?.heatId;
+    if (!heatId) return;
+    if (!skipConfirm && heat.submittedCount < heat.totalJudges) {
       if (!window.confirm(`Only ${heat.submittedCount} of ${heat.totalJudges} judges submitted. Close early and reveal results anyway?`)) return;
     }
-    run(() => apiClient.closeLiveHeat(heat.id), 'Form closed. Results shown below.');
+    run(() => apiClient.closeLiveHeat(heatId), 'Form closed. Results shown below.');
   };
+  const reopenHeat = (heatId) =>
+    run(() => apiClient.reopenLiveHeat(heatId), 'Round reopened. Existing submissions are preserved.');
   const cancelHeat = (heat) => {
     if (!window.confirm(`Cancel "${heat.label}"? Submitted sheets will be discarded.`)) return;
     run(() => apiClient.cancelLiveHeat(heat.id), 'Form cancelled.');
@@ -265,8 +269,11 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
     if (!window.confirm(`Reopen ${judge.name}'s sheet? They will need to submit again.`)) return;
     run(() => apiClient.unlockLiveJudgeSheet(heatId, judge.id), `${judge.name} can now edit & submit again.`);
   };
-  const saveAdvance = (heatId, ids) =>
-    run(() => apiClient.setLiveAdvancements(competition.id, heatId, ids), `${ids.length} participant(s) saved for next round.`);
+  const saveAdvance = (heatId, ids, opts = {}) =>
+    run(
+      () => apiClient.setLiveAdvancements(competition.id, heatId, ids, opts),
+      opts?.reset ? 'Selection reset to automatic top by votes.' : `${ids.length} participant(s) saved for next round.`
+    );
   const saveVoteTotals = (heatId, totals, reason, title = null) =>
     run(() => apiClient.setLiveVoteTotals(competition.id, heatId, totals, reason, title), 'Adjusted votes saved.');
   const saveRanking = (heatId, orderedIds, reason) =>
@@ -292,14 +299,16 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
     }, `${division.categoryName}: Prizes & Top Performer saved.`);
   const saveTitleAwards = (awards) =>
     run(() => apiClient.setLiveTitleAwards(competition.id, awards), 'Winners saved.');
-  const resetAll = () => {
-    const typed = window.prompt(`This deletes ALL live scoring rounds, votes, and titles for "${competition.name}". Participants stay safe.\n\nType RESET to confirm.`);
-    if (typed !== 'RESET') return;
+  const resetAll = ({ skipConfirm = false } = {}) => {
+    if (!skipConfirm) {
+      const typed = window.prompt(`This deletes ALL live scoring rounds, votes, and titles for "${competition.name}". Participants stay safe.\n\nType ${competition.name} to confirm.`);
+      if (typed !== competition.name) return;
+    }
     run(() => apiClient.resetLiveScoring(competition.id), 'Live scoring reset.');
   };
-  const endCompetition = async () => {
+  const endCompetition = async ({ skipConfirm = false } = {}) => {
     if (openHeat) return notify('Close or cancel the current open form first.', true);
-    if (!window.confirm(`End "${competition.name}" and move it to History?`)) return;
+    if (!skipConfirm && !window.confirm(`End "${competition.name}" and move it to History?`)) return;
     const ended = await run(() => apiClient.toggleCompetitionCompletion(null, competition.id, true), 'Competition moved to History.');
     if (ended) onBack();
   };
@@ -390,6 +399,7 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
           }}
           onOpenHeat={openLiveHeat}
           onCloseHeat={closeHeat}
+          onReopenHeat={reopenHeat}
           onCancelHeat={cancelHeat}
           onUnlockSheet={unlockSheet}
           onAdvance={saveAdvance}
@@ -414,6 +424,7 @@ export function LiveScoringWorkspace({ competitionId, competitions = [], onBack 
           onGoResults={() => setView('RESULTS')}
           onOpenHeat={openLiveHeat}
           onCloseHeat={closeHeat}
+          onReopenHeat={reopenHeat}
           onCancelHeat={cancelHeat}
           onUnlockSheet={unlockSheet}
           onAdvance={saveAdvance}
