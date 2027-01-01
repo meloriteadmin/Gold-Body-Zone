@@ -38,14 +38,23 @@ export function CompetitionCard({
   return (
     <Link
       to={to}
-      className="group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.08] bg-[#1a1a1a] text-left shadow-lg transition-all duration-200 hover:-translate-y-1 hover:border-[#F15A24]/50 hover:shadow-xl hover:shadow-[#F15A24]/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F15A24]"
+      className="group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#1a1a1a] text-left shadow-lg transition-all duration-200 hover:-translate-y-1 hover:border-[#F15A24]/50 hover:shadow-xl hover:shadow-[#F15A24]/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F15A24]"
     >
-      {/* Poster Container (shorter ~40% height when no poster) */}
-      <div className={`relative w-full overflow-hidden bg-[#121212] ${missingPoster ? 'h-24' : 'aspect-[16/10]'}`}>
+      {/* Poster Container — always fixed 16:10 aspect ratio */}
+      <div className="relative aspect-[16/10] w-full shrink-0 overflow-hidden bg-[#121212]">
         {missingPoster ? (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-zinc-400">
-            <ImageIcon className="h-5 w-5 opacity-60" aria-hidden="true" />
-            <span className="text-xs font-medium">No poster</span>
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-500">
+              <ImageIcon className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-0.5">
+              <p className="text-[10px] font-semibold tracking-[0.2em] text-zinc-400 uppercase">
+                No poster available
+              </p>
+              <p className="text-[9px] font-medium tracking-[0.16em] text-zinc-500 uppercase">
+                Official competition entry
+              </p>
+            </div>
           </div>
         ) : (
           <img
@@ -79,7 +88,7 @@ export function CompetitionCard({
       </div>
 
       {/* Card Body */}
-      <div className="flex flex-1 flex-col justify-between space-y-3 p-4">
+      <div className="flex flex-1 flex-col gap-3 p-4">
         <div>
           <h3 className="font-display text-lg font-bold tracking-wide text-white uppercase transition-colors group-hover:text-[#F15A24]">
             {competition.name}
@@ -102,8 +111,8 @@ export function CompetitionCard({
           </div>
         </div>
 
-        {/* Card Footer */}
-        <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] pt-3 text-xs">
+        {/* Card Footer — pinned to bottom */}
+        <div className="mt-auto flex items-center justify-between gap-2 border-t border-white/[0.08] pt-3 text-xs">
           <span className="text-zinc-400 tabular-nums">{competition.registrationStats?.total ?? 0} registrations</span>
           <span className="text-xs font-semibold text-[#fb784b] transition-transform group-hover:translate-x-0.5">
             {actionLabel} →
