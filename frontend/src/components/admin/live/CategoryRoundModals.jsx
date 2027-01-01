@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowLeftRight,
   Crown,
   ListOrdered,
   Play,
@@ -976,9 +978,374 @@ function ParticipantsListModal({ competition, division, onClose, onGoCheckIn }) 
   );
 }
 
+function ComparisonResultsTable({ compHeat, judges }) {
+  const submittedJudgeSet = new Set(compHeat?.submittedJudgeIds || []);
+  const hasVotes = (compHeat?.judgesSubmitted ?? 0) > 0;
+  const rows = compHeat?.liveResults?.rows || [];
+
+  return (
+    <table className="w-full min-w-max border-collapse text-left text-sm">
+      <thead className="sticky top-0 z-20 border-b border-white/10 bg-[#1a1a1a] text-xs font-medium text-zinc-400">
+        <tr>
+          <th className="sticky left-0 z-30 w-[56px] bg-[#1a1a1a] px-3 py-3">#</th>
+          <th className="sticky left-[56px] z-30 w-[88px] bg-[#1a1a1a] px-3 py-3">Trunk no.</th>
+          <th className="sticky left-[144px] z-30 w-[200px] min-w-[160px] border-r border-white/10 bg-[#1a1a1a] px-3 py-3">Name</th>
+          {judges.map((judge) => {
+            const hasSubmitted = submittedJudgeSet.has(judge.id);
+            return (
+              <th key={judge.id} className="w-[120px] min-w-[110px] px-3 py-2.5 text-center">
+                <div className="truncate font-semibold text-zinc-200" title={judge.name}>{judge.name}</div>
+                <div className={`mt-0.5 text-[10px] font-medium ${hasSubmitted ? 'text-emerald-400' : 'text-amber-300'}`}>
+                  {hasSubmitted ? 'Submitted' : 'Waiting'}
+                </div>
+              </th>
+            );
+          })}
+          <th className="sticky right-0 z-30 w-[124px] border-l border-white/10 bg-[#1a1a1a] px-3 py-3 text-right">
+            Total votes
+          </th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-white/[0.06]">
+        {rows.map((row) => {
+          const judgeVoteSet = new Set(row.votedByJudgeIds || []);
+          return (
+            <tr key={row.registrationId} className="group hover:bg-[#1f1f1f]">
+              <td className="sticky left-0 z-10 w-[56px] bg-[#171717] px-3 py-3 font-semibold text-white tabular-nums group-hover:bg-[#1f1f1f]">
+                {hasVotes && row.position != null ? row.position : '—'}
+              </td>
+              <td className="sticky left-[56px] z-10 w-[88px] bg-[#171717] px-3 py-3 font-semibold text-[#fb784b] tabular-nums group-hover:bg-[#1f1f1f]">
+                #{row.participant?.trunkNumber ?? '—'}
+              </td>
+              <td className="sticky left-[144px] z-10 w-[200px] min-w-[160px] truncate border-r border-white/10 bg-[#171717] px-3 py-3 font-medium text-white group-hover:bg-[#1f1f1f]" title={row.participant?.participantName}>
+                {row.participant?.participantName || '—'}
+              </td>
+              {judges.map((judge) => {
+                const hasSubmitted = submittedJudgeSet.has(judge.id);
+                const marked = judgeVoteSet.has(judge.id);
+                return (
+                  <td key={judge.id} className="px-3 py-3 text-center tabular-nums">
+                    {!hasSubmitted ? null : marked ? (
+                      <span className="font-bold text-emerald-400">✓</span>
+                    ) : (
+                      <span className="text-zinc-500">—</span>
+                    )}
+                  </td>
+                );
+              })}
+              <td className="sticky right-0 z-10 w-[124px] border-l border-white/10 bg-[#171717] px-3 py-3 text-right font-semibold text-white tabular-nums group-hover:bg-[#1f1f1f]">
+                <div className="inline-flex items-center justify-end gap-1.5">
+                  {hasVotes && row.isTied && <AdminStatusBadge tone="amber">Tie</AdminStatusBadge>}
+                  <span>{hasVotes ? row.votes : '—'}</span>
+                </div>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function ComparisonRoundModal({
+  competition,
+  division,
+  dash,
+  busy,
+  onClose,
+  onOpenHeat,
+  onCloseHeat,
+}) {
+  const judges = useMemo(() => dash?.judges || [], [dash?.judges]);
+  const comparisons = useMemo(() => division?.comparisons || [], [division?.comparisons]);
+  const liveComp = comparisons.find((c) => c.status === 'OPEN') || null;
+  const closedComps = useMemo(
+    () => [...comparisons.filter((c) => c.status === 'CLOSED')].reverse(),
+    [comparisons]
+  );
+
+  const verifiedWithTrunk = useMemo(
+    () => (division?.participants || []).filter((p) => p.isVerified && p.trunkNumber != null),
+    [division?.participants]
+  );
+
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [search, setSearch] = useState('');
+  const [picks, setPicks] = useState('1');
+  const [viewingHistory, setViewingHistory] = useState(null);
+  const [confirmState, setConfirmState] = useState(null);
+
+  const filteredAthletes = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return verifiedWithTrunk;
+    return verifiedWithTrunk.filter((p) =>
+      String(p.participantName || '').toLowerCase().includes(q)
+      || String(p.trunkNumber ?? '').includes(q)
+    );
+  }, [verifiedWithTrunk, search]);
+
+  const maxPicks = Math.max(0, selectedIds.length - 1);
+  const parsedPicks = Number(picks);
+  const picksValid = maxPicks >= 1 && picks.trim() !== '' && Number.isInteger(parsedPicks) && parsedPicks >= 1 && parsedPicks <= maxPicks;
+  const otherHeatOpen = Boolean(dash?.openHeat) && !liveComp;
+  const otherOpenCat = getOpenHeatCategoryName(dash, division.categoryId);
+
+  let startDisabledReason = '';
+  if (otherHeatOpen && otherOpenCat) {
+    startDisabledReason = `Close the live round in ${otherOpenCat} first.`;
+  } else if (otherHeatOpen && dash?.openHeat) {
+    startDisabledReason = `Close "${dash.openHeat.label || 'the live round'}" first.`;
+  } else if (selectedIds.length < 2) {
+    startDisabledReason = 'Select 2 to 5 athletes to compare.';
+  } else if (!picksValid) {
+    startDisabledReason = `Picks per judge must be between 1 and ${maxPicks}.`;
+  }
+
+  const toggleAthlete = (id) => {
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 5) return prev;
+      return [...prev, id];
+    });
+  };
+
+  const handleStartConfirmed = async () => {
+    setConfirmState(null);
+    await onOpenHeat({
+      round: 1,
+      comparison: true,
+      categoryId: division.categoryId,
+      ...(division.groupId ? { groupId: division.groupId } : {}),
+      participantIds: selectedIds,
+      selectionLimit: parsedPicks,
+    });
+    setSelectedIds([]);
+    setPicks('1');
+  };
+
+  const handleCloseConfirmed = async () => {
+    setConfirmState(null);
+    if (liveComp?.heatId) await onCloseHeat(liveComp, { skipConfirm: true });
+  };
+
+  if (viewingHistory) {
+    return (
+      <SharedPortalModal
+        title={`Comparison ${viewingHistory.comparisonNumber}`}
+        subtitle={`${competition.name} · ${division.categoryName} · ${viewingHistory.trunkSummary}`}
+        badge={<AdminStatusBadge tone="green">Closed</AdminStatusBadge>}
+        onClose={() => setViewingHistory(null)}
+        footer={(
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 tabular-nums">
+            <span>Judges submitted: <strong className="text-white">{viewingHistory.judgesSubmitted} / {viewingHistory.totalJudges}</strong></span>
+            <span>Read-only comparison results</span>
+          </div>
+        )}
+      >
+        <div className="shrink-0 border-b border-white/[0.08] bg-[#141414]/60 px-5 py-3 md:px-6">
+          <button
+            type="button"
+            onClick={() => setViewingHistory(null)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-300 hover:text-[#fb784b]"
+          >
+            <ArrowLeft className="size-3.5" aria-hidden="true" /> Back to Comparison round
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <ComparisonResultsTable compHeat={viewingHistory} judges={judges} />
+        </div>
+      </SharedPortalModal>
+    );
+  }
+
+  if (liveComp) {
+    const closeWarning = liveComp.judgesSubmitted < liveComp.totalJudges
+      ? `${liveComp.judgesSubmitted} of ${liveComp.totalJudges} judges submitted. Close comparison anyway?`
+      : `All ${liveComp.totalJudges} judges submitted. Close this comparison?`;
+    return (
+      <>
+        <SharedPortalModal
+          title={`Comparison ${liveComp.comparisonNumber}`}
+          subtitle={`${competition.name} · ${division.categoryName} · ${liveComp.trunkSummary}`}
+          badge={<AdminStatusBadge tone="amber">Live</AdminStatusBadge>}
+          onClose={onClose}
+          footer={(
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 tabular-nums">
+              <span>Judges submitted: <strong className="text-white">{liveComp.judgesSubmitted} / {liveComp.totalJudges}</strong></span>
+              <span className="inline-flex items-center gap-1.5 text-amber-300">
+                <span className="size-1.5 animate-pulse rounded-full bg-amber-400" aria-hidden="true" />
+                Updating live
+              </span>
+            </div>
+          )}
+        >
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#141414]/60 px-5 py-3.5 md:px-6">
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#222222] px-3 py-1.5 text-xs font-medium text-zinc-300 tabular-nums">
+              Picks per judge: <strong className="text-white">{liveComp.target ?? 1}</strong>
+            </span>
+            <AdminButton
+              variant="danger"
+              disabled={busy || liveComp.judgesSubmitted === 0}
+              title={liveComp.judgesSubmitted === 0 ? 'Available after the first judge submits' : 'Close comparison'}
+              onClick={() => setConfirmState({ type: 'CLOSE' })}
+            >
+              <Square className="size-3.5 fill-current" aria-hidden="true" />
+              Close comparison
+            </AdminButton>
+          </div>
+          {liveComp.judgesSubmitted === 0 && (
+            <div className="shrink-0 border-b border-white/[0.06] bg-[#141414]/40 px-5 py-2 text-xs text-zinc-300 md:px-6">
+              Waiting for judges&apos; votes
+            </div>
+          )}
+          <div className="min-h-0 flex-1 overflow-auto">
+            <ComparisonResultsTable compHeat={liveComp} judges={judges} />
+          </div>
+        </SharedPortalModal>
+
+        <AdminConfirmDialog
+          isOpen={confirmState?.type === 'CLOSE'}
+          title={`Close Comparison ${liveComp.comparisonNumber}?`}
+          message={closeWarning}
+          confirmLabel="Close comparison"
+          tone="danger"
+          busy={busy}
+          onConfirm={handleCloseConfirmed}
+          onCancel={() => setConfirmState(null)}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <SharedPortalModal
+        title="Comparison round"
+        subtitle={`${competition.name} · ${division.categoryName}`}
+        badge={
+          closedComps.length > 0
+            ? <AdminStatusBadge tone="green">{closedComps.length} done</AdminStatusBadge>
+            : <AdminStatusBadge tone="grey">Not started</AdminStatusBadge>
+        }
+        onClose={onClose}
+        footer={(
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 tabular-nums">
+            <span>{selectedIds.length} selected (2 to 5)</span>
+            <span>Independent — does not change Elimination, Ranking, or Title round</span>
+          </div>
+        )}
+      >
+        <div className="shrink-0 space-y-3 border-b border-white/[0.08] bg-[#141414]/60 px-5 py-3.5 md:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-300">
+                <span>Picks per judge</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={picks}
+                  onChange={(e) => setPicks(e.target.value.replace(/\D+/g, ''))}
+                  onFocus={(e) => e.target.select()}
+                  onClick={(e) => e.target.select()}
+                  className="h-10 w-16 rounded-lg border border-white/15 bg-[#222222] px-2 text-center text-sm font-semibold text-white tabular-nums focus:border-[#F15A24] focus:outline-none"
+                />
+              </label>
+              <span className="text-xs text-zinc-400 tabular-nums">{selectedIds.length} selected</span>
+            </div>
+            <AdminButton
+              variant="primary"
+              disabled={busy || Boolean(startDisabledReason)}
+              title={startDisabledReason || 'Start comparison'}
+              onClick={() => setConfirmState({ type: 'START' })}
+            >
+              <Play className="size-4" aria-hidden="true" />
+              Start comparison
+            </AdminButton>
+          </div>
+          {startDisabledReason && (
+            <p className="text-xs text-amber-300">{startDisabledReason}</p>
+          )}
+          <AdminSearchBar
+            id="comparison-athlete-search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onClear={() => setSearch('')}
+            placeholder="Search athletes by name or trunk number"
+          />
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-auto p-5 md:p-6 space-y-6">
+          <div>
+            <p className="mb-2.5 text-xs font-semibold text-zinc-300">Athletes to compare (select 2 to 5)</p>
+            {filteredAthletes.length === 0 ? (
+              <AdminEmptyState icon={Users} title="No matching athletes" description="Try another name or trunk number." />
+            ) : (
+              <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/10 bg-[#141414]">
+                {filteredAthletes.map((p) => {
+                  const checked = selectedIds.includes(p.id);
+                  const disabled = !checked && selectedIds.length >= 5;
+                  return (
+                    <label
+                      key={p.id}
+                      className={`flex items-center gap-3 px-4 py-2.5 text-sm ${disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-white/[0.03]'}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={disabled}
+                        onChange={() => toggleAthlete(p.id)}
+                        className="h-4 w-4 accent-[#F15A24]"
+                      />
+                      <span className="w-12 font-semibold text-[#fb784b] tabular-nums">#{p.trunkNumber}</span>
+                      <span className="truncate font-medium text-white">{p.participantName}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {closedComps.length > 0 && (
+            <div>
+              <p className="mb-2.5 text-xs font-semibold text-zinc-300">Past comparisons</p>
+              <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/10 bg-[#141414]">
+                {closedComps.map((c) => (
+                  <button
+                    key={c.heatId}
+                    type="button"
+                    onClick={() => setViewingHistory(c)}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm hover:bg-white/[0.03]"
+                  >
+                    <span className="font-medium text-white">
+                      Comparison {c.comparisonNumber} · <span className="text-zinc-400">{c.trunkSummary}</span>
+                    </span>
+                    <AdminStatusBadge tone="green">Closed</AdminStatusBadge>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </SharedPortalModal>
+
+      <AdminConfirmDialog
+        isOpen={confirmState?.type === 'START'}
+        title="Start comparison?"
+        message={`Send ${selectedIds.length} selected athlete(s) to judges. Each judge picks ${parsedPicks}.`}
+        confirmLabel="Start comparison"
+        tone="primary"
+        busy={busy}
+        onConfirm={handleStartConfirmed}
+        onCancel={() => setConfirmState(null)}
+      />
+    </>
+  );
+}
+
 /**
- * 4-button row under the category header:
- * Elimination round, Ranking, Title round, and Participants list.
+ * 5-button row under the category header:
+ * Elimination round, Ranking, Title round, Comparison round, and Participants list.
  */
 export function CategoryRoundButtons({
   competition,
@@ -990,23 +1357,39 @@ export function CategoryRoundButtons({
   onCloseHeat,
   onReopenHeat,
   onSaveAdvancements,
+  showComparisonTile = false,
 }) {
   const [openModal, setOpenModal] = useState(null);
 
   const elimHeat = getLatestRoundHeat(division, 1);
   const rankHeat = getLatestRoundHeat(division, 2);
   const titleHeat = getLatestRoundHeat(division, 3);
+  const comparisons = division?.comparisons || [];
+  const liveComp = comparisons.find((c) => c.status === 'OPEN');
+  const closedCompCount = comparisons.filter((c) => c.status === 'CLOSED').length;
+  const comparisonBadge = liveComp
+    ? { tone: 'amber', label: 'Live' }
+    : closedCompCount > 0
+      ? { tone: 'green', label: `${closedCompCount} done` }
+      : { tone: 'grey', label: 'Not started' };
 
   const buttons = [
     { id: 1, label: 'Elimination round', icon: Vote, badge: roundBadge(elimHeat) },
     { id: 2, label: 'Ranking', icon: ListOrdered, badge: roundBadge(rankHeat) },
     { id: 3, label: 'Title round', icon: Crown, badge: roundBadge(titleHeat) },
+    ...(showComparisonTile
+      ? [{ id: 'COMPARISON', label: 'Comparison round', icon: ArrowLeftRight, badge: comparisonBadge }]
+      : []),
     { id: 'PARTICIPANTS', label: 'Participants list', icon: Users, badge: { tone: 'grey', label: `${(division?.participants || []).length}` } },
   ];
 
+  const gridCols = showComparisonTile
+    ? 'grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'
+    : 'grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4';
+
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className={`grid ${gridCols}`}>
         {buttons.map(({ id, label, icon: Icon, badge }) => (
           <button
             key={String(id)}
@@ -1038,6 +1421,18 @@ export function CategoryRoundButtons({
           onCloseHeat={onCloseHeat}
           onReopenHeat={onReopenHeat}
           onSaveAdvancements={onSaveAdvancements}
+        />
+      )}
+
+      {openModal === 'COMPARISON' && (
+        <ComparisonRoundModal
+          competition={competition}
+          division={division}
+          dash={dash}
+          busy={busy}
+          onClose={() => setOpenModal(null)}
+          onOpenHeat={onOpenHeat}
+          onCloseHeat={onCloseHeat}
         />
       )}
 

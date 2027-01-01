@@ -292,6 +292,7 @@ model Judge {
   phone          String?
   city           String?
   designation    String?  @default("Judge")
+  accessToken    String?  @unique @map("access_token")
   isActive       Boolean  @default(true) @map("is_active")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
@@ -414,6 +415,7 @@ model LiveHeat {
   groupId        String?     @map("group_id")
   parentHeatId   String?     @map("parent_heat_id")
   isTiebreak     Boolean     @default(false) @map("is_tiebreak")
+  heatType       String      @default("MAIN") @map("heat_type")
   status         String      @default("OPEN")
   label          String?
   selectionLimit Int?        @map("selection_limit")
@@ -516,4 +518,38 @@ model TrunkAssignmentAudit {
   @@index([competitionId])
   @@index([createdAt])
   @@map("trunk_assignment_audits")
+}
+
+model JudgeAssignmentAudit {
+  id         String   @id @default(uuid())
+  judgeId    String   @map("judge_id")
+  adminId    String?  @map("admin_id")
+  adminEmail String?  @map("admin_email")
+  action     String
+  oldValues  Json     @map("old_values")
+  newValues  Json     @map("new_values")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([judgeId])
+  @@index([createdAt])
+  @@map("judge_assignment_audits")
+}
+
+model LiveHeatAudit {
+  id            String   @id @default(uuid())
+  heatId        String?  @map("heat_id")
+  competitionId String   @map("competition_id")
+  categoryId    String?  @map("category_id")
+  adminId       String?  @map("admin_id")
+  adminEmail    String?  @map("admin_email")
+  action        String
+  oldValues     Json     @map("old_values")
+  newValues     Json     @map("new_values")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([heatId])
+  @@index([competitionId])
+  @@index([categoryId])
+  @@index([createdAt])
+  @@map("live_heat_audits")
 }

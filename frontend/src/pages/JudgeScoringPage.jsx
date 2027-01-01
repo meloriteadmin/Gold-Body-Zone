@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, Loader2, Lock, RotateCcw, Send, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Dumbbell, Loader2, RotateCcw, Send, X } from 'lucide-react';
 import { apiClient } from '../lib/apiClient.js';
 
 /**
@@ -19,17 +19,20 @@ function FormNumber({ n }) {
 
 function SheetHeader({ state }) {
   const { heat, competition, judge } = state;
+  const isComparison = heat.heatType === 'COMPARISON';
+  const isRealTiebreak = heat.heatType === 'TIEBREAK' || (heat.isTiebreak && !isComparison);
+  const roundLabel = heat.roundName || (heat.round === 1 ? 'Elimination round' : heat.round === 2 ? 'Ranking' : 'Title round');
+  const titleLine = isComparison
+    ? [heat.categoryName, roundLabel].filter(Boolean).join(' · ')
+    : [competition?.name, heat.categoryName, roundLabel].filter(Boolean).join(' · ');
   return (
     <div className="flex items-start justify-between gap-3 border-b-2 border-black/80 pb-3">
       <div className="min-w-0">
-        <p className="text-[11px] font-bold tracking-wider text-black/60 uppercase">{competition.name}</p>
+        <p className="text-[11px] font-bold tracking-wider text-black/60 uppercase">{titleLine}</p>
         <h1 className="font-display text-2xl leading-tight font-extrabold text-black uppercase">
-          {heat.round === 1 ? 'Elimination' : heat.round === 2 ? 'Ranking' : 'Title Winner'}
-          {heat.isTiebreak && <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 align-middle text-xs text-white">TIE-BREAK</span>}
+          {roundLabel}
+          {isRealTiebreak && <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 align-middle text-xs text-white">TIE-BREAK</span>}
         </h1>
-        <p className="text-sm font-semibold text-black/80">
-          {heat.label || (heat.categoryName ? `Category: ${heat.categoryName}` : '')}
-        </p>
         <p className="text-[11px] text-black/60">Judge: {judge.name}</p>
       </div>
       <FormNumber n={heat.round} />
@@ -64,6 +67,7 @@ function Form1({ heat, onSubmit, busy }) {
   const [selected, setSelected] = useState([]);
   const [confirm, setConfirm] = useState(false);
   const limit = heat.selectionLimit;
+  const atLimit = Boolean(limit && selected.length >= limit);
   const half = Math.ceil(heat.participants.length / 2);
   const columns = heat.participants.length > 8 ? [heat.participants.slice(0, half), heat.participants.slice(half)] : [heat.participants];
   const byId = new Map(heat.participants.map((p) => [p.id, p]));
@@ -80,7 +84,7 @@ function Form1({ heat, onSubmit, busy }) {
     <>
       <p className="mt-3 text-sm font-semibold text-black">
         Procedure: Mark the <u>best</u> competitor(s) with “X”.{' '}
-        {limit ? <span className="text-red-600">Maximum {limit}.</span> : <span className="text-black/60">No limit.</span>}
+        {limit ? <span className="text-red-600">Select exactly {limit}.</span> : <span className="text-black/60">No limit.</span>}
       </p>
       <div className={`mt-3 grid gap-3 ${columns.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
         {columns.map((col, ci) => (
@@ -94,8 +98,14 @@ function Form1({ heat, onSubmit, busy }) {
             <tbody>
               {col.map((p) => {
                 const on = selected.includes(p.id);
+                const disabled = atLimit && !on;
                 return (
-                  <tr key={p.id} onClick={() => toggle(p.id)} className={`cursor-pointer select-none ${on ? 'bg-red-50' : ''}`}>
+                  <tr
+                    key={p.id}
+                    onClick={() => !disabled && toggle(p.id)}
+                    aria-disabled={disabled}
+                    className={`select-none ${on ? 'cursor-pointer bg-red-50' : disabled ? 'cursor-not-allowed bg-black/[0.03] opacity-45' : 'cursor-pointer'}`}
+                  >
                     <td className="border border-black px-2 py-2 text-center font-display text-2xl font-extrabold">{p.trunkNumber ?? '—'}</td>
                     <td className="border border-black px-2 py-1 text-center">
                       <span className={`inline-flex h-10 w-10 items-center justify-center rounded-lg ${on ? 'text-red-600' : 'text-black/10'}`}>
@@ -111,20 +121,20 @@ function Form1({ heat, onSubmit, busy }) {
       </div>
       <div className="sticky bottom-0 mt-4 -mx-4 border-t-2 border-black/10 bg-white px-4 py-3 sm:-mx-6 sm:px-6">
         <div className="flex items-center gap-2">
-          <p className="flex-1 text-sm font-bold text-black">
-            {selected.length} marked{limit ? ` / ${limit}` : ''}
+          <p className="flex-1 text-sm font-bold text-black tabular-nums">
+            {limit ? `${selected.length} of ${limit} selected` : `${selected.length} selected`}
           </p>
-          <button type="button" onClick={() => setSelected([])} disabled={!selected.length} className="rounded-xl border-2 border-black/20 px-3 py-3 text-sm font-bold text-black disabled:opacity-40">
+          <button type="button" onClick={() => setSelected([])} disabled={!selected.length || busy} className="rounded-xl border-2 border-black/20 px-3 py-3 text-sm font-bold text-black disabled:opacity-40">
             <RotateCcw className="h-4 w-4" />
           </button>
-          <button type="button" onClick={() => setConfirm(true)} disabled={!selected.length || busy} className="flex items-center gap-2 rounded-xl bg-red-600 px-6 py-3 text-sm font-bold text-white disabled:opacity-40">
+          <button type="button" onClick={() => setConfirm(true)} disabled={busy || (limit ? selected.length !== limit : !selected.length)} className="flex items-center gap-2 rounded-xl bg-red-600 px-6 py-3 text-sm font-bold text-white disabled:opacity-40">
             <Send className="h-4 w-4" /> Submit sheet
           </button>
         </div>
       </div>
       {confirm && (
         <ConfirmSheet
-          title="Submit your X marks?"
+          title={limit ? `Submit your ${limit} picks? You can't change them after.` : 'Submit your X marks?'}
           lines={[`Marked trunk numbers: ${selected.map((id) => byId.get(id)?.trunkNumber).sort((a, b) => a - b).join(', ')}`]}
           busy={busy}
           onCancel={() => setConfirm(false)}
@@ -384,7 +394,10 @@ function SubmittedSummary({ state }) {
           <p key={i} className="rounded-lg bg-white/5 px-3 py-2 text-sm font-semibold text-zinc-200">{l}</p>
         ))}
       </div>
-      <p className="mt-6 flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Waiting for the admin to close this form…</p>
+      <p className="mt-6 flex items-center gap-2 text-xs text-zinc-400">
+        <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" aria-hidden="true" />
+        Your votes are submitted. Waiting for the next round.
+      </p>
     </div>
   );
 }
@@ -397,6 +410,7 @@ export function JudgeScoringPage() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const failures = useRef(0);
+  const submittingRef = useRef(false);
 
   const load = useCallback(async () => {
     try {
@@ -418,7 +432,7 @@ export function JudgeScoringPage() {
 
   useEffect(() => {
     load();
-    const timer = window.setInterval(load, 1500);
+    const timer = window.setInterval(load, 2500);
     return () => window.clearInterval(timer);
   }, [load]);
 
@@ -455,7 +469,8 @@ export function JudgeScoringPage() {
   }, [heatId]);
 
   const submit = async (payload) => {
-    if (!state?.heat) return;
+    if (!state?.heat || submittingRef.current) return;
+    submittingRef.current = true;
     setBusy(true);
     setNotice('');
     try {
@@ -465,6 +480,7 @@ export function JudgeScoringPage() {
       setNotice(err.message || 'Could not submit. Please try again.');
       await load();
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };
@@ -485,35 +501,16 @@ export function JudgeScoringPage() {
 
   if (!state) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-black">
-        <Loader2 className="h-8 w-8 animate-spin text-[#F15A24]" />
-      </div>
-    );
-  }
-
-  if (state.screen === 'LOCKED') {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0b0b0b] px-4 py-8 text-center text-white">
-        <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#141414] p-7 shadow-2xl">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-[#F15A24]/30 bg-[#F15A24]/10 text-[#F15A24]">
-            <Lock className="h-7 w-7" />
-          </div>
-          <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-bold tracking-wider text-emerald-300 uppercase">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Waiting for next round
-          </div>
-          <h1 className="mt-4 font-display text-3xl font-extrabold tracking-wide text-white uppercase">
-            Sheet Closed
-          </h1>
-          <p className="mt-2 text-sm text-zinc-300">
-            Your submitted scores are safely with the admin.
-          </p>
-          <p className="mt-1 text-xs text-zinc-400">
-            Keep this screen open — the next form will appear automatically when the admin starts it.
-          </p>
-          <div className="mt-6 border-t border-white/10 pt-4 text-xs text-zinc-500">
-            {state.competition.name} · Judge {state.judge.name}
-          </div>
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0b0b0b] px-4 text-center text-white">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#F15A24] to-[#E94B16] shadow-lg shadow-[#F15A24]/25">
+          <Dumbbell className="h-6 w-6 text-white" aria-hidden="true" />
+        </div>
+        <p className="mt-3 font-display text-lg font-extrabold tracking-wide text-white uppercase">
+          Gold Body Zone
+        </p>
+        <div className="mt-5 flex items-center gap-2 text-sm text-zinc-400">
+          <Loader2 className="h-4 w-4 animate-spin text-[#F15A24]" aria-hidden="true" />
+          <span>Connecting…</span>
         </div>
       </div>
     );
@@ -526,10 +523,16 @@ export function JudgeScoringPage() {
 
         {state.screen === 'WAITING' && (
           <div className="flex min-h-[85vh] flex-col items-center justify-center text-center">
-            <Loader2 className="h-10 w-10 animate-spin text-[#F15A24]" />
-            <h1 className="mt-4 font-display text-3xl font-extrabold text-white uppercase">Please wait</h1>
-            <p className="mt-1 text-sm text-zinc-400">The admin will open the next form shortly.</p>
-            <p className="mt-6 text-xs text-zinc-600">{state.competition.name} · Judge {state.judge.name}</p>
+            <span className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#F15A24]/30 bg-[#F15A24]/10 px-3 py-1 text-xs font-medium text-[#fb784b]">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#F15A24]" aria-hidden="true" />
+              Live standby
+            </span>
+            <h1 className="font-display text-3xl font-extrabold text-white uppercase">
+              Waiting for the next round
+            </h1>
+            <p className="mt-2 text-sm text-zinc-400">
+              Judge {state.judge.name}
+            </p>
           </div>
         )}
 

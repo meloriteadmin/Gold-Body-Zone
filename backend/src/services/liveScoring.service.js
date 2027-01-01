@@ -42,11 +42,10 @@ const ELIGIBLE_REGISTRATION_WHERE = CONFIRMED_PAID_WHERE;
 
 const VERIFIED_ELIGIBLE_WHERE = {
   ...CONFIRMED_PAID_WHERE,
-  verifiedAt: { not: null },
 };
 
 export function hasVerifiedAttendance(reg) {
-  return Boolean(reg && reg.registrationStatus === 'CONFIRMED' && reg.paymentStatus === 'PAID' && (!Object.hasOwn(reg, 'payment') || publicPaymentStatus(reg) === 'PAID') && reg.verifiedAt);
+  return Boolean(reg && reg.registrationStatus === 'CONFIRMED' && reg.paymentStatus === 'PAID' && (!Object.hasOwn(reg, 'payment') || publicPaymentStatus(reg) === 'PAID'));
 }
 
 export function shouldAutoCloseHeat(submittedJudgeIds, activePanelJudgeIds) {
@@ -118,34 +117,74 @@ async function withMigrationHint(fn) {
  * Returns the active judges of a competition. Guarantees every judge has an
  * assignment row with a private access token (used for the judge's personal link).
  */
+async function recordLiveHeatAudit(tx, {
+  heatId = null,
+  competitionId,
+  categoryId = null,
+  admin = null,
+  action,
+  oldValues = {},
+  newValues = {},
+}) {
+  if (!tx?.liveHeatAudit) return;
+  await tx.liveHeatAudit.create({
+    data: {
+      heatId,
+      competitionId,
+      categoryId,
+      adminId: admin?.id || null,
+      adminEmail: admin?.email || null,
+      action,
+      oldValues,
+      newValues,
+    },
+  });
+}
+
+function roundDisplayName(round) {
+  if (Number(round) === 1) return 'Elimination round';
+  if (Number(round) === 2) return 'Ranking';
+  if (Number(round) === 3) return 'Title round';
+  return `Round ${round}`;
+}
+
 export async function getCompetitionPanel(competitionId, prisma = getPrismaClient()) {
   const judges = await prisma.judge.findMany({
     where: {
       isActive: true,
       OR: [{ competitionId }, { assignments: { some: { competitionId } } }],
     },
-    include: { assignments: { where: { competitionId } } },
+    include: {
+      assignments: {
+        select: { competitionId: true, accessToken: true },
+      },
+    },
     orderBy: [{ name: 'asc' }, { createdAt: 'asc' }],
   });
 
   const panel = [];
   for (const judge of judges) {
-    let assignment = judge.assignments?.[0] || null;
-    if (!assignment) {
-      assignment = await prisma.competitionJudge.upsert({
+    let judgeToken = judge.accessToken;
+    if (!judgeToken) {
+      const nextToken = generateAccessToken();
+      await prisma.judge.updateMany({
+        where: { id: judge.id, accessToken: null },
+        data: { accessToken: nextToken },
+      });
+      const refreshed = await prisma.judge.findUnique({ where: { id: judge.id }, select: { accessToken: true } });
+      judgeToken = refreshed?.accessToken || nextToken;
+    }
+
+    const assignedIds = [...new Set((judge.assignments || []).map((a) => a.competitionId))];
+    if (!assignedIds.includes(competitionId)) {
+      await prisma.competitionJudge.upsert({
         where: { competitionId_judgeId: { competitionId, judgeId: judge.id } },
         create: { competitionId, judgeId: judge.id, accessToken: generateAccessToken() },
         update: {},
       });
+      assignedIds.push(competitionId);
     }
-    if (!assignment.accessToken) {
-      // Only fill when still empty, so parallel requests never overwrite a shared link.
-      await prisma.competitionJudge.updateMany({
-        where: { id: assignment.id, accessToken: null },
-        data: { accessToken: generateAccessToken() },
-      });
-      assignment = await prisma.competitionJudge.findUnique({ where: { id: assignment.id } });
-    }
+
     panel.push({
       id: judge.id,
       name: judge.name,
@@ -153,24 +192,25 @@ export async function getCompetitionPanel(competitionId, prisma = getPrismaClien
       email: judge.email || null,
       city: judge.city || null,
       designation: judge.designation || 'Judge',
-      accessToken: assignment.accessToken,
+      isActive: Boolean(judge.isActive),
+      accessToken: judgeToken,
+      assignedCompetitionIds: assignedIds,
     });
   }
   return panel;
 }
 
-export async function regenerateJudgeLink(competitionId, judgeId) {
+export async function regenerateJudgeLink(_competitionId, judgeId) {
   return withMigrationHint(async () => {
     const prisma = getPrismaClient();
-    const assignment = await prisma.competitionJudge.findUnique({
-      where: { competitionId_judgeId: { competitionId, judgeId } },
-    });
-    if (!assignment) {
-      throw new HttpError(404, 'This judge is not assigned to the competition.');
+    const judge = await prisma.judge.findUnique({ where: { id: judgeId } });
+    if (!judge) {
+      throw new HttpError(404, 'Judge not found.');
     }
-    const updated = await prisma.competitionJudge.update({
-      where: { id: assignment.id },
-      data: { accessToken: generateAccessToken() },
+    const newToken = generateAccessToken();
+    const updated = await prisma.judge.update({
+      where: { id: judgeId },
+      data: { accessToken: newToken },
     });
     return { judgeId, accessToken: updated.accessToken };
   });
@@ -602,7 +642,7 @@ export async function listLiveCompetitions() {
       const eligible = c.registrations.filter(
         (r) => r.registrationStatus === 'CONFIRMED' && r.paymentStatus === 'PAID'
       );
-      const verified = eligible.filter((r) => r.verifiedAt != null);
+      const verified = eligible.filter((r) => r.trunkNumber != null);
       const maxRound = c.liveHeats.reduce((m, h) => (h.status === 'CANCELLED' ? m : Math.max(m, h.round)), 0);
       const judgeIds = new Set([
         ...(c.assignedJudges || []).map((a) => a.judgeId),
@@ -639,7 +679,7 @@ export async function getLiveDashboard(competitionId) {
     const competition = await loadCompetition(prisma, competitionId);
     const categoriesById = new Map(competition.categories.map((c) => [c.id, c]));
 
-    const [panel, state, heats, registrations] = await Promise.all([
+    const [panel, state, heats, registrations, auditRows] = await Promise.all([
       getCompetitionPanel(competitionId, prisma),
       getOrCreateState(prisma, competitionId),
       prisma.liveHeat.findMany({
@@ -651,6 +691,13 @@ export async function getLiveDashboard(competitionId) {
         where: { competitionId },
         select: PARTICIPANT_SELECT,
       }),
+      prisma.liveHeatAudit
+        ? prisma.liveHeatAudit.findMany({
+            where: { competitionId },
+            orderBy: { createdAt: 'desc' },
+            take: 100,
+          })
+        : Promise.resolve([]),
     ]);
 
     const participantsById = new Map(
@@ -663,7 +710,7 @@ export async function getLiveDashboard(competitionId) {
       const inCat = storedInCat.filter((r) => categoryMatchesMeasurements(cat, r.weightKg, r.heightCm) && categoryMatchesGender(cat, r.gender));
       const mismatched = storedInCat.filter((r) => hasVerifiedAttendance(r) && (!categoryMatchesMeasurements(cat, r.weightKg, r.heightCm) || !categoryMatchesGender(cat, r.gender)));
       const paidConfirmed = inCat.filter((r) => r.registrationStatus === 'CONFIRMED' && publicPaymentStatus(r) === 'PAID');
-      const verified = paidConfirmed.filter((r) => r.verifiedAt != null);
+      const verified = paidConfirmed.filter((r) => r.trunkNumber != null);
       const pendingPayment = inCat.filter((r) => r.registrationStatus !== 'CANCELLED' && r.paymentStatus !== 'PAID');
       return {
         id: cat.id,
@@ -679,17 +726,17 @@ export async function getLiveDashboard(competitionId) {
             id: g.id,
             name: g.name,
             verifiedCount: gVerified.length,
-            eligibleCount: gVerified.filter((r) => r.trunkNumber != null).length,
-            missingTrunkCount: gVerified.filter((r) => r.trunkNumber == null).length,
-            unverifiedCount: gPaid.filter((r) => r.verifiedAt == null).length,
+            eligibleCount: gVerified.length,
+            missingTrunkCount: gPaid.filter((r) => r.trunkNumber == null).length,
+            unverifiedCount: gPaid.filter((r) => r.trunkNumber == null).length,
             measurementMismatchCount: mismatched.filter((r) => r.groupId === g.id).length,
           };
         }),
         totalRegistrations: storedInCat.length,
         verifiedCount: verified.length,
-        eligibleCount: verified.filter((r) => r.trunkNumber != null).length,
-        missingTrunkCount: verified.filter((r) => r.trunkNumber == null).length,
-        unverifiedCount: paidConfirmed.filter((r) => r.verifiedAt == null).length,
+        eligibleCount: verified.length,
+        missingTrunkCount: paidConfirmed.filter((r) => r.trunkNumber == null).length,
+        unverifiedCount: paidConfirmed.filter((r) => r.trunkNumber == null).length,
         pendingPaymentCount: pendingPayment.length,
         measurementMismatchCount: mismatched.length,
         notEligibleCount: inCat.length - verified.length,
@@ -705,12 +752,22 @@ export async function getLiveDashboard(competitionId) {
 
     const buildRoundEntry = (root, idx) => {
       const isClosed = root.status === LIVE_HEAT_STATUS.CLOSED;
-      let results = null;
-      if (isClosed) {
-        if (root.round === 1) results = computeRound1Results(root, heats, participantsById, asObject(voteOverrides[root.id]));
-        else if (root.round === 2) results = computeRound2Results(root, heats, participantsById, asIdArray(rankingOverrides[root.id]));
-        else results = computeRound3Results(root, participantsById, heats, asObject(voteOverrides[root.id]));
-      }
+      let liveResults = null;
+      if (root.round === 1) liveResults = computeRound1Results(root, heats, participantsById, asObject(voteOverrides[root.id]));
+      else if (root.round === 2) liveResults = computeRound2Results(root, heats, participantsById, asIdArray(rankingOverrides[root.id]));
+      else liveResults = computeRound3Results(root, participantsById, heats, asObject(voteOverrides[root.id]));
+      const results = isClosed ? liveResults : null;
+      const submittedJudgeIds = (root.submissions || []).map((s) => s.judgeId);
+      const childTiebreaks = heats
+        .filter((h) => h.parentHeatId === root.id && h.status !== LIVE_HEAT_STATUS.CANCELLED)
+        .map((h) => ({
+          id: h.id,
+          label: h.label,
+          status: h.status,
+          participantIds: asIdArray(h.participantIds),
+          submittedCount: (h.submissions || []).length,
+          totalJudges: panel.length,
+        }));
       return {
         roundNumber: idx + 1,
         heatId: root.id,
@@ -722,6 +779,11 @@ export async function getLiveDashboard(competitionId) {
         titles: Array.isArray(root.titles) ? root.titles : [],
         participantIds: asIdArray(root.participantIds),
         results,
+        liveResults,
+        judgesSubmitted: submittedJudgeIds.length,
+        totalJudges: panel.length,
+        submittedJudgeIds,
+        tiebreaks: childTiebreaks,
         advancementIds: asIdArray(advancements[root.id]),
         decisionSaved: Object.hasOwn(advancements, root.id),
         openedAt: toIso(root.openedAt),
@@ -771,6 +833,34 @@ export async function getLiveDashboard(competitionId) {
         (h) => h.categoryId === d.categoryId && (h.groupId || null) === (d.groupId || null)
       );
       const mainHeats = divisionHeats.filter((h) => !h.isTiebreak).sort((a, b) => new Date(a.openedAt) - new Date(b.openedAt));
+      const comparisonHeats = divisionHeats
+        .filter((h) => h.heatType === 'COMPARISON' && h.status !== LIVE_HEAT_STATUS.CANCELLED)
+        .sort((a, b) => new Date(a.openedAt) - new Date(b.openedAt));
+      const comparisons = comparisonHeats.map((h, idx) => {
+        const ids = asIdArray(h.participantIds);
+        const trunkNumbers = ids
+          .map((id) => participantsById.get(id)?.trunkNumber)
+          .filter((n) => n != null)
+          .sort((a, b) => a - b);
+        const trunkSummary = trunkNumbers.map((n) => `#${n}`).join(' vs ');
+        const submittedJudgeIds = (h.submissions || []).map((s) => s.judgeId);
+        return {
+          heatId: h.id,
+          comparisonNumber: idx + 1,
+          label: h.label,
+          status: h.status,
+          target: h.selectionLimit,
+          participantIds: ids,
+          trunkNumbers,
+          trunkSummary,
+          judgesSubmitted: submittedJudgeIds.length,
+          totalJudges: panel.length,
+          submittedJudgeIds,
+          liveResults: computeRound1Results(h, [], participantsById),
+          openedAt: toIso(h.openedAt),
+          closedAt: toIso(h.closedAt),
+        };
+      });
       const rounds = mainHeats.map((root, idx) => buildRoundEntry(root, idx));
       const closedMain = mainHeats.filter((h) => h.status === LIVE_HEAT_STATUS.CLOSED);
       const closedElim = closedMain.filter((h) => h.round === 1);
@@ -786,6 +876,25 @@ export async function getLiveDashboard(competitionId) {
         : null;
       const placementIds = asIdArray(asObject(state.categoryPlacements)[key]);
       const qualifierIds = asIdArray(effectiveQualifiers[key]);
+      const hasRound1 = mainHeats.some((h) => h.round === 1);
+      const eliminationSkipped = !hasRound1 && auditRows.some((row) =>
+        row.action === 'SKIP_ELIMINATION'
+        && row.categoryId === d.categoryId
+        && ((asObject(row.newValues).groupId || null) === (d.groupId || null))
+      );
+      const divParticipants = registrations
+        .filter((r) =>
+          r.categoryId === d.categoryId
+          && (!d.groupId || r.groupId === d.groupId)
+          && r.registrationStatus === 'CONFIRMED'
+          && publicPaymentStatus(r) === 'PAID'
+        )
+        .map((r) => ({
+          ...participantView(r, categoriesById),
+          isVerified: hasVerifiedAttendance(r) && r.trunkNumber != null,
+          verifiedAt: toIso(r.verifiedAt),
+        }))
+        .sort(compareTrunk);
       let status = 'NOT_STARTED';
       if (closedMain.length) status = 'RESULTS_READY';
       if (qualifierIds.length) status = 'QUALIFIED';
@@ -797,6 +906,9 @@ export async function getLiveDashboard(competitionId) {
         categoryName: cat?.name || 'Deleted category',
         groupName: group?.name || null,
         status,
+        eliminationSkipped,
+        comparisons,
+        participants: divParticipants,
         rootHeatId: rootHeat?.id || null,
         results,
         rounds,
@@ -913,16 +1025,29 @@ function allQualifierIds(qualifiers) {
 // Admin: heat lifecycle
 // ---------------------------------------------------------------------------
 
-async function assertNoOpenHeat(tx, competitionId) {
+async function assertNoOpenHeat(tx) {
   const open = await tx.liveHeat.findFirst({
-    where: { competitionId, status: LIVE_HEAT_STATUS.OPEN },
-    select: { id: true, label: true },
+    where: { status: LIVE_HEAT_STATUS.OPEN },
+    select: {
+      id: true,
+      label: true,
+      categoryId: true,
+      competition: { select: { name: true } },
+    },
+    orderBy: { openedAt: 'desc' },
   });
   if (open) {
-    throw new HttpError(
-      409,
-      `"${open.label || 'A heat'}" is still open on the judges' screens. Close (reveal) or cancel it first.`
-    );
+    const compName = open.competition?.name || 'another competition';
+    if (open.categoryId) {
+      const cat = await tx.competitionCategory.findUnique({
+        where: { id: open.categoryId },
+        select: { name: true },
+      });
+      if (cat?.name) {
+        throw new HttpError(409, `Close the live round in ${compName} › ${cat.name} first.`);
+      }
+    }
+    throw new HttpError(409, `Close the live round in ${compName} first.`);
   }
 }
 
@@ -954,7 +1079,7 @@ function cleanTitles(rawTitles) {
 /**
  * Opens a new heat (Form 1 / Form 2 / Form 3) on all judges' screens.
  */
-export async function openHeat(competitionId, body = {}) {
+export async function openHeat(competitionId, body = {}, admin = null) {
   return withMigrationHint(async () => {
     const prisma = getPrismaClient();
     const competition = await loadCompetition(prisma, competitionId);
@@ -972,17 +1097,19 @@ export async function openHeat(competitionId, body = {}) {
 
     return prisma.$transaction(async (tx) => {
       try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`live:${competitionId}`}))`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('live:global'))`;
       } catch {
         /* ignore when not supported */
       }
-      await assertNoOpenHeat(tx, competitionId);
+      await assertNoOpenHeat(tx);
 
       const parentHeatId = typeof body.parentHeatId === 'string' && body.parentHeatId ? body.parentHeatId : null;
       let data;
 
       if (parentHeatId) {
         data = await buildTiebreakHeat(tx, competition, round, parentHeatId, body);
+      } else if (body.comparison === true && typeof body.categoryId === 'string' && body.categoryId) {
+        data = await buildComparisonHeat(tx, competition, body);
       } else if (typeof body.categoryId === 'string' && body.categoryId) {
         data = await buildCategoryRoundHeat(tx, competition, round, body);
       } else if (round === 2) {
@@ -995,6 +1122,24 @@ export async function openHeat(competitionId, body = {}) {
 
       const heat = await tx.liveHeat.create({
         data: { competitionId, round, status: LIVE_HEAT_STATUS.OPEN, ...data },
+      });
+      await recordLiveHeatAudit(tx, {
+        heatId: heat.id,
+        competitionId,
+        categoryId: heat.categoryId || null,
+        admin,
+        action: 'OPEN',
+        oldValues: {},
+        newValues: {
+          round: heat.round,
+          label: heat.label,
+          status: heat.status,
+          isTiebreak: heat.isTiebreak,
+          heatType: heat.heatType || 'MAIN',
+          selectionLimit: heat.selectionLimit,
+          titles: Array.isArray(heat.titles) ? heat.titles : [],
+          participantCount: asIdArray(heat.participantIds).length,
+        },
       });
       return { heat: { id: heat.id, label: heat.label, round: heat.round } };
     });
@@ -1017,7 +1162,7 @@ async function eligibleIdsForDivision(tx, competitionId, category, groupId) {
   return regs;
 }
 
-async function resolveCategoryScopeParticipants(tx, competition, body) {
+async function resolveCategoryScopeParticipants(tx, competition, body, round = 1) {
   const categoryId = typeof body.categoryId === 'string' ? body.categoryId : '';
   const category = competition.categories.find((c) => c.id === categoryId);
   if (!category) throw new HttpError(400, 'Choose a category of this competition.');
@@ -1039,25 +1184,34 @@ async function resolveCategoryScopeParticipants(tx, competition, body) {
       throw new HttpError(400, 'One or more selected participants are not verified/eligible in this category.');
     }
     participantIds = scoredRegs.filter((reg) => customIds.includes(reg.id)).map((reg) => reg.id);
-  } else {
-    // Default to whoever was saved as advancing in the latest closed non-tiebreak round of this category
-    const prior = await tx.liveHeat.findMany({
-      where: { competitionId: competition.id, categoryId, groupId, isTiebreak: false, status: LIVE_HEAT_STATUS.CLOSED },
+  } else if (round === 2 || round === 3) {
+    // Ranking and Title round use participants ticked as advancing in the latest closed Elimination round.
+    // If there is none, fall back to all verified participants with trunk numbers.
+    const latestElim = await tx.liveHeat.findFirst({
+      where: {
+        competitionId: competition.id,
+        categoryId,
+        groupId,
+        round: 1,
+        isTiebreak: false,
+        status: LIVE_HEAT_STATUS.CLOSED,
+      },
       orderBy: { openedAt: 'desc' },
     });
-    const state = await getOrCreateState(tx, competition.id);
-    const advancements = asObject(state.round1Advancements);
-    const latestWithAdv = prior.find((h) => Object.hasOwn(advancements, h.id) && asIdArray(advancements[h.id]).length > 0);
-    if (latestWithAdv) {
-      const saved = asIdArray(advancements[latestWithAdv.id]).filter((id) => scoredRegs.some((reg) => reg.id === id));
-      if (saved.length > 0) participantIds = saved;
+    if (latestElim) {
+      const state = await getOrCreateState(tx, competition.id);
+      const advancements = asObject(state.round1Advancements);
+      if (Object.hasOwn(advancements, latestElim.id)) {
+        const saved = asIdArray(advancements[latestElim.id]).filter((id) => scoredRegs.some((reg) => reg.id === id));
+        if (saved.length > 0) participantIds = saved;
+      }
     }
   }
   return { category, categoryId, group, groupId, participantIds };
 }
 
 async function buildCategoryRoundHeat(tx, competition, round, body) {
-  const { category, categoryId, group, groupId, participantIds } = await resolveCategoryScopeParticipants(tx, competition, body);
+  const { category, categoryId, group, groupId, participantIds } = await resolveCategoryScopeParticipants(tx, competition, body, round);
   const priorMainCount = await tx.liveHeat.count({
     where: { competitionId: competition.id, categoryId, groupId, isTiebreak: false, status: { not: LIVE_HEAT_STATUS.CANCELLED } },
   });
@@ -1066,18 +1220,22 @@ async function buildCategoryRoundHeat(tx, competition, round, body) {
 
   if (round === 1) {
     const rawLimit = body.selectionLimit;
-    let selectionLimit = null;
-    if (rawLimit !== undefined && rawLimit !== null && rawLimit !== '' && Number(rawLimit) !== 0) {
-      const parsed = Number(rawLimit);
-      if (!Number.isInteger(parsed) || parsed < 1) throw new HttpError(400, 'Select a valid number of X marks (1 or more, or no limit).');
-      selectionLimit = Math.min(parsed, participantIds.length);
+    if (rawLimit === undefined || rawLimit === null || rawLimit === '') {
+      throw new HttpError(400, 'Enter how many participants judges must select (at least 1).');
+    }
+    const parsed = Number(rawLimit);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      throw new HttpError(400, 'Judges select must be a whole number of 1 or more.');
+    }
+    if (parsed > participantIds.length) {
+      throw new HttpError(400, `Judges select cannot be more than ${participantIds.length} verified participant(s).`);
     }
     return {
       categoryId,
       groupId,
       isTiebreak: false,
       label: `${catLabel} · Round ${roundNumber} · Elimination`,
-      selectionLimit,
+      selectionLimit: parsed,
       participantIds,
       titles: [],
     };
@@ -1327,6 +1485,7 @@ async function buildTiebreakHeat(tx, competition, round, parentHeatId, body) {
     groupId: root.groupId,
     parentHeatId: root.id,
     isTiebreak: true,
+    heatType: 'TIEBREAK',
     label,
     selectionLimit: round === 1 ? Math.min(tiebreakSelectionLimit, regs.length) : null,
     participantIds: regs.map((r) => r.id),
@@ -1334,7 +1493,68 @@ async function buildTiebreakHeat(tx, competition, round, parentHeatId, body) {
   };
 }
 
-export async function closeHeat(heatId) {
+async function buildComparisonHeat(tx, competition, body) {
+  const categoryId = typeof body.categoryId === 'string' ? body.categoryId : '';
+  const category = competition.categories.find((c) => c.id === categoryId);
+  if (!category) throw new HttpError(400, 'Choose a category of this competition.');
+  const groupId = typeof body.groupId === 'string' && body.groupId ? body.groupId : null;
+  const group = groupId ? category.groups.find((g) => g.id === groupId) : null;
+  if (groupId && !group) throw new HttpError(400, 'Selected group does not belong to this category.');
+
+  const selectedIds = [...new Set(asIdArray(body.participantIds))];
+  if (selectedIds.length < 2 || selectedIds.length > 5) {
+    throw new HttpError(400, 'Select between 2 and 5 athletes to compare.');
+  }
+
+  const regs = await tx.registration.findMany({
+    where: {
+      id: { in: selectedIds },
+      competitionId: competition.id,
+      categoryId,
+      ...(groupId ? { groupId } : {}),
+      ...VERIFIED_ELIGIBLE_WHERE,
+      trunkNumber: { not: null },
+    },
+    select: { id: true, trunkNumber: true },
+    orderBy: { trunkNumber: 'asc' },
+  });
+  if (regs.length !== selectedIds.length) {
+    throw new HttpError(400, 'All selected athletes must be confirmed, paid, and have trunk numbers in this category.');
+  }
+
+  const rawLimit = body.selectionLimit ?? 1;
+  const parsedLimit = Number(rawLimit);
+  if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit >= regs.length) {
+    throw new HttpError(400, `Picks per judge must be a whole number between 1 and ${regs.length - 1}.`);
+  }
+
+  const existingCount = await tx.liveHeat.count({
+    where: {
+      competitionId: competition.id,
+      categoryId,
+      groupId,
+      heatType: 'COMPARISON',
+      status: { not: LIVE_HEAT_STATUS.CANCELLED },
+    },
+  });
+  const comparisonNumber = existingCount + 1;
+  const catLabel = `${category.name}${group ? ` (${group.name})` : ''}`;
+  const trunkSummary = regs.map((r) => `#${r.trunkNumber}`).join(' vs ');
+
+  return {
+    categoryId,
+    groupId,
+    parentHeatId: null,
+    isTiebreak: true,
+    heatType: 'COMPARISON',
+    label: `${catLabel} · Comparison ${comparisonNumber} · ${trunkSummary}`,
+    selectionLimit: parsedLimit,
+    participantIds: regs.map((r) => r.id),
+    titles: [],
+  };
+}
+
+export async function closeHeat(heatId, admin = null) {
   return withMigrationHint(async () => {
     const prisma = getPrismaClient();
     const heat = await prisma.liveHeat.findUnique({ where: { id: heatId } });
@@ -1344,12 +1564,60 @@ export async function closeHeat(heatId) {
     if (count === 0) {
       throw new HttpError(400, 'No judge has submitted this form yet. Wait for at least one submission or cancel the form.');
     }
+    const closedAt = new Date();
     const updated = await prisma.liveHeat.updateMany({
       where: { id: heatId, status: LIVE_HEAT_STATUS.OPEN },
-      data: { status: LIVE_HEAT_STATUS.CLOSED, closedAt: new Date() },
+      data: { status: LIVE_HEAT_STATUS.CLOSED, closedAt },
     });
     if (updated.count === 0) throw new HttpError(409, 'Heat was already closed.');
+    await recordLiveHeatAudit(prisma, {
+      heatId: heat.id,
+      competitionId: heat.competitionId,
+      categoryId: heat.categoryId || null,
+      admin,
+      action: 'CLOSE',
+      oldValues: { status: LIVE_HEAT_STATUS.OPEN },
+      newValues: { status: LIVE_HEAT_STATUS.CLOSED, closedAt: closedAt.toISOString(), submissionCount: count },
+    });
     return { heatId, status: LIVE_HEAT_STATUS.CLOSED };
+  });
+}
+
+export async function reopenHeat(heatId, admin = null) {
+  return withMigrationHint(async () => {
+    const prisma = getPrismaClient();
+    const heat = await prisma.liveHeat.findUnique({ where: { id: heatId } });
+    if (!heat) throw new HttpError(404, 'Heat not found.');
+    if (heat.status !== LIVE_HEAT_STATUS.CLOSED) {
+      throw new HttpError(400, 'Only a closed round can be reopened.');
+    }
+
+    return prisma.$transaction(async (tx) => {
+      try {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('live:global'))`;
+      } catch {
+        /* ignore when not supported */
+      }
+      await assertNoOpenHeat(tx);
+
+      const updated = await tx.liveHeat.updateMany({
+        where: { id: heatId, status: LIVE_HEAT_STATUS.CLOSED },
+        data: { status: LIVE_HEAT_STATUS.OPEN, closedAt: null },
+      });
+      if (updated.count === 0) throw new HttpError(409, 'Heat is no longer closed.');
+
+      await recordLiveHeatAudit(tx, {
+        heatId: heat.id,
+        competitionId: heat.competitionId,
+        categoryId: heat.categoryId || null,
+        admin,
+        action: 'REOPEN',
+        oldValues: { status: LIVE_HEAT_STATUS.CLOSED, closedAt: toIso(heat.closedAt) },
+        newValues: { status: LIVE_HEAT_STATUS.OPEN, closedAt: null },
+      });
+
+      return { heatId, status: LIVE_HEAT_STATUS.OPEN };
+    });
   });
 }
 
@@ -1384,27 +1652,60 @@ export async function unlockJudgeSubmission(heatId, judgeId) {
 // Admin: qualifiers, titles, reset
 // ---------------------------------------------------------------------------
 
-export async function setRound1Advancements(competitionId, body = {}, adminId = null) {
+export async function setRound1Advancements(competitionId, body = {}, admin = null) {
+  const adminId = typeof admin === 'string' ? admin : admin?.id || null;
+  const adminObj = typeof admin === 'object' && admin ? admin : { id: adminId };
   return withMigrationHint(async () => {
     const prisma = getPrismaClient();
     return prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`live:${competitionId}`}))`;
       const root = await tx.liveHeat.findUnique({ where: { id: body.heatId } });
-      if (!root || root.competitionId !== competitionId || ![1, 2].includes(root.round) || root.isTiebreak || root.status !== LIVE_HEAT_STATUS.CLOSED) {
-        throw new HttpError(400, 'Close a judging round form before deciding who advances.');
+      if (!root || root.competitionId !== competitionId || ![1, 2].includes(root.round) || root.isTiebreak || ![LIVE_HEAT_STATUS.OPEN, LIVE_HEAT_STATUS.CLOSED].includes(root.status)) {
+        throw new HttpError(400, 'Start a judging round before deciding who advances.');
       }
+      const state = await getOrCreateState(tx, competitionId);
+      const previous = asObject(state.round1Advancements);
+      if (body.reset === true) {
+        const nextAdv = { ...previous };
+        delete nextAdv[root.id];
+        await tx.liveCompetitionState.update({
+          where: { id: state.id },
+          data: {
+            round1Advancements: nextAdv,
+            decisionLog: [...(Array.isArray(state.decisionLog) ? state.decisionLog : []), { at: new Date().toISOString(), adminId, action: 'RESET_ADVANCEMENT', heatId: root.id, before: previous[root.id] || [], after: null }],
+          },
+        });
+        await recordLiveHeatAudit(tx, {
+          heatId: root.id,
+          competitionId,
+          categoryId: root.categoryId || null,
+          admin: adminObj,
+          action: 'RESET_ADVANCEMENT',
+          oldValues: { advancementIds: previous[root.id] || [] },
+          newValues: { advancementIds: null, mode: 'AUTO' },
+        });
+        return { heatId: root.id, advancementIds: [], decisionSaved: false };
+      }
+
       const ids = [...new Set(asIdArray(body.registrationIds))];
       const allowed = new Set(asIdArray(root.participantIds));
       if (ids.some((id) => !allowed.has(id))) throw new HttpError(400, 'Choose only participants who competed in this form.');
       const regs = await tx.registration.findMany({ where: { id: { in: ids }, competitionId, ...VERIFIED_ELIGIBLE_WHERE, trunkNumber: { not: null } }, select: { id: true } });
       if (regs.length !== ids.length) throw new HttpError(400, 'One or more selected participants are not verified or eligible.');
-      const state = await getOrCreateState(tx, competitionId);
-      const previous = asObject(state.round1Advancements);
       await tx.liveCompetitionState.update({ where: { id: state.id }, data: {
         round1Advancements: { ...previous, [root.id]: ids },
         decisionLog: [...(Array.isArray(state.decisionLog) ? state.decisionLog : []), { at: new Date().toISOString(), adminId, action: 'ROUND_ADVANCEMENT', heatId: root.id, before: previous[root.id] || [], after: ids }],
       } });
-      return { heatId: root.id, advancementIds: ids };
+      await recordLiveHeatAudit(tx, {
+        heatId: root.id,
+        competitionId,
+        categoryId: root.categoryId || null,
+        admin: adminObj,
+        action: 'ROUND_ADVANCEMENT',
+        oldValues: { advancementIds: previous[root.id] || [] },
+        newValues: { advancementIds: ids, mode: 'MANUAL' },
+      });
+      return { heatId: root.id, advancementIds: ids, decisionSaved: true };
     });
   });
 }
@@ -1596,10 +1897,65 @@ export async function resetLiveScoring(competitionId) {
 // Judge portal (token based, trunk numbers only)
 // ---------------------------------------------------------------------------
 
-async function resolveJudgeToken(prisma, token) {
+export async function resolveJudgeToken(prisma, token, requestedCompetitionId = null) {
   if (!token || typeof token !== 'string' || token.length < 10 || token.length > 100) {
     throw new HttpError(404, 'Invalid judge link.');
   }
+
+  // 1. Primary lookup: Judge.accessToken (one permanent link per judge).
+  const judge = await prisma.judge.findUnique({
+    where: { accessToken: token },
+    include: {
+      assignments: {
+        include: {
+          competition: {
+            select: { id: true, name: true, venue: true, eventDate: true, isCompleted: true },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      },
+    },
+  });
+
+  if (judge) {
+    if (!judge.isActive) {
+      throw new HttpError(403, 'Your judge profile is inactive. Please contact the admin.');
+    }
+
+    const assignedAll = (judge.assignments || [])
+      .filter((a) => a.competition)
+      .map((a) => a.competition);
+    const activeAssigned = assignedAll.filter((c) => !c.isCompleted);
+
+    if (requestedCompetitionId) {
+      const match = assignedAll.find((c) => c.id === requestedCompetitionId);
+      if (!match) {
+        throw new HttpError(403, 'You are not assigned to this competition.');
+      }
+      if (match.isCompleted) {
+        throw new HttpError(403, 'This competition is completed. Scoring is closed.');
+      }
+      return {
+        judge: { id: judge.id, name: judge.name, isActive: judge.isActive },
+        judgeId: judge.id,
+        competitionId: match.id,
+        competition: match,
+        competitions: activeAssigned,
+        isLegacy: false,
+      };
+    }
+
+    return {
+      judge: { id: judge.id, name: judge.name, isActive: judge.isActive },
+      judgeId: judge.id,
+      competitionId: activeAssigned.length === 1 ? activeAssigned[0].id : null,
+      competition: activeAssigned.length === 1 ? activeAssigned[0] : null,
+      competitions: activeAssigned,
+      isLegacy: false,
+    };
+  }
+
+  // 2. Fallback lookup: legacy CompetitionJudge.accessToken (works ONLY while still assigned).
   const assignment = await prisma.competitionJudge.findUnique({
     where: { accessToken: token },
     include: {
@@ -1610,55 +1966,61 @@ async function resolveJudgeToken(prisma, token) {
   if (!assignment || !assignment.judge) {
     throw new HttpError(404, 'This judge link is not valid any more. Please ask the admin for your new link.');
   }
+  if (requestedCompetitionId && requestedCompetitionId !== assignment.competitionId) {
+    throw new HttpError(403, 'You are not assigned to this competition.');
+  }
   if (assignment.competition?.isCompleted) {
     throw new HttpError(403, 'This competition is completed. Scoring is closed.');
   }
   if (!assignment.judge.isActive) {
     throw new HttpError(403, 'Your judge profile is inactive. Please contact the admin.');
   }
-  return assignment;
+  return {
+    judge: assignment.judge,
+    judgeId: assignment.judgeId,
+    competitionId: assignment.competitionId,
+    competition: assignment.competition,
+    competitions: [assignment.competition],
+    isLegacy: true,
+  };
 }
 
 export async function getJudgeScoringState(token) {
   return withMigrationHint(async () => {
     const prisma = getPrismaClient();
-    const assignment = await resolveJudgeToken(prisma, token);
-    const competitionId = assignment.competitionId;
+    // Server decides what the judge sees — never accept a competitionId from the client.
+    const resolved = await resolveJudgeToken(prisma, token, null);
+    const assignedComps = resolved.competitions || [];
+    const compIds = assignedComps.map((c) => c.id);
 
-    const [openHeat, lastHeat] = await Promise.all([
-      prisma.liveHeat.findFirst({
-        where: { competitionId, status: LIVE_HEAT_STATUS.OPEN },
-        orderBy: { openedAt: 'desc' },
-      }),
-      prisma.liveHeat.findFirst({
-        where: { competitionId, status: { in: [LIVE_HEAT_STATUS.OPEN, LIVE_HEAT_STATUS.CLOSED] } },
-        orderBy: { updatedAt: 'desc' },
-        select: { id: true, status: true, label: true },
-      }),
-    ]);
-
-    const base = {
-      judge: { name: assignment.judge.name },
-      competition: {
-        name: assignment.competition.name,
-        venue: assignment.competition.venue,
-        eventDate: toIso(assignment.competition.eventDate),
-      },
-      serverTime: new Date().toISOString(),
-    };
+    const openHeat = compIds.length
+      ? await prisma.liveHeat.findFirst({
+          where: {
+            competitionId: { in: compIds },
+            status: LIVE_HEAT_STATUS.OPEN,
+            competition: { isCompleted: false },
+          },
+          include: {
+            competition: { select: { id: true, name: true, venue: true, eventDate: true } },
+          },
+          orderBy: { openedAt: 'desc' },
+        })
+      : null;
 
     if (!openHeat) {
       return {
-        ...base,
-        screen: lastHeat && lastHeat.status === LIVE_HEAT_STATUS.CLOSED ? 'LOCKED' : 'WAITING',
+        screen: 'WAITING',
+        judge: { name: resolved.judge.name },
+        competition: null,
         heat: null,
         mySubmission: null,
+        serverTime: new Date().toISOString(),
       };
     }
 
     const [submission, regs] = await Promise.all([
       prisma.liveHeatSubmission.findUnique({
-        where: { heatId_judgeId: { heatId: openHeat.id, judgeId: assignment.judgeId } },
+        where: { heatId_judgeId: { heatId: openHeat.id, judgeId: resolved.judgeId } },
       }),
       prisma.registration.findMany({
         where: { id: { in: asIdArray(openHeat.participantIds) } },
@@ -1679,11 +2041,21 @@ export async function getJudgeScoringState(token) {
     }
 
     return {
-      ...base,
       screen: submission ? 'SUBMITTED' : 'FORM',
+      judge: { name: resolved.judge.name },
+      competition: {
+        id: openHeat.competition.id,
+        name: openHeat.competition.name,
+        venue: openHeat.competition.venue || null,
+        eventDate: toIso(openHeat.competition.eventDate),
+      },
       heat: {
         id: openHeat.id,
         round: openHeat.round,
+        heatType: openHeat.heatType || 'MAIN',
+        roundName: openHeat.heatType === 'COMPARISON'
+          ? (openHeat.label?.split(' · ')?.[1] || 'Comparison')
+          : roundDisplayName(openHeat.round),
         label: openHeat.label,
         categoryName,
         isTiebreak: openHeat.isTiebreak,
@@ -1694,6 +2066,7 @@ export async function getJudgeScoringState(token) {
       mySubmission: submission
         ? { submittedAt: toIso(submission.submittedAt), payload: submission.payload }
         : null,
+      serverTime: new Date().toISOString(),
     };
   });
 }
@@ -1704,10 +2077,13 @@ export function validateSubmissionPayload(heat, payload) {
 
   if (heat.round === 1) {
     const selected = [...new Set(asIdArray(body.selected))];
-    if (selected.length === 0) throw new HttpError(400, 'Mark at least one trunk number with X before submitting.');
     if (selected.some((id) => !allowed.has(id))) throw new HttpError(400, 'Invalid participant in your selection.');
-    if (heat.selectionLimit && selected.length > heat.selectionLimit) {
-      throw new HttpError(400, `You can mark at most ${heat.selectionLimit} participant(s) in this form.`);
+    if (heat.selectionLimit) {
+      if (selected.length !== heat.selectionLimit) {
+        throw new HttpError(400, `Select exactly ${heat.selectionLimit} participant(s) before submitting (${selected.length} selected).`);
+      }
+    } else if (selected.length === 0) {
+      throw new HttpError(400, 'Mark at least one trunk number with X before submitting.');
     }
     return { selected };
   }
@@ -1758,18 +2134,25 @@ export function validateSubmissionPayload(heat, payload) {
 export async function submitJudgeScores(token, body = {}) {
   return withMigrationHint(async () => {
     const prisma = getPrismaClient();
-    const assignment = await resolveJudgeToken(prisma, token);
+    const assignment = await resolveJudgeToken(prisma, token, null);
+    const assignedIds = new Set((assignment.competitions || []).map((c) => c.id));
     const heatId = typeof body.heatId === 'string' ? body.heatId : '';
 
     return prisma.$transaction(async (tx) => {
       try {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`live:${assignment.competitionId}`}))`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('live:global'))`;
       } catch {
         /* ignore when not supported */
       }
-      const heat = await tx.liveHeat.findUnique({ where: { id: heatId } });
-      if (!heat || heat.competitionId !== assignment.competitionId) {
+      const heat = await tx.liveHeat.findUnique({
+        where: { id: heatId },
+        include: { competition: { select: { id: true, isCompleted: true } } },
+      });
+      if (!heat || !assignedIds.has(heat.competitionId)) {
         throw new HttpError(404, 'This form is no longer available.');
+      }
+      if (heat.competition?.isCompleted) {
+        throw new HttpError(403, 'This competition has already ended.');
       }
       if (heat.status !== LIVE_HEAT_STATUS.OPEN) {
         throw new HttpError(409, 'This form has been closed by the admin. Your sheet was not accepted.');
