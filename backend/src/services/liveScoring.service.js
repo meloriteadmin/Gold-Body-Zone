@@ -1272,9 +1272,9 @@ async function resolveCategoryScopeParticipants(tx, competition, body, round = 1
         }
       }
     }
-  } else if (round === 2 || (round === 1 && body.participantSource === 'LATEST_SAVED')) {
-    // Use participants ticked as advancing in the latest closed Elimination round that has been SAVED.
-    // If none is saved, fall back to all verified participants with trunk numbers.
+  } else if (round === 2 || round === 1) {
+    // STRICT RULE: only the ticked athletes of the latest SAVED closed Elimination advance.
+    // Falls back to all verified participants with trunk numbers only when NO elimination has been saved yet.
     const closedElims = await tx.liveHeat.findMany({
       where: {
         competitionId: competition.id,
@@ -1292,7 +1292,10 @@ async function resolveCategoryScopeParticipants(tx, competition, body, round = 1
       const latestSaved = closedElims.find((h) => Object.hasOwn(advancements, h.id));
       if (latestSaved) {
         const saved = asIdArray(advancements[latestSaved.id]).filter((id) => scoredRegs.some((reg) => reg.id === id));
-        if (saved.length > 0) participantIds = saved;
+        if (saved.length === 0) {
+          throw new HttpError(400, 'No athletes are ticked to advance in the latest saved elimination.');
+        }
+        participantIds = saved;
       }
     }
   }

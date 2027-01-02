@@ -320,13 +320,6 @@ function RoundModal({
     || (Number.isInteger(parsedFinalists) && parsedFinalists >= 1 && parsedFinalists <= rankedPool.length);
 
   const nextRoundParticipants = useMemo(() => {
-    if (round === 1) {
-      if (participantSource === 'LATEST_SAVED' && latestSavedElim && latestSavedCount > 0) {
-        const savedSet = new Set(latestSavedElim.advancementIds || []);
-        return verifiedWithTrunk.filter((p) => savedSet.has(p.id));
-      }
-      return verifiedWithTrunk;
-    }
     if (round === 3 && rankedPool.length > 0) {
       if (finalistCount.trim() !== '' && finalistsValid) {
         return rankedPool.slice(0, parsedFinalists);
@@ -335,11 +328,10 @@ function RoundModal({
     }
     if (latestSavedElim) {
       const savedSet = new Set(latestSavedElim.advancementIds || []);
-      const filtered = verifiedWithTrunk.filter((p) => savedSet.has(p.id));
-      if (filtered.length > 0) return filtered;
+      return verifiedWithTrunk.filter((p) => savedSet.has(p.id));
     }
     return verifiedWithTrunk;
-  }, [round, participantSource, verifiedWithTrunk, latestSavedElim, latestSavedCount, rankedPool, finalistCount, finalistsValid, parsedFinalists]);
+  }, [round, verifiedWithTrunk, latestSavedElim, rankedPool, finalistCount, finalistsValid, parsedFinalists]);
 
   const sourceLabel = useMemo(() => {
     const fmt = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '');
@@ -653,7 +645,7 @@ function RoundModal({
                   <span className="font-semibold text-amber-300">Unsaved changes</span>
                 ) : currentHeat.decisionSaved ? (
                   <span className="font-medium text-emerald-400">
-                    Saved{savedTimeLabel ? ` · ${savedTimeLabel}` : ''}
+                    Saved{savedTimeLabel ? ` · ${savedTimeLabel}` : ''} · {selectedCount} advance to the next round
                   </span>
                 ) : null}
                 {(hasVotes || isManualSelection) && (
@@ -732,31 +724,9 @@ function RoundModal({
           )}
 
           {round === 1 && !currentHeat && (
-            <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-300">
-              <span className="font-medium text-zinc-400">Participants:</span>
-              {latestSavedElim && latestSavedCount > 0 && (
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name="elim-source"
-                    checked={participantSource === 'LATEST_SAVED'}
-                    onChange={() => setParticipantSource('LATEST_SAVED')}
-                    className="accent-[#F15A24]"
-                  />
-                  <span>Advancing from Elimination {latestSavedElim.eliminationNumber} ({latestSavedCount})</span>
-                </label>
-              )}
-              <label className="inline-flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="radio"
-                  name="elim-source"
-                  checked={participantSource === 'ALL' || !latestSavedElim}
-                  onChange={() => setParticipantSource('ALL')}
-                  className="accent-[#F15A24]"
-                />
-                <span>All verified participants ({verifiedWithTrunk.length})</span>
-              </label>
-            </div>
+            <p className="text-xs font-medium text-zinc-300 tabular-nums">
+              {sourceLabel}
+            </p>
           )}
 
           {round === 1 && isThisRoundLive && currentHeat?.decisionSaved && (
@@ -984,10 +954,15 @@ function RoundModal({
             <table className="w-full min-w-max border-collapse text-left text-sm">
               <thead className="sticky top-0 z-20 border-b border-white/10 bg-[#1a1a1a] text-xs font-medium text-zinc-400">
                 <tr>
-                  <th className="sticky left-0 z-30 w-[48px] bg-[#1a1a1a] px-3 py-3 text-center">Adv</th>
-                  <th className="sticky left-[48px] z-30 w-[56px] bg-[#1a1a1a] px-3 py-3">#</th>
-                  <th className="sticky left-[104px] z-30 w-[88px] bg-[#1a1a1a] px-3 py-3">Trunk no.</th>
-                  <th className="sticky left-[192px] z-30 w-[200px] min-w-[160px] border-r border-white/10 bg-[#1a1a1a] px-3 py-3">Name</th>
+                  <th
+                    className="sticky left-0 z-30 w-[84px] bg-[#1a1a1a] px-3 py-3 text-center"
+                    title="Ticked athletes go to the next round"
+                  >
+                    Advances
+                  </th>
+                  <th className="sticky left-[84px] z-30 w-[56px] bg-[#1a1a1a] px-3 py-3">#</th>
+                  <th className="sticky left-[140px] z-30 w-[88px] bg-[#1a1a1a] px-3 py-3">Trunk no.</th>
+                  <th className="sticky left-[228px] z-30 w-[200px] min-w-[160px] border-r border-white/10 bg-[#1a1a1a] px-3 py-3">Name</th>
                   {judges.map((judge) => {
                     const hasSubmitted = currentHeat && submittedJudgeSet.has(judge.id);
                     return (
@@ -1009,9 +984,10 @@ function RoundModal({
               <tbody className="divide-y divide-white/[0.06]">
                 {rows.map((row) => {
                   const judgeVoteSet = new Set(row.votedByJudgeIds || []);
+                  const isOutAfterSave = Boolean(currentHeat?.decisionSaved && !isDirty && !row.advances);
                   return (
-                    <tr key={row.registrationId} className="group hover:bg-[#1f1f1f]">
-                      <td className="sticky left-0 z-10 w-[48px] bg-[#171717] px-3 py-3 text-center group-hover:bg-[#1f1f1f]">
+                    <tr key={row.registrationId} className={`group hover:bg-[#1f1f1f] ${isOutAfterSave ? 'opacity-60' : ''}`}>
+                      <td className="sticky left-0 z-10 w-[84px] bg-[#171717] px-3 py-3 text-center group-hover:bg-[#1f1f1f]">
                         <input
                           type="checkbox"
                           checked={Boolean(row.advances)}
@@ -1021,17 +997,22 @@ function RoundModal({
                           className="h-4 w-4 cursor-pointer accent-[#F15A24] disabled:cursor-not-allowed disabled:opacity-40"
                         />
                       </td>
-                      <td className="sticky left-[48px] z-10 w-[56px] bg-[#171717] px-3 py-3 font-semibold text-white tabular-nums group-hover:bg-[#1f1f1f]">
+                      <td className="sticky left-[84px] z-10 w-[56px] bg-[#171717] px-3 py-3 font-semibold text-white tabular-nums group-hover:bg-[#1f1f1f]">
                         {row.position != null ? row.position : '—'}
                       </td>
-                      <td className="sticky left-[104px] z-10 w-[88px] bg-[#171717] px-3 py-3 font-semibold text-[#fb784b] tabular-nums group-hover:bg-[#1f1f1f]">
+                      <td className="sticky left-[140px] z-10 w-[88px] bg-[#171717] px-3 py-3 font-semibold text-[#fb784b] tabular-nums group-hover:bg-[#1f1f1f]">
                         #{row.participant?.trunkNumber ?? '—'}
                       </td>
                       <td
-                        className="sticky left-[192px] z-10 w-[200px] min-w-[160px] truncate border-r border-white/10 bg-[#171717] px-3 py-3 font-medium text-white group-hover:bg-[#1f1f1f]"
+                        className="sticky left-[228px] z-10 w-[200px] min-w-[160px] truncate border-r border-white/10 bg-[#171717] px-3 py-3 font-medium text-white group-hover:bg-[#1f1f1f]"
                         title={row.participant?.participantName}
                       >
-                        {row.participant?.participantName || '—'}
+                        <span className="inline-flex items-center gap-2">
+                          <span className="truncate">{row.participant?.participantName || '—'}</span>
+                          {isOutAfterSave && (
+                            <AdminStatusBadge tone="grey">Out</AdminStatusBadge>
+                          )}
+                        </span>
                       </td>
                       {judges.map((judge) => {
                         const hasSubmitted = currentHeat && submittedJudgeSet.has(judge.id);
@@ -1377,14 +1358,28 @@ function ComparisonRoundModal({
   const [viewingHistory, setViewingHistory] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
 
+  const latestSavedAdvancingSet = useMemo(() => {
+    const savedElims = (division?.rounds || []).filter((r) => r.round === 1 && r.status === 'CLOSED' && r.decisionSaved);
+    const latest = savedElims[savedElims.length - 1];
+    return latest ? new Set(latest.advancementIds || []) : new Set();
+  }, [division?.rounds]);
+
   const filteredAthletes = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return verifiedWithTrunk;
-    return verifiedWithTrunk.filter((p) =>
-      String(p.participantName || '').toLowerCase().includes(q)
-      || String(p.trunkNumber ?? '').includes(q)
-    );
-  }, [verifiedWithTrunk, search]);
+    const list = q
+      ? verifiedWithTrunk.filter((p) =>
+          String(p.participantName || '').toLowerCase().includes(q)
+          || String(p.trunkNumber ?? '').includes(q)
+        )
+      : verifiedWithTrunk;
+    if (latestSavedAdvancingSet.size === 0) return list;
+    return [...list].sort((a, b) => {
+      const aAdv = latestSavedAdvancingSet.has(a.id) ? 1 : 0;
+      const bAdv = latestSavedAdvancingSet.has(b.id) ? 1 : 0;
+      if (aAdv !== bAdv) return bAdv - aAdv;
+      return (a.trunkNumber ?? 0) - (b.trunkNumber ?? 0);
+    });
+  }, [verifiedWithTrunk, search, latestSavedAdvancingSet]);
 
   const maxPicks = Math.max(0, selectedIds.length - 1);
   const parsedPicks = Number(picks);
@@ -1600,7 +1595,10 @@ function ComparisonRoundModal({
                         className="h-4 w-4 accent-[#F15A24]"
                       />
                       <span className="w-12 font-semibold text-[#fb784b] tabular-nums">#{p.trunkNumber}</span>
-                      <span className="truncate font-medium text-white">{p.participantName}</span>
+                      <span className="flex-1 truncate font-medium text-white">{p.participantName}</span>
+                      {latestSavedAdvancingSet.has(p.id) && (
+                        <AdminStatusBadge tone="green">Advancing</AdminStatusBadge>
+                      )}
                     </label>
                   );
                 })}
