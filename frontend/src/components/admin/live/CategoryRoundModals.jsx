@@ -572,8 +572,42 @@ function RoundModal({
     }
   };
 
+  const formatTrunkList = (ids) => {
+    const byId = new Map((currentHeat?.liveResults?.rows || []).map((r) => [r.registrationId, r.participant?.trunkNumber]));
+    const trunks = ids.map((id) => (byId.get(id) != null ? `#${byId.get(id)}` : null)).filter(Boolean);
+    if (trunks.length <= 1) return trunks[0] || '';
+    if (trunks.length === 2) return `${trunks[0]} and ${trunks[1]}`;
+    return `${trunks.slice(0, -1).join(', ')} and ${trunks[trunks.length - 1]}`;
+  };
+
+  const tiedCutoffIds = useMemo(
+    () => (round === 1 && elimAuto?.tiedCutoffSet ? [...elimAuto.tiedCutoffSet] : []),
+    [round, elimAuto]
+  );
+  const tiedCutoffTrunks = formatTrunkList(tiedCutoffIds);
+  const tiedSelectedCount = tiedCutoffIds.filter((id) => activeSelectedSet.has(id)).length;
+  const hasUnresolvedCutoffTie = Boolean(
+    round === 1
+    && hasVotes
+    && tiedCutoffIds.length > 0
+    && selectedCount < targetN
+    && tiedSelectedCount < tiedCutoffIds.length
+  );
+
+  const tickAllTied = () => {
+    if (round !== 1 || tiedCutoffIds.length === 0) return;
+    const next = new Set(activeSelectedSet);
+    tiedCutoffIds.forEach((id) => next.add(id));
+    setDraftIds([...next]);
+    setIsDirty(true);
+  };
+
   const handleSaveClick = () => {
     if (!currentHeat || !isThisRoundClosed) return;
+    if (hasUnresolvedCutoffTie) {
+      setConfirmState({ type: 'SAVE_UNRESOLVED_TIE' });
+      return;
+    }
     if (targetN > 0 && selectedCount !== targetN) {
       setConfirmState({ type: 'SAVE_MISMATCH' });
       return;
@@ -716,9 +750,14 @@ function RoundModal({
                   <span className="font-semibold text-amber-300">Unsaved changes</span>
                 ) : currentHeat.decisionSaved ? (
                   <span className="font-medium text-emerald-400">
-                    Saved{savedTimeLabel ? ` · ${savedTimeLabel}` : ''} · {selectedCount} advance to the next round
+                    Saved{savedTimeLabel ? ` · ${savedTimeLabel}` : ''}
                   </span>
                 ) : null}
+                {(hasVotes || currentHeat.decisionSaved || isDirty) && (
+                  <span className={selectedCount < targetN ? 'font-semibold text-amber-300' : 'text-zinc-200'}>
+                    {selectedCount} {selectedCount === 1 ? 'advances' : 'advance'} to the next round
+                  </span>
+                )}
                 {(hasVotes || isManualSelection) && (
                   <span className={countMismatch ? 'font-semibold text-amber-300' : 'text-zinc-200'}>
                     {selectedCount} of {targetN || '—'} selected
@@ -1046,6 +1085,26 @@ function RoundModal({
               Waiting for judges&apos; votes
             </p>
           )}
+          {!currentHeat && (round === 2 || round === 3 || round === 1) && latestSavedElim && latestSavedCount < (latestSavedElim.target || 0) && (
+            <p className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              <AlertTriangle className="size-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+              <span>
+                Only {latestSavedCount} {latestSavedCount === 1 ? 'athlete' : 'athletes'} advanced from Elimination {latestSavedElim.eliminationNumber}.
+              </span>
+              {round === 1 && (
+                <button
+                  type="button"
+                  onClick={() => { setCreatingNewElim(false); setViewingElimId(latestSavedElim.heatId); }}
+                  className="font-semibold text-[#fb784b] underline hover:text-white"
+                >
+                  Open Elimination {latestSavedElim.eliminationNumber} to change this.
+                </button>
+              )}
+              {round !== 1 && (
+                <span>Open Elimination {latestSavedElim.eliminationNumber} to change this.</span>
+              )}
+            </p>
+          )}
           {!currentHeat && (round === 2 || round === 3) && (
             <p className="text-xs font-medium text-zinc-300 tabular-nums">
               {sourceLabel}
@@ -1067,22 +1126,36 @@ function RoundModal({
             </p>
           )}
           {tieInfo?.label && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5">
-              <span className="flex items-center gap-2 text-xs font-medium text-amber-200">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/50 bg-amber-500/15 px-3.5 py-2.5">
+              <span className="flex items-center gap-2 text-xs font-semibold text-amber-100">
                 <AlertTriangle className="size-4 shrink-0 text-amber-400" aria-hidden="true" />
-                {tieInfo.label}
+                {round === 1 && tiedCutoffIds.length > 0
+                  ? `${tieInfo.tieBadge}: ${tiedCutoffIds.length ? tiedCutoffTrunks : ''}. Select who advances.`
+                  : tieInfo.label}
               </span>
-              {!isThisRoundLive && (
-                <AdminButton
-                  variant="secondary"
-                  disabled={busy || isOtherHeatOpen}
-                  onClick={() => setConfirmState({ type: 'TIEBREAK' })}
-                  className="min-h-9 px-3 py-1.5"
-                >
-                  <Swords className="size-3.5 text-[#F15A24]" aria-hidden="true" />
-                  Start tie-break
-                </AdminButton>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {round === 1 && tiedCutoffIds.length > 0 && (
+                  <AdminButton
+                    variant="primary"
+                    disabled={busy || savingSelection}
+                    onClick={tickAllTied}
+                    className="min-h-9 px-3 py-1.5"
+                  >
+                    Tick all tied
+                  </AdminButton>
+                )}
+                {!isThisRoundLive && (
+                  <AdminButton
+                    variant="secondary"
+                    disabled={busy || isOtherHeatOpen}
+                    onClick={() => setConfirmState({ type: 'TIEBREAK' })}
+                    className="min-h-9 px-3 py-1.5"
+                  >
+                    <Swords className="size-3.5 text-[#F15A24]" aria-hidden="true" />
+                    Start tie-break
+                  </AdminButton>
+                )}
+              </div>
             </div>
           )}
           {round === 3 && titleResults.length > 0 && (
@@ -1283,6 +1356,48 @@ function RoundModal({
         onConfirm={handleStartConfirmed}
         onCancel={() => setConfirmState(null)}
       />
+      {confirmState?.type === 'SAVE_UNRESOLVED_TIE' && createPortal(
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          className={`fixed inset-0 ${Z_INDEX.NESTED_MODAL_OVERLAY} flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm`}
+          onClick={(e) => { if (e.target === e.currentTarget && !savingSelection) setConfirmState(null); }}
+        >
+          <div className={`relative ${Z_INDEX.NESTED_MODAL} w-full max-w-md rounded-2xl border border-amber-500/40 bg-[#171717] p-6 text-white shadow-2xl`}>
+            <h3 className="font-display text-2xl font-bold tracking-wide text-white uppercase">
+              Unresolved tie
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-zinc-200">
+              {tiedCutoffTrunks} {tiedCutoffIds.length === 1 ? 'is' : 'are'} tied at {tieInfo?.tiePosition ? ordinal(tieInfo.tiePosition) : ''} place. Tick who advances before saving.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
+              <AdminButton
+                variant="danger"
+                disabled={savingSelection}
+                onClick={() => { setConfirmState(null); performSaveResults(); }}
+              >
+                Save anyway
+              </AdminButton>
+              <AdminButton
+                variant="secondary"
+                disabled={savingSelection}
+                onClick={() => setConfirmState(null)}
+              >
+                Let me choose
+              </AdminButton>
+              <AdminButton
+                variant="primary"
+                disabled={savingSelection}
+                onClick={() => { setConfirmState(null); tickAllTied(); }}
+              >
+                Tick all tied
+              </AdminButton>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
       <AdminConfirmDialog
         isOpen={confirmState?.type === 'SAVE_MISMATCH'}
         title="Save selection?"

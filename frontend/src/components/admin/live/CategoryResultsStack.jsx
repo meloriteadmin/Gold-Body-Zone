@@ -104,6 +104,12 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
     .map((r) => (r.trunkNumber != null ? `#${r.trunkNumber}` : null))
     .filter(Boolean)
     .join(', ');
+  const advancingTrunks = entry.kind === 'ROUND' && entry.round === 1 && entry.decisionSaved
+    ? rows
+        .filter((r) => r.advances && r.trunkNumber != null)
+        .map((r) => `#${r.trunkNumber}`)
+        .join(', ')
+    : '';
   const tiebreaks = Array.isArray(entry.tiebreaks) ? entry.tiebreaks : [];
 
   return (
@@ -131,7 +137,12 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
           <span className="text-xs text-zinc-300 tabular-nums">
             Judges submitted: <strong className="text-white">{entry.judgesSubmitted ?? 0} / {entry.totalJudges ?? 0}</strong>
           </span>
-          {!expanded && top3Trunks && (
+          {advancingTrunks && (
+            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 tabular-nums">
+              Advancing: {advancingTrunks}
+            </span>
+          )}
+          {!expanded && !advancingTrunks && top3Trunks && (
             <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-semibold text-[#fb784b] tabular-nums">
               Top: {top3Trunks}
             </span>
