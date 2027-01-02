@@ -403,6 +403,9 @@ function RoundModal({
   const [decideTieIds, setDecideTieIds] = useState(null);
   const [decideReason, setDecideReason] = useState('');
   const [decideError, setDecideError] = useState('');
+  const [r2TbSetupOpen, setR2TbSetupOpen] = useState(false);
+  const [r2TbSelectedIds, setR2TbSelectedIds] = useState(() => new Set());
+  const [r2TbError, setR2TbError] = useState('');
 
   const togglePresetTitle = (title) => {
     setSelectedTitles((prev) =>
@@ -839,10 +842,44 @@ function RoundModal({
     await onSaveRanking(currentHeat.heatId);
   };
 
-  const openDecideTie = (tiedIds) => {
-    setDecideTieIds([...tiedIds]);
+  const openDecideTie = () => {
+    // Full admin control: open Edit order with all athletes in their current order
+    setDecideTieIds((currentHeat?.liveResults?.rows || []).map((r) => r.registrationId));
     setDecideReason('');
     setDecideError('');
+  };
+
+  const openR2TbSetup = (preselectedIds = []) => {
+    setR2TbSelectedIds(new Set(preselectedIds));
+    setR2TbError('');
+    setR2TbSetupOpen(true);
+  };
+
+  const toggleR2TbAthlete = (id) => {
+    setR2TbSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setR2TbError('');
+  };
+
+  const submitR2Tiebreak = async () => {
+    const ids = [...r2TbSelectedIds];
+    if (ids.length < 2) {
+      setR2TbError('Select at least 2 athletes for the tie-break.');
+      return;
+    }
+    setR2TbError('');
+    const ok = await onOpenHeat({
+      round: 2,
+      parentHeatId: currentHeat.heatId,
+      participantIds: ids,
+    });
+    if (ok) {
+      setR2TbSetupOpen(false);
+    }
   };
 
   const moveDecideRow = (idx, dir) => {
@@ -862,19 +899,7 @@ function RoundModal({
       setDecideError('Enter a short reason for deciding the order.');
       return;
     }
-    const tiedSet = new Set(decideTieIds);
-    const fullOrder = [];
-    let inserted = false;
-    for (const r of currentHeat.liveResults?.rows || []) {
-      if (tiedSet.has(r.registrationId)) {
-        if (!inserted) {
-          fullOrder.push(...decideTieIds);
-          inserted = true;
-        }
-      } else {
-        fullOrder.push(r.registrationId);
-      }
-    }
+    const fullOrder = [...decideTieIds];
     setDecideError('');
     const ok = await onSaveRankingOrder(currentHeat.heatId, fullOrder, decideReason.trim());
     if (ok) {
@@ -1571,15 +1596,27 @@ function RoundModal({
                       <AdminStatusBadge tone="green">
                         Saved · {currentHeat.rankingSavedAt ? new Date(currentHeat.rankingSavedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : ''}
                       </AdminStatusBadge>
-                    ) : (
+                    ) : (currentHeat?.liveResults?.adminRanked || currentHeat?.liveResults?.hasTiebreakEffect) ? (
                       <AdminStatusBadge tone="amber">Unsaved changes</AdminStatusBadge>
+                    ) : (
+                      <AdminStatusBadge tone="grey">Not saved yet</AdminStatusBadge>
                     )}
                     {currentHeat?.liveResults?.adminRanked && (
-                      <AdminStatusBadge tone="amber">Decided by admin</AdminStatusBadge>
+                      <AdminStatusBadge tone="amber">Set by admin</AdminStatusBadge>
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {onResetRanking && currentHeat?.liveResults?.adminRanked && (
+                    {onSaveRankingOrder && (
+                      <AdminButton
+                        variant={decideTieIds ? 'primary' : 'secondary'}
+                        disabled={busy}
+                        onClick={() => (decideTieIds ? setDecideTieIds(null) : openDecideTie())}
+                        className="min-h-8 px-2.5 py-1 text-xs"
+                      >
+                        Edit order
+                      </AdminButton>
+                    )}
+                    {onResetRanking && (currentHeat?.liveResults?.adminRanked || currentHeat?.liveResults?.hasTiebreakEffect) && (
                       <AdminButton
                         variant="ghost"
                         disabled={busy}
@@ -1603,6 +1640,46 @@ function RoundModal({
                 </div>
               )}
 
+              {(currentHeat?.tiebreaks || []).length > 0 && (
+                <div className="mx-4 flex flex-wrap gap-2">
+                  {currentHeat.tiebreaks.map((tb) => {
+                    const isCancelled = tb.status === 'CANCELLED';
+                    const isLive = tb.status === 'OPEN';
+                    const statusWord = isCancelled ? 'cancelled' : isLive ? 'live' : 'closed';
+                    const trunks = (tb.trunkNumbers || []).map((n) => `#${n}`).join(', ');
+                    return (
+                      <div
+                        key={tb.id}
+                        className={`inline-flex flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5 text-xs ${
+                          isLive
+                            ? 'border-amber-500/45 bg-amber-500/10 text-amber-100'
+                            : isCancelled
+                              ? 'border-white/10 bg-white/[0.03] text-zinc-400'
+                              : 'border-white/10 bg-[#1f1f1f] text-zinc-200'
+                        }`}
+                      >
+                        <span className="font-semibold tabular-nums">
+                          Tie-break {tb.tiebreakNumber}
+                          {trunks ? ` · ${trunks}` : ''}
+                          {` · ${statusWord}`}
+                          {tb.resultSummary ? ` · ${tb.resultSummary}` : ''}
+                        </span>
+                        {isLive && onCancelHeat && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmState({ type: 'CANCEL_TB', heatId: tb.id, label: `Tie-break ${tb.tiebreakNumber}` })}
+                            className="rounded border border-red-500/40 px-2 py-0.5 text-[11px] font-medium text-red-300 hover:bg-red-500/10 hover:text-red-200 disabled:opacity-40"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {isThisRoundLive && onCancelHeat && (
                 <div className="mx-4 mt-3 flex justify-end">
                   <AdminButton
@@ -1619,7 +1696,7 @@ function RoundModal({
               {decideTieIds && (
                 <div className="mx-4 space-y-2 rounded-xl border border-amber-500/45 bg-amber-500/10 p-3.5">
                   <p className="text-xs font-semibold text-amber-100">
-                    Decide order inside this tied block (cannot move above a higher total or below a lower one):
+                    Edit order (move any athlete to any position). A short reason is required:
                   </p>
                   <div className="space-y-1">
                     {decideTieIds.map((id, idx) => {
@@ -1730,16 +1807,27 @@ function RoundModal({
                                       Positions {startGroup.position}–{startGroup.position + startGroup.registrationIds.length - 1} · {startGroup.registrationIds.length} athletes tied on {row.total ?? 0} pts
                                     </span>
                                   </span>
-                                  {onSaveRankingOrder && (
+                                  <div className="flex flex-wrap items-center gap-2">
                                     <AdminButton
                                       variant="secondary"
-                                      disabled={busy}
-                                      onClick={() => openDecideTie(startGroup.registrationIds)}
+                                      disabled={busy || Boolean(liveChildTb) || isOtherHeatOpen}
+                                      onClick={() => openR2TbSetup(startGroup.registrationIds)}
                                       className="min-h-7 px-2.5 py-1 text-[11px]"
                                     >
-                                      Decide order
+                                      <Swords className="size-3 text-[#F15A24]" aria-hidden="true" />
+                                      Tie-break
                                     </AdminButton>
-                                  )}
+                                    {onSaveRankingOrder && (
+                                      <AdminButton
+                                        variant="secondary"
+                                        disabled={busy}
+                                        onClick={() => openDecideTie(startGroup.registrationIds)}
+                                        className="min-h-7 px-2.5 py-1 text-[11px]"
+                                      >
+                                        Decide order
+                                      </AdminButton>
+                                    )}
+                                  </div>
                                 </div>
                               </td>
                             </tr>
@@ -1754,7 +1842,7 @@ function RoundModal({
                             <td className="sticky left-40 z-10 truncate border-r border-white/10 bg-[#171717] px-3 py-3 font-medium text-white">
                               <span className="inline-flex items-center gap-1.5">
                                 <span className="truncate">{row.participant?.participantName || '—'}</span>
-                                {row.decidedByAdmin && <AdminStatusBadge tone="amber">Decided by admin</AdminStatusBadge>}
+                                {(row.setByAdmin || row.decidedByAdmin) && <AdminStatusBadge tone="amber">Set by admin</AdminStatusBadge>}
                               </span>
                             </td>
                             {judges.map((judge) => {
@@ -2016,6 +2104,68 @@ function RoundModal({
         }}
         onCancel={() => setConfirmState(null)}
       />
+      {r2TbSetupOpen && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ranking tie-break setup"
+          className={`fixed inset-0 ${Z_INDEX.NESTED_MODAL_OVERLAY} flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm`}
+          onClick={(e) => { if (e.target === e.currentTarget && !busy) setR2TbSetupOpen(false); }}
+        >
+          <div className={`relative ${Z_INDEX.NESTED_MODAL} flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] text-white shadow-2xl`}>
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-white/10 px-5 py-4">
+              <div>
+                <h3 className="font-display text-2xl font-bold tracking-wide text-white uppercase">Ranking tie-break</h3>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Judges give unique points 1 to N among the selected athletes (highest is best).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setR2TbSetupOpen(false)}
+                aria-label="Close ranking tie-break setup"
+                className="rounded-lg border border-white/10 p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-5 py-4 [-webkit-overflow-scrolling:touch]">
+              <div className="flex items-center justify-between text-xs font-medium text-zinc-300">
+                <span>Athletes in tie-break (min 2)</span>
+                <span className="tabular-nums text-amber-300">{r2TbSelectedIds.size} selected</span>
+              </div>
+              <div className="divide-y divide-white/[0.06] rounded-xl border border-white/10 bg-[#121212]">
+                {(currentHeat?.liveResults?.rows || []).map((r) => {
+                  const checked = r2TbSelectedIds.has(r.registrationId);
+                  return (
+                    <label key={r.registrationId} className="flex cursor-pointer items-center gap-3 px-3 py-2 text-xs hover:bg-white/[0.04]">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleR2TbAthlete(r.registrationId)}
+                        className="h-4 w-4 accent-[#F15A24]"
+                      />
+                      <span className="w-10 font-semibold text-[#fb784b] tabular-nums">#{r.participant?.trunkNumber ?? '—'}</span>
+                      <span className="min-w-0 flex-1 truncate text-white">{r.participant?.participantName || '—'}</span>
+                      <span className="tabular-nums text-zinc-400">{r.total ?? 0} pts</span>
+                    </label>
+                  );
+                })}
+              </div>
+              {r2TbError && <p className="text-xs text-red-300">{r2TbError}</p>}
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-white/10 px-5 py-3.5">
+              <AdminButton variant="secondary" disabled={busy} onClick={() => setR2TbSetupOpen(false)}>
+                Cancel
+              </AdminButton>
+              <AdminButton variant="primary" disabled={busy || r2TbSelectedIds.size < 2} onClick={submitR2Tiebreak}>
+                Start tie-break
+              </AdminButton>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
       {tbSetupOpen && createPortal(
         <div
           role="dialog"
