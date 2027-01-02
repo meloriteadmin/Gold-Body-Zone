@@ -2174,7 +2174,6 @@ export async function setAdminRanking(competitionId, body = {}, admin = null) {
         throw new HttpError(400, 'Rank every Ranking participant exactly once.');
       }
       const note = String(body.reason || '').trim();
-      if (!note) throw new HttpError(400, 'Enter a short reason for deciding the order.');
       if (note.length > 200) throw new HttpError(400, 'Ranking note must be 200 characters or fewer.');
 
       // Full admin control: any athlete can move to any position with a required reason

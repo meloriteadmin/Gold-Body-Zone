@@ -401,7 +401,6 @@ function RoundModal({
   const [tbError, setTbError] = useState('');
   const [dismissedApplyTbIds, setDismissedApplyTbIds] = useState(() => new Set());
   const [decideTieIds, setDecideTieIds] = useState(null);
-  const [decideReason, setDecideReason] = useState('');
   const [decideError, setDecideError] = useState('');
   const [r2TbSetupOpen, setR2TbSetupOpen] = useState(false);
   const [r2TbSelectedIds, setR2TbSelectedIds] = useState(() => new Set());
@@ -845,7 +844,6 @@ function RoundModal({
   const openDecideTie = () => {
     // Full admin control: open Edit order with all athletes in their current order
     setDecideTieIds((currentHeat?.liveResults?.rows || []).map((r) => r.registrationId));
-    setDecideReason('');
     setDecideError('');
   };
 
@@ -895,16 +893,11 @@ function RoundModal({
 
   const submitDecideOrder = async () => {
     if (!decideTieIds || !currentHeat?.heatId || !onSaveRankingOrder) return;
-    if (!decideReason.trim()) {
-      setDecideError('Enter a short reason for deciding the order.');
-      return;
-    }
     const fullOrder = [...decideTieIds];
     setDecideError('');
-    const ok = await onSaveRankingOrder(currentHeat.heatId, fullOrder, decideReason.trim());
+    const ok = await onSaveRankingOrder(currentHeat.heatId, fullOrder, '');
     if (ok) {
       setDecideTieIds(null);
-      setDecideReason('');
     }
   };
 
@@ -1696,7 +1689,7 @@ function RoundModal({
               {decideTieIds && (
                 <div className="mx-4 space-y-2 rounded-xl border border-amber-500/45 bg-amber-500/10 p-3.5">
                   <p className="text-xs font-semibold text-amber-100">
-                    Edit order (move any athlete to any position). A short reason is required:
+                    Edit order (move any athlete to any position):
                   </p>
                   <div className="space-y-1">
                     {decideTieIds.map((id, idx) => {
@@ -1732,14 +1725,7 @@ function RoundModal({
                       );
                     })}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="text"
-                      value={decideReason}
-                      onChange={(e) => { setDecideReason(e.target.value); setDecideError(''); }}
-                      placeholder="Reason (required, e.g. Judges decision)"
-                      className="h-9 min-w-[200px] flex-1 rounded-lg border border-white/15 bg-[#121212] px-3 text-xs text-white focus:border-[#F15A24] focus:outline-none"
-                    />
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     <AdminButton variant="primary" disabled={busy} onClick={submitDecideOrder} className="min-h-9 px-3 py-1 text-xs">
                       Save order
                     </AdminButton>
