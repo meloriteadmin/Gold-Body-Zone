@@ -1289,24 +1289,6 @@ export async function openHeat(competitionId, body = {}, admin = null) {
       }
       await assertNoOpenHeat(tx);
 
-      // Reopening Ranking is blocked once the Title round has started in this category
-      if (heat.round === 2 && !heat.isTiebreak && heat.categoryId) {
-        const titleStarted = await tx.liveHeat.findFirst({
-          where: {
-            competitionId: heat.competitionId,
-            categoryId: heat.categoryId,
-            groupId: heat.groupId || null,
-            round: 3,
-            isTiebreak: false,
-            status: { not: LIVE_HEAT_STATUS.CANCELLED },
-          },
-          select: { id: true },
-        });
-        if (titleStarted) {
-          throw new HttpError(400, 'Cannot reopen Ranking after the Title round has started in this category.');
-        }
-      }
-
       const parentHeatId = typeof body.parentHeatId === 'string' && body.parentHeatId ? body.parentHeatId : null;
       let data;
 

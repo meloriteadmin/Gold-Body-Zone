@@ -108,8 +108,26 @@ export function JudgingControlRoom1CategoryPage() {
     [dash, categoryId]
   );
 
-  const openLiveHeat = (body) =>
-    run(() => apiClient.openLiveHeat(competitionId, body), 'Form sent to judges’ screens.');
+  const openLiveHeat = async (body) => {
+    setBusy(true);
+    try {
+      await apiClient.openLiveHeat(competitionId, body);
+      notify('Form sent to judges’ screens.');
+      await load({ silent: true });
+      return true;
+    } catch (err) {
+      const raw = String(err?.message || '');
+      const isTechnical =
+        !raw
+        || /cannot access .* before initialization|is not defined|is not a function|cannot read propert|prisma\.|invocation:|P20\d\d|syntax error/i.test(raw)
+        || err?.status >= 500;
+      notify(isTechnical ? "Couldn't start the round. Please try again." : humanizeError(raw, "Couldn't start the round. Please try again."), true);
+      await load({ silent: true });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const closeHeat = (heat, { skipConfirm = false } = {}) => {
     const heatId = heat?.id || heat?.heatId;
