@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, ExternalLink, Layers, Swords } from 'lucide-react';
+import { ChevronDown, ChevronRight, Crown, ExternalLink, Layers, Swords } from 'lucide-react';
 import { AdminButton, AdminEmptyState, AdminStatusBadge } from '../AdminUi.jsx';
+import { resolveCategoryWinnerStandings } from './CategoryWinnerModal.jsx';
 
 export function computeCutoffTieSet(rows, limit) {
   const active = (rows || []).filter((r) => !r.eliminated);
@@ -132,10 +133,13 @@ function ResultCard({ entry, defaultExpanded, onOpenModal, hasUnsavedInPopup = f
             ? <ChevronDown className="size-4 shrink-0 text-zinc-400" aria-hidden="true" />
             : <ChevronRight className="size-4 shrink-0 text-zinc-400" aria-hidden="true" />}
           <span className="truncate font-display text-lg font-bold tracking-wide text-white uppercase">
-            {isSavedElim
-              ? `${meta.title} · Saved ${formatTime(entry.savedAt)} · ${advancingRows.length} advance`
-              : meta.title}
+            {meta.title}
           </span>
+          {isSavedElim && (
+            <span className="text-xs font-medium text-zinc-300 tabular-nums">
+              Saved {formatTime(entry.savedAt)} · {advancingRows.length} advance
+            </span>
+          )}
           <AdminStatusBadge tone={isLive ? 'amber' : 'green'}>
             {isLive ? 'Live' : 'Closed'}
           </AdminStatusBadge>
@@ -308,16 +312,21 @@ function ResultCard({ entry, defaultExpanded, onOpenModal, hasUnsavedInPopup = f
 }
 
 export function CategoryResultsStack({ division, onOpenModal, unsavedHeatId = null }) {
+  const winner = division?.categoryWinner || null;
+  const winnerInfo = useMemo(
+    () => (winner ? resolveCategoryWinnerStandings(division) : null),
+    [winner, division]
+  );
+
   const entries = useMemo(() => {
     const roundEntries = (division?.rounds || []).map((r) => ({ ...r, kind: 'ROUND' }));
-    const compEntries = (division?.comparisons || []).map((c) => ({ ...c, kind: 'COMPARISON' }));
-    return [...roundEntries, ...compEntries].sort((a, b) => {
+    return roundEntries.sort((a, b) => {
       const aLive = a.status === 'OPEN' ? 1 : 0;
       const bLive = b.status === 'OPEN' ? 1 : 0;
       if (aLive !== bLive) return bLive - aLive;
       return new Date(b.openedAt || 0) - new Date(a.openedAt || 0);
     });
-  }, [division?.rounds, division?.comparisons]);
+  }, [division?.rounds]);
 
   return (
     <section className="space-y-3 pt-2">
@@ -325,14 +334,63 @@ export function CategoryResultsStack({ division, onOpenModal, unsavedHeatId = nu
         <h3 className="font-display text-2xl font-bold tracking-wide text-white uppercase">
           Results
         </h3>
-        {entries.length > 0 && (
+        {(entries.length > 0 || winner) && (
           <span className="text-xs text-zinc-400 tabular-nums">
             {entries.length} {entries.length === 1 ? 'round' : 'rounds'}
           </span>
         )}
       </div>
 
-      {entries.length === 0 ? (
+      {winner && (
+        <article className="overflow-hidden rounded-2xl border-2 border-amber-400/60 bg-gradient-to-br from-amber-500/15 via-[#1a1a1a] to-[#1a1a1a] shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400/20 text-amber-300">
+                <Crown className="size-4" aria-hidden="true" />
+              </span>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-display text-lg font-bold tracking-wide text-white uppercase">
+                    Category Winner
+                  </span>
+                  <AdminStatusBadge tone="amber">Confirmed</AdminStatusBadge>
+                  <span className="text-xs text-zinc-400 tabular-nums">
+                    {formatTime(winner.confirmedAt)}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-sm font-semibold text-amber-200 tabular-nums">
+                  #{winner.participant?.trunkNumber ?? '—'} {winner.participant?.participantName || '—'}
+                </p>
+              </div>
+            </div>
+            <AdminButton
+              variant="secondary"
+              onClick={() => onOpenModal?.('WINNER')}
+              className="min-h-9 px-3 py-1.5"
+            >
+              Open <ExternalLink className="size-3.5" aria-hidden="true" />
+            </AdminButton>
+          </div>
+          {winnerInfo?.standings?.length > 1 && (
+            <div className="divide-y divide-white/[0.05] border-t border-white/[0.08] bg-[#141414]/60 px-4 py-1 sm:px-5">
+              {winnerInfo.standings.slice(1).map((s) => (
+                <div key={s.registrationId} className="flex items-center justify-between gap-3 py-2 text-xs">
+                  <span className="flex items-center gap-2.5 tabular-nums">
+                    <span className="w-5 font-semibold text-zinc-400">{s.position}</span>
+                    <span className="font-semibold text-[#fb784b]">#{s.trunkNumber ?? '—'}</span>
+                    <span className="text-zinc-200">{s.name}</span>
+                  </span>
+                  <span className="text-zinc-400 tabular-nums">
+                    {s.score} {s.scoreLabel}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </article>
+      )}
+
+      {entries.length === 0 && !winner ? (
         <AdminEmptyState
           icon={Layers}
           title="No results yet"
@@ -344,7 +402,7 @@ export function CategoryResultsStack({ division, onOpenModal, unsavedHeatId = nu
             <ResultCard
               key={entry.heatId}
               entry={entry}
-              defaultExpanded={idx === 0}
+              defaultExpanded={idx === 0 && !winner}
               onOpenModal={onOpenModal}
               hasUnsavedInPopup={Boolean(unsavedHeatId && entry.heatId === unsavedHeatId)}
             />

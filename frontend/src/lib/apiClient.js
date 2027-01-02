@@ -737,6 +737,10 @@ export const apiClient = {
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/rounds/${encodeURIComponent(heatId)}/save-ranking`, { method: 'POST' }),
   resetRankingOverrides: (competitionId, heatId) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/rounds/${encodeURIComponent(heatId)}/reset-ranking`, { method: 'POST' }),
+  confirmCategoryWinner: (competitionId, payload) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-winner`, { method: 'POST', body: payload }),
+  undoCategoryWinner: (competitionId, categoryId, groupId = null) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-winner/${encodeURIComponent(categoryId)}${groupId ? `?groupId=${encodeURIComponent(groupId)}` : ''}`, { method: 'DELETE' }),
   setLiveTitleAwards: (competitionId, awards) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/titles`, {
       method: 'PUT',

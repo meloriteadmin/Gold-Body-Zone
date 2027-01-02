@@ -157,6 +157,12 @@ export function JudgingControlRoom1CategoryPage() {
   const resetRanking = (heatId) =>
     run(() => apiClient.resetRankingOverrides(competitionId, heatId), 'Ranking reset to judge totals.');
 
+  const confirmWinner = (payload) =>
+    run(() => apiClient.confirmCategoryWinner(competitionId, payload), 'Category Winner confirmed.');
+
+  const undoWinner = (catId, groupId = null) =>
+    run(() => apiClient.undoCategoryWinner(competitionId, catId, groupId), 'Confirmed winner removed.');
+
   const saveAdvance = (heatId, ids, opts = {}) =>
     run(
       () => apiClient.setLiveAdvancements(competitionId, heatId, ids, opts),
@@ -243,6 +249,8 @@ export function JudgingControlRoom1CategoryPage() {
             onSaveRankingOrder={saveRankingOrder}
             onSaveRanking={saveRanking}
             onResetRanking={resetRanking}
+            onConfirmWinner={confirmWinner}
+            onUndoWinner={undoWinner}
             onSaveAdvancements={(body) => saveAdvance(body.heatId, body.reset ? [] : body.registrationIds, { reset: body.reset })}
             onUnsavedChange={setUnsavedHeatId}
           />

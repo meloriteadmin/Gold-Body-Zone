@@ -1,6 +1,7 @@
 import {
   cancelHeat,
   closeHeat,
+  confirmCategoryWinner,
   getJudgeScoringState,
   getLiveDashboard,
   listLiveCompetitions,
@@ -17,6 +18,7 @@ import {
   setAdminVoteTotals,
   setAdminRanking,
   submitJudgeScores,
+  undoCategoryWinner,
   unlockJudgeSubmission,
 } from '../services/liveScoring.service.js';
 import {
@@ -53,6 +55,8 @@ export const setAdminVoteTotalsHandler = wrap((req) => setAdminVoteTotals(req.pa
 export const setAdminRankingHandler = wrap((req) => setAdminRanking(req.params.id, req.body || {}, req.admin));
 export const saveRankingResultsHandler = wrap((req) => saveRankingResults(req.params.id, req.params.heatId, req.admin));
 export const resetRankingOverridesHandler = wrap((req) => resetRankingOverrides(req.params.id, req.params.heatId, req.admin));
+export const confirmCategoryWinnerHandler = wrap((req) => confirmCategoryWinner(req.params.id, req.body || {}, req.admin));
+export const undoCategoryWinnerHandler = wrap((req) => undoCategoryWinner(req.params.id, req.params.categoryId, req.query.groupId || null, req.admin));
 export const resetLiveScoringHandler = wrap((req) => resetLiveScoring(req.params.id));
 export const regenerateJudgeLinkHandler = wrap((req) => regenerateJudgeLink(req.params.id, req.params.judgeId));
 

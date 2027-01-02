@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Square,
   Swords,
+  Trophy,
   Users,
   Vote,
   X,
@@ -26,6 +27,7 @@ import {
 } from '../AdminUi.jsx';
 import { Z_INDEX } from '../../../constants/zIndex.js';
 import { acquireBodyScrollLock } from '../../../lib/bodyScrollLock.js';
+import { CategoryWinnerModal } from './CategoryWinnerModal.jsx';
 
 const PLACING_PRESETS = [
   'Category Winner',
@@ -2750,6 +2752,8 @@ export function CategoryRoundButtons({
   onSaveRankingOrder,
   onSaveRanking,
   onResetRanking,
+  onConfirmWinner,
+  onUndoWinner,
   onSaveAdvancements,
   onUnsavedChange = null,
   showComparisonTile = false,
@@ -2766,14 +2770,10 @@ export function CategoryRoundButtons({
   const elimHeat = getLatestRoundHeat(division, 1);
   const rankHeat = getLatestRoundHeat(division, 2);
   const titleHeat = getLatestRoundHeat(division, 3);
-  const comparisons = division?.comparisons || [];
-  const liveComp = comparisons.find((c) => c.status === 'OPEN');
-  const closedCompCount = comparisons.filter((c) => c.status === 'CLOSED').length;
-  const comparisonBadge = liveComp
-    ? { tone: 'amber', label: 'Live' }
-    : closedCompCount > 0
-      ? { tone: 'green', label: `${closedCompCount} done` }
-      : { tone: 'grey', label: 'Not started' };
+  const confirmedWinner = division?.categoryWinner || null;
+  const winnerBadge = confirmedWinner?.participant
+    ? { tone: 'amber', label: `#${confirmedWinner.participant.trunkNumber ?? '—'} ${confirmedWinner.participant.participantName || ''}` }
+    : { tone: 'grey', label: 'Not confirmed' };
 
   const elimHistory = useMemo(() => division?.eliminationHistory || [], [division?.eliminationHistory]);
   const liveElim = (division?.rounds || []).find((r) => r.round === 1 && r.status === 'OPEN') || null;
@@ -2788,15 +2788,11 @@ export function CategoryRoundButtons({
     { id: 1, label: 'Elimination round', icon: Vote, badge: elimBadge },
     { id: 2, label: 'Ranking', icon: ListOrdered, badge: roundBadge(rankHeat) },
     { id: 3, label: 'Title round', icon: Crown, badge: roundBadge(titleHeat) },
-    ...(showComparisonTile
-      ? [{ id: 'COMPARISON', label: 'Comparison round', icon: ArrowLeftRight, badge: comparisonBadge }]
-      : []),
+    { id: 'WINNER', label: 'Category Winner', icon: Trophy, badge: winnerBadge },
     { id: 'PARTICIPANTS', label: 'Participants list', icon: Users, badge: { tone: 'grey', label: `${(division?.participants || []).length}` } },
   ];
 
-  const gridCols = showComparisonTile
-    ? 'grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'
-    : 'grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4';
+  const gridCols = 'grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5';
 
   return (
     <>
@@ -2841,15 +2837,15 @@ export function CategoryRoundButtons({
         />
       )}
 
-      {openModal === 'COMPARISON' && (
-        <ComparisonRoundModal
+      {openModal === 'WINNER' && (
+        <CategoryWinnerModal
           competition={competition}
           division={division}
-          dash={dash}
           busy={busy}
           onClose={() => setOpenModal(null)}
-          onOpenHeat={onOpenHeat}
-          onCloseHeat={onCloseHeat}
+          onOpenRanking={() => setOpenModal(2)}
+          onConfirmWinner={onConfirmWinner}
+          onUndoWinner={onUndoWinner}
         />
       )}
 

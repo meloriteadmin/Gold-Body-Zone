@@ -1134,6 +1134,14 @@ export async function getLiveDashboard(competitionId) {
       if (closedMain.length) status = 'RESULTS_READY';
       if (qualifierIds.length) status = 'QUALIFIED';
       if (isOpen) status = 'IN_PROGRESS';
+      const categoryWinnersMap = asObject(rankingOverrides.__categoryWinners);
+      const savedWinner = categoryWinnersMap[key] || categoryWinnersMap[d.categoryId] || null;
+      const categoryWinner = savedWinner && savedWinner.registrationId
+        ? {
+            ...savedWinner,
+            participant: participantsById.get(savedWinner.registrationId) || null,
+          }
+        : null;
       return {
         divisionKey: key,
         categoryId: d.categoryId,
@@ -1143,7 +1151,8 @@ export async function getLiveDashboard(competitionId) {
         status,
         eliminationSkipped,
         eliminationHistory,
-        comparisons,
+        comparisons: [],
+        categoryWinner,
         participants: divParticipants,
         rootHeatId: rootHeat?.id || null,
         results,
@@ -1344,8 +1353,8 @@ export async function openHeat(competitionId, body = {}, admin = null) {
 
       if (parentHeatId) {
         data = await buildTiebreakHeat(tx, competition, round, parentHeatId, body);
-      } else if (body.comparison === true && typeof body.categoryId === 'string' && body.categoryId) {
-        data = await buildComparisonHeat(tx, competition, body);
+      } else if (body.comparison === true) {
+        throw new HttpError(400, 'Comparison rounds are no longer supported.');
       } else if (typeof body.categoryId === 'string' && body.categoryId) {
         data = await buildCategoryRoundHeat(tx, competition, round, body);
       } else if (round === 2) {
@@ -2244,6 +2253,131 @@ export async function saveRankingResults(competitionId, heatId, admin = null) {
   });
 }
 
+export async function confirmCategoryWinner(competitionId, body = {}, admin = null) {
+  const adminId = typeof admin === 'string' ? admin : admin?.id || null;
+  const adminObj = typeof admin === 'object' && admin ? admin : { id: adminId };
+  return withMigrationHint(async () => {
+    const prisma = getPrismaClient();
+    const categoryId = typeof body.categoryId === 'string' ? body.categoryId : '';
+    const groupId = typeof body.groupId === 'string' && body.groupId ? body.groupId : null;
+    const registrationId = typeof body.registrationId === 'string' ? body.registrationId : '';
+    const sourceHeatId = typeof body.sourceHeatId === 'string' ? body.sourceHeatId : null;
+    const sourceSavedAt = typeof body.sourceSavedAt === 'string' ? body.sourceSavedAt : null;
+    const sourceOrderHash = typeof body.sourceOrderHash === 'string' ? body.sourceOrderHash : null;
+
+    if (!categoryId || !registrationId) {
+      throw new HttpError(400, 'Choose a category and a winner to confirm.');
+    }
+
+    return prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`live:${competitionId}`}))`;
+      const reg = await tx.registration.findFirst({
+        where: { id: registrationId, competitionId, categoryId },
+        select: { id: true, participantName: true, trunkNumber: true },
+      });
+      if (!reg) {
+        throw new HttpError(404, 'Selected athlete was not found in this category.');
+      }
+
+      const key = divisionKeyOf(categoryId, groupId);
+      const state = await getOrCreateState(tx, competitionId);
+      const previous = asObject(state.rankingOverrides);
+      const prevWinners = asObject(previous.__categoryWinners);
+      const confirmedAt = new Date().toISOString();
+      const entry = {
+        registrationId,
+        confirmedAt,
+        adminId,
+        sourceHeatId,
+        sourceSavedAt,
+        sourceOrderHash,
+      };
+      await tx.liveCompetitionState.update({
+        where: { id: state.id },
+        data: {
+          rankingOverrides: {
+            ...previous,
+            __categoryWinners: { ...prevWinners, [key]: entry },
+          },
+          decisionLog: [
+            ...(Array.isArray(state.decisionLog) ? state.decisionLog : []),
+            {
+              at: confirmedAt,
+              adminId,
+              action: 'CATEGORY_WINNER_CONFIRMED',
+              categoryId,
+              groupId,
+              before: prevWinners[key] || null,
+              after: entry,
+            },
+          ],
+        },
+      });
+      await recordLiveHeatAudit(tx, {
+        heatId: sourceHeatId,
+        competitionId,
+        categoryId,
+        admin: adminObj,
+        action: 'CATEGORY_WINNER_CONFIRMED',
+        oldValues: { winner: prevWinners[key] || null },
+        newValues: { ...entry, trunkNumber: reg.trunkNumber, participantName: reg.participantName },
+      });
+      return {
+        categoryWinner: {
+          ...entry,
+          participant: reg,
+        },
+      };
+    });
+  });
+}
+
+export async function undoCategoryWinner(competitionId, categoryId, groupId = null, admin = null) {
+  const adminId = typeof admin === 'string' ? admin : admin?.id || null;
+  const adminObj = typeof admin === 'object' && admin ? admin : { id: adminId };
+  return withMigrationHint(async () => {
+    const prisma = getPrismaClient();
+    return prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`live:${competitionId}`}))`;
+      const key = divisionKeyOf(categoryId, groupId || null);
+      const state = await getOrCreateState(tx, competitionId);
+      const previous = asObject(state.rankingOverrides);
+      const prevWinners = { ...asObject(previous.__categoryWinners) };
+      const before = prevWinners[key] || prevWinners[categoryId] || null;
+      delete prevWinners[key];
+      delete prevWinners[categoryId];
+      await tx.liveCompetitionState.update({
+        where: { id: state.id },
+        data: {
+          rankingOverrides: { ...previous, __categoryWinners: prevWinners },
+          decisionLog: [
+            ...(Array.isArray(state.decisionLog) ? state.decisionLog : []),
+            {
+              at: new Date().toISOString(),
+              adminId,
+              action: 'CATEGORY_WINNER_UNDONE',
+              categoryId,
+              groupId: groupId || null,
+              before,
+              after: null,
+            },
+          ],
+        },
+      });
+      await recordLiveHeatAudit(tx, {
+        heatId: before?.sourceHeatId || null,
+        competitionId,
+        categoryId,
+        admin: adminObj,
+        action: 'CATEGORY_WINNER_UNDONE',
+        oldValues: { winner: before },
+        newValues: { undone: true },
+      });
+      return { undone: true };
+    });
+  });
+}
+
 export async function resetRankingOverrides(competitionId, heatId, admin = null) {
   const adminId = typeof admin === 'string' ? admin : admin?.id || null;
   const adminObj = typeof admin === 'object' && admin ? admin : { id: adminId };
@@ -2449,6 +2583,7 @@ export async function getJudgeScoringState(token) {
           where: {
             competitionId: { in: compIds },
             status: LIVE_HEAT_STATUS.OPEN,
+            heatType: { not: 'COMPARISON' },
             competition: { isCompleted: false },
           },
           include: {
