@@ -19,6 +19,7 @@ export function JudgingControlRoom1CategoryPage() {
   const [flashError, setFlashError] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [openModal, setOpenModal] = useState(null);
+  const [unsavedHeatId, setUnsavedHeatId] = useState(null);
   const pendingDashRef = useRef(null);
 
   const isEditingInsideDialog = () => {
@@ -243,11 +244,13 @@ export function JudgingControlRoom1CategoryPage() {
             onSaveRanking={saveRanking}
             onResetRanking={resetRanking}
             onSaveAdvancements={(body) => saveAdvance(body.heatId, body.reset ? [] : body.registrationIds, { reset: body.reset })}
+            onUnsavedChange={setUnsavedHeatId}
           />
 
           <CategoryResultsStack
             division={division}
             onOpenModal={(target) => setOpenModal(target)}
+            unsavedHeatId={unsavedHeatId}
           />
 
           <ResetScoringDialog

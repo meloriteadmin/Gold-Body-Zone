@@ -93,23 +93,27 @@ function getCardRows(entry) {
   }));
 }
 
-function ResultCard({ entry, defaultExpanded, onOpenModal }) {
+function ResultCard({ entry, defaultExpanded, onOpenModal, hasUnsavedInPopup = false }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const [showEliminated, setShowEliminated] = useState(false);
   const meta = getCardMeta(entry);
   const isLive = entry.status === 'OPEN';
   const hasVotes = (entry.judgesSubmitted ?? 0) > 0;
   const rows = useMemo(() => getCardRows(entry), [entry]);
-  const top3Trunks = rows
+  const isSavedElim = entry.kind === 'ROUND' && entry.round === 1 && Boolean(entry.decisionSaved);
+  const advancingRows = useMemo(
+    () => (isSavedElim ? rows.filter((r) => r.advances) : rows),
+    [isSavedElim, rows]
+  );
+  const eliminatedRows = useMemo(
+    () => (isSavedElim ? rows.filter((r) => !r.advances) : []),
+    [isSavedElim, rows]
+  );
+  const top3Trunks = advancingRows
     .slice(0, 3)
     .map((r) => (r.trunkNumber != null ? `#${r.trunkNumber}` : null))
     .filter(Boolean)
     .join(', ');
-  const advancingTrunks = entry.kind === 'ROUND' && entry.round === 1 && entry.decisionSaved
-    ? rows
-        .filter((r) => r.advances && r.trunkNumber != null)
-        .map((r) => `#${r.trunkNumber}`)
-        .join(', ')
-    : '';
   const tiebreaks = Array.isArray(entry.tiebreaks) ? entry.tiebreaks : [];
 
   return (
@@ -128,27 +132,32 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
             ? <ChevronDown className="size-4 shrink-0 text-zinc-400" aria-hidden="true" />
             : <ChevronRight className="size-4 shrink-0 text-zinc-400" aria-hidden="true" />}
           <span className="truncate font-display text-lg font-bold tracking-wide text-white uppercase">
-            {meta.title}
+            {isSavedElim
+              ? `${meta.title} · Saved ${formatTime(entry.savedAt)} · ${advancingRows.length} advance`
+              : meta.title}
           </span>
           <AdminStatusBadge tone={isLive ? 'amber' : 'green'}>
             {isLive ? 'Live' : 'Closed'}
           </AdminStatusBadge>
+          {entry.kind === 'ROUND' && entry.round === 1 && !entry.decisionSaved && !isLive && (
+            <AdminStatusBadge tone="amber">Not saved yet</AdminStatusBadge>
+          )}
+          {hasUnsavedInPopup && (
+            <AdminStatusBadge tone="amber">Unsaved changes in popup</AdminStatusBadge>
+          )}
           {entry.round === 2 && entry.rankingSaved && (
             <AdminStatusBadge tone="green">Saved</AdminStatusBadge>
           )}
           {entry.round === 2 && entry.liveResults?.adminRanked && (
             <AdminStatusBadge tone="amber">Decided by admin</AdminStatusBadge>
           )}
-          <span className="text-xs text-zinc-400 tabular-nums">{formatTime(entry.openedAt)}</span>
+          {!isSavedElim && (
+            <span className="text-xs text-zinc-400 tabular-nums">{formatTime(entry.openedAt)}</span>
+          )}
           <span className="text-xs text-zinc-300 tabular-nums">
             Judges submitted: <strong className="text-white">{entry.judgesSubmitted ?? 0} / {entry.totalJudges ?? 0}</strong>
           </span>
-          {advancingTrunks && (
-            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 tabular-nums">
-              Advancing: {advancingTrunks}
-            </span>
-          )}
-          {!expanded && !advancingTrunks && top3Trunks && (
+          {!expanded && !isSavedElim && top3Trunks && (
             <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-semibold text-[#fb784b] tabular-nums">
               Top: {top3Trunks}
             </span>
@@ -195,7 +204,7 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
                 </div>
               ))}
             </div>
-          ) : rows.length === 0 ? (
+          ) : advancingRows.length === 0 && eliminatedRows.length === 0 ? (
             <p className="px-5 py-6 text-center text-xs text-zinc-400">
               No results recorded.
             </p>
@@ -212,10 +221,10 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.05]">
-                  {rows.map((r) => (
+                  {advancingRows.map((r, idx) => (
                     <tr key={r.registrationId} className="hover:bg-white/[0.02]">
                       <td className="px-4 py-2.5 font-semibold text-white tabular-nums">
-                        {r.position ?? '—'}
+                        {isSavedElim ? idx + 1 : (r.position ?? '—')}
                       </td>
                       <td className="px-4 py-2.5 font-semibold text-[#fb784b] tabular-nums">
                         #{r.trunkNumber ?? '—'}
@@ -228,7 +237,7 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
                       </td>
                       <td className="px-4 py-2.5 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          {r.isTied && <AdminStatusBadge tone="amber">Tie</AdminStatusBadge>}
+                          {!isSavedElim && r.isTied && <AdminStatusBadge tone="amber">Tie</AdminStatusBadge>}
                           {r.advances && (
                             <span className="font-bold text-emerald-400" title="Advancing">✓</span>
                           )}
@@ -236,20 +245,60 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
                       </td>
                     </tr>
                   ))}
+                  {isSavedElim && showEliminated && eliminatedRows.map((r) => (
+                    <tr key={r.registrationId} className="opacity-60 hover:bg-white/[0.02]">
+                      <td className="px-4 py-2.5 font-semibold text-zinc-400 tabular-nums">
+                        {r.position ?? '—'}
+                      </td>
+                      <td className="px-4 py-2.5 font-semibold text-[#fb784b] tabular-nums">
+                        #{r.trunkNumber ?? '—'}
+                      </td>
+                      <td className="truncate px-4 py-2.5 font-medium text-zinc-300">
+                        {r.name}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-semibold text-zinc-300 tabular-nums">
+                        {r.score ?? '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <AdminStatusBadge tone="grey">Out</AdminStatusBadge>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
+              {isSavedElim && eliminatedRows.length > 0 && (
+                <div className="border-t border-white/[0.06] px-4 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowEliminated((v) => !v)}
+                    className="text-xs font-medium text-zinc-400 underline-offset-2 hover:text-white hover:underline"
+                  >
+                    {showEliminated ? 'Hide eliminated' : `Show ${eliminatedRows.length} eliminated`}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
           {tiebreaks.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.08] bg-[#141414]/60 px-4 py-2.5 text-xs text-zinc-300 sm:px-5">
-              <Swords className="size-3.5 text-[#fb784b]" aria-hidden="true" />
-              <span className="font-medium">Tie-break rounds:</span>
-              {tiebreaks.map((tb, idx) => (
-                <AdminStatusBadge key={tb.id || idx} tone={tb.status === 'OPEN' ? 'amber' : 'green'}>
-                  TB {idx + 1} · {tb.submittedCount}/{tb.totalJudges}
-                </AdminStatusBadge>
-              ))}
+            <div className="space-y-1 border-t border-white/[0.08] bg-[#141414]/60 px-4 py-2.5 text-xs text-zinc-300 sm:px-5">
+              {tiebreaks.map((tb, idx) => {
+                const tbNum = tb.tiebreakNumber || idx + 1;
+                const count = tb.participantIds?.length || 0;
+                const picks = tb.target ?? 1;
+                const statusWord = tb.status === 'CANCELLED' ? 'cancelled' : tb.status === 'OPEN' ? 'live' : 'closed';
+                return (
+                  <div key={tb.id || idx} className="flex items-center gap-2 tabular-nums">
+                    <Swords className="size-3.5 shrink-0 text-[#fb784b]" aria-hidden="true" />
+                    <span>
+                      <strong>Tie-break {tbNum}</strong>
+                      {tb.status !== 'CANCELLED' && ` · ${count} athlete${count === 1 ? '' : 's'} · ${picks} pick${picks === 1 ? '' : 's'}`}
+                      {` · ${statusWord}`}
+                      {tb.status !== 'CANCELLED' && ` ${tb.submittedCount}/${tb.totalJudges} judges`}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -258,7 +307,7 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
   );
 }
 
-export function CategoryResultsStack({ division, onOpenModal }) {
+export function CategoryResultsStack({ division, onOpenModal, unsavedHeatId = null }) {
   const entries = useMemo(() => {
     const roundEntries = (division?.rounds || []).map((r) => ({ ...r, kind: 'ROUND' }));
     const compEntries = (division?.comparisons || []).map((c) => ({ ...c, kind: 'COMPARISON' }));
@@ -297,6 +346,7 @@ export function CategoryResultsStack({ division, onOpenModal }) {
               entry={entry}
               defaultExpanded={idx === 0}
               onOpenModal={onOpenModal}
+              hasUnsavedInPopup={Boolean(unsavedHeatId && entry.heatId === unsavedHeatId)}
             />
           ))}
         </div>

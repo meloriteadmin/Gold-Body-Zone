@@ -264,6 +264,7 @@ function RoundModal({
   onSaveRanking,
   onResetRanking,
   onSaveAdvancements,
+  onUnsavedChange,
 }) {
   const meta = ROUND_META[round];
   const elimHistory = useMemo(() => division?.eliminationHistory || [], [division?.eliminationHistory]);
@@ -433,6 +434,14 @@ function RoundModal({
     setDraftIds(null);
     setIsDirty(false);
   }, [currentHeat?.heatId]);
+
+  useEffect(() => {
+    if (round !== 1 || !onUnsavedChange) return undefined;
+    onUnsavedChange(isDirty && currentHeat?.heatId ? currentHeat.heatId : null);
+    return () => {
+      onUnsavedChange(null);
+    };
+  }, [round, isDirty, currentHeat?.heatId, onUnsavedChange]);
 
   const otherOpenCat = getOpenHeatCategoryName(dash, division.categoryId);
   const isThisRoundLive = currentHeat?.status === 'OPEN';
@@ -2606,6 +2615,7 @@ export function CategoryRoundButtons({
   onSaveRanking,
   onResetRanking,
   onSaveAdvancements,
+  onUnsavedChange = null,
   showComparisonTile = false,
   openModal: controlledOpenModal = undefined,
   onOpenModalChange = null,
@@ -2691,6 +2701,7 @@ export function CategoryRoundButtons({
           onSaveRanking={onSaveRanking}
           onResetRanking={onResetRanking}
           onSaveAdvancements={onSaveAdvancements}
+          onUnsavedChange={onUnsavedChange}
         />
       )}
 
