@@ -8,6 +8,8 @@ import {
   regenerateJudgeLink,
   reopenHeat,
   resetLiveScoring,
+  resetRankingOverrides,
+  saveRankingResults,
   setRound1Qualifiers,
   setRound1Advancements,
   setCategoryPlacements,
@@ -48,7 +50,9 @@ export const setRound1AdvancementsHandler = wrap((req) => setRound1Advancements(
 export const setCategoryPlacementsHandler = wrap((req) => setCategoryPlacements(req.params.id, req.body || {}, req.admin.id));
 export const setTitleAwardsHandler = wrap((req) => setTitleAwards(req.params.id, req.body || {}, req.admin.id));
 export const setAdminVoteTotalsHandler = wrap((req) => setAdminVoteTotals(req.params.id, req.body || {}, req.admin.id));
-export const setAdminRankingHandler = wrap((req) => setAdminRanking(req.params.id, req.body || {}, req.admin.id));
+export const setAdminRankingHandler = wrap((req) => setAdminRanking(req.params.id, req.body || {}, req.admin));
+export const saveRankingResultsHandler = wrap((req) => saveRankingResults(req.params.id, req.params.heatId, req.admin));
+export const resetRankingOverridesHandler = wrap((req) => resetRankingOverrides(req.params.id, req.params.heatId, req.admin));
 export const resetLiveScoringHandler = wrap((req) => resetLiveScoring(req.params.id));
 export const regenerateJudgeLinkHandler = wrap((req) => regenerateJudgeLink(req.params.id, req.params.judgeId));
 

@@ -157,11 +157,28 @@ function Form2({ heat, onSubmit, busy }) {
   const duplicates = [...used.entries()].filter(([, ids]) => ids.length > 1).map(([r]) => r);
   const complete = heat.participants.every((p) => ranks[p.id]) && duplicates.length === 0;
 
-  const setRank = (id, rank) => setRanks((prev) => ({ ...prev, [id]: rank }));
+  const setRank = (id, rank) =>
+    setRanks((prev) => {
+      const next = { ...prev };
+      if (!rank) {
+        delete next[id];
+        return next;
+      }
+      // If another athlete already holds this score, move it cleanly to this athlete
+      Object.keys(next).forEach((otherId) => {
+        if (otherId !== id && next[otherId] === rank) {
+          delete next[otherId];
+        }
+      });
+      next[id] = rank;
+      return next;
+    });
 
   return (
     <>
-      <p className="mt-3 text-sm font-semibold text-black">Give every competitor a unique number vote. <strong>{n} = best (1 = lowest); highest total ranks 1st.</strong></p>
+      <p className="mt-3 text-sm font-semibold text-black">
+        Give each athlete a different score. <strong>{n} = best, 1 = lowest.</strong>
+      </p>
       <table className="mt-3 w-full border-2 border-black text-black">
         <thead>
           <tr className="bg-black/5 text-xs font-bold uppercase">

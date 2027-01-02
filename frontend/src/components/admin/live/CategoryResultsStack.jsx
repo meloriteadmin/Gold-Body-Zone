@@ -133,6 +133,12 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
           <AdminStatusBadge tone={isLive ? 'amber' : 'green'}>
             {isLive ? 'Live' : 'Closed'}
           </AdminStatusBadge>
+          {entry.round === 2 && entry.rankingSaved && (
+            <AdminStatusBadge tone="green">Saved</AdminStatusBadge>
+          )}
+          {entry.round === 2 && entry.liveResults?.adminRanked && (
+            <AdminStatusBadge tone="amber">Decided by admin</AdminStatusBadge>
+          )}
           <span className="text-xs text-zinc-400 tabular-nums">{formatTime(entry.openedAt)}</span>
           <span className="text-xs text-zinc-300 tabular-nums">
             Judges submitted: <strong className="text-white">{entry.judgesSubmitted ?? 0} / {entry.totalJudges ?? 0}</strong>

@@ -733,6 +733,10 @@ export const apiClient = {
   setLiveRanking: (competitionId, heatId, orderedIds, reason) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/ranking`, {
     method: 'PUT', body: { heatId, orderedIds, reason },
   }),
+  saveRankingResults: (competitionId, heatId) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/rounds/${encodeURIComponent(heatId)}/save-ranking`, { method: 'POST' }),
+  resetRankingOverrides: (competitionId, heatId) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/rounds/${encodeURIComponent(heatId)}/reset-ranking`, { method: 'POST' }),
   setLiveTitleAwards: (competitionId, awards) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/titles`, {
       method: 'PUT',

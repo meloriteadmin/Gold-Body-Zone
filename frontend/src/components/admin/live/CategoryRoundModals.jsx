@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -259,6 +259,10 @@ function RoundModal({
   onCloseHeat,
   onReopenHeat,
   onCancelHeat,
+  onUnlockJudgeSheet,
+  onSaveRankingOrder,
+  onSaveRanking,
+  onResetRanking,
   onSaveAdvancements,
 }) {
   const meta = ROUND_META[round];
@@ -395,6 +399,9 @@ function RoundModal({
   const [tbPicksEdited, setTbPicksEdited] = useState(false);
   const [tbError, setTbError] = useState('');
   const [dismissedApplyTbIds, setDismissedApplyTbIds] = useState(() => new Set());
+  const [decideTieIds, setDecideTieIds] = useState(null);
+  const [decideReason, setDecideReason] = useState('');
+  const [decideError, setDecideError] = useState('');
 
   const togglePresetTitle = (title) => {
     setSelectedTitles((prev) =>
@@ -818,12 +825,68 @@ function RoundModal({
   const savedTimeLabel = currentHeat?.savedAt
     ? new Date(currentHeat.savedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
     : '';
+  const handleSaveRanking = async () => {
+    if (!currentHeat?.heatId || !onSaveRanking) return;
+    await onSaveRanking(currentHeat.heatId);
+  };
+
+  const openDecideTie = (tiedIds) => {
+    setDecideTieIds([...tiedIds]);
+    setDecideReason('');
+    setDecideError('');
+  };
+
+  const moveDecideRow = (idx, dir) => {
+    setDecideTieIds((prev) => {
+      if (!prev) return prev;
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return next;
+    });
+  };
+
+  const submitDecideOrder = async () => {
+    if (!decideTieIds || !currentHeat?.heatId || !onSaveRankingOrder) return;
+    if (!decideReason.trim()) {
+      setDecideError('Enter a short reason for deciding the order.');
+      return;
+    }
+    const tiedSet = new Set(decideTieIds);
+    const fullOrder = [];
+    let inserted = false;
+    for (const r of currentHeat.liveResults?.rows || []) {
+      if (tiedSet.has(r.registrationId)) {
+        if (!inserted) {
+          fullOrder.push(...decideTieIds);
+          inserted = true;
+        }
+      } else {
+        fullOrder.push(r.registrationId);
+      }
+    }
+    setDecideError('');
+    const ok = await onSaveRankingOrder(currentHeat.heatId, fullOrder, decideReason.trim());
+    if (ok) {
+      setDecideTieIds(null);
+      setDecideReason('');
+    }
+  };
+
   const hasUnsavedLatestElim = Boolean(
     (round === 2 || round === 3)
     && latestClosedElim
     && !latestClosedElim.decisionSaved
   );
-  const startConfirmMessage = hasUnsavedLatestElim
+  const hasUnsavedLatestRanking = Boolean(
+    round === 3
+    && latestClosedRanking
+    && !latestClosedRanking.rankingSaved
+  );
+  const startConfirmMessage = hasUnsavedLatestRanking
+    ? `Ranking is closed but not saved. The Title round will use ${latestSavedElim ? `Elimination ${latestSavedElim.eliminationNumber}` : 'all verified participants'}. Continue?`
+    : hasUnsavedLatestElim
     ? latestSavedElim
       ? `Elimination ${latestClosedElim.eliminationNumber} is closed but not saved. ${meta.title} will use Elimination ${latestSavedElim.eliminationNumber}'s advancing list (${latestSavedCount} athletes). Continue?`
       : `Elimination ${latestClosedElim.eliminationNumber} is closed but not saved. ${meta.title} will use all verified participants (${verifiedWithTrunk.length} athletes). Continue?`
@@ -1483,6 +1546,228 @@ function RoundModal({
                 })}
               </tbody>
             </table>
+          ) : round === 2 ? (
+            <div className="space-y-3">
+              {currentHeat?.liveResults?.decisionDropped && (
+                <div role="alert" className="mx-4 mt-3 flex items-center gap-2 rounded-xl border border-amber-500/45 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-100">
+                  <AlertTriangle className="size-4 shrink-0 text-amber-400" aria-hidden="true" />
+                  Totals changed: the admin decision was removed. Please review and save again.
+                </div>
+              )}
+
+              {isThisRoundClosed && (
+                <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#1a1a1a] px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {currentHeat?.rankingSaved ? (
+                      <AdminStatusBadge tone="green">
+                        Saved · {currentHeat.rankingSavedAt ? new Date(currentHeat.rankingSavedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : ''}
+                      </AdminStatusBadge>
+                    ) : (
+                      <AdminStatusBadge tone="amber">Unsaved changes</AdminStatusBadge>
+                    )}
+                    {currentHeat?.liveResults?.adminRanked && (
+                      <AdminStatusBadge tone="amber">Decided by admin</AdminStatusBadge>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onResetRanking && currentHeat?.liveResults?.adminRanked && (
+                      <AdminButton
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => setConfirmState({ type: 'RESET_RANKING' })}
+                        className="min-h-8 px-2.5 py-1 text-xs text-red-300 hover:text-red-200"
+                      >
+                        Reset to totals
+                      </AdminButton>
+                    )}
+                    {onSaveRanking && (
+                      <AdminButton
+                        variant="primary"
+                        disabled={busy}
+                        onClick={handleSaveRanking}
+                        className="min-h-8 px-3 py-1 text-xs"
+                      >
+                        Save results
+                      </AdminButton>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {isThisRoundLive && onCancelHeat && (
+                <div className="mx-4 mt-3 flex justify-end">
+                  <AdminButton
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => setConfirmState({ type: 'CANCEL_TB', heatId: currentHeat.heatId, label: 'Ranking round' })}
+                    className="min-h-8 border border-red-500/30 px-3 py-1 text-xs text-red-300 hover:bg-red-500/10"
+                  >
+                    Cancel round
+                  </AdminButton>
+                </div>
+              )}
+
+              {decideTieIds && (
+                <div className="mx-4 space-y-2 rounded-xl border border-amber-500/45 bg-amber-500/10 p-3.5">
+                  <p className="text-xs font-semibold text-amber-100">
+                    Decide order inside this tied block (cannot move above a higher total or below a lower one):
+                  </p>
+                  <div className="space-y-1">
+                    {decideTieIds.map((id, idx) => {
+                      const r = (currentHeat?.liveResults?.rows || []).find((x) => x.registrationId === id);
+                      return (
+                        <div key={id} className="flex items-center justify-between gap-2 rounded-lg bg-[#171717] px-3 py-1.5 text-xs">
+                          <span className="tabular-nums text-white">
+                            <strong className="mr-2 text-[#fb784b]">#{r?.participant?.trunkNumber ?? '—'}</strong>
+                            {r?.participant?.participantName || '—'}
+                            <span className="ml-2 text-zinc-400">({r?.total ?? 0} pts)</span>
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={idx === 0 || busy}
+                              onClick={() => moveDecideRow(idx, -1)}
+                              aria-label="Move up"
+                              className="rounded border border-white/10 bg-[#222222] p-1 text-zinc-300 hover:text-white disabled:opacity-30"
+                            >
+                              <ArrowUp className="size-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === decideTieIds.length - 1 || busy}
+                              onClick={() => moveDecideRow(idx, 1)}
+                              aria-label="Move down"
+                              className="rounded border border-white/10 bg-[#222222] p-1 text-zinc-300 hover:text-white disabled:opacity-30"
+                            >
+                              <ArrowDown className="size-3.5" />
+                            </button>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={decideReason}
+                      onChange={(e) => { setDecideReason(e.target.value); setDecideError(''); }}
+                      placeholder="Reason (required, e.g. Judges decision)"
+                      className="h-9 min-w-[200px] flex-1 rounded-lg border border-white/15 bg-[#121212] px-3 text-xs text-white focus:border-[#F15A24] focus:outline-none"
+                    />
+                    <AdminButton variant="primary" disabled={busy} onClick={submitDecideOrder} className="min-h-9 px-3 py-1 text-xs">
+                      Save order
+                    </AdminButton>
+                    <AdminButton variant="secondary" disabled={busy} onClick={() => setDecideTieIds(null)} className="min-h-9 px-3 py-1 text-xs">
+                      Cancel
+                    </AdminButton>
+                  </div>
+                  {decideError && <p className="text-xs text-red-300">{decideError}</p>}
+                </div>
+              )}
+
+              <table className="w-full min-w-max border-collapse text-left text-sm">
+                <thead className="sticky top-0 z-20 border-b border-white/10 bg-[#1a1a1a] text-xs font-medium text-zinc-400">
+                  <tr>
+                    <th className="sticky left-0 z-30 w-16 bg-[#1a1a1a] px-4 py-3">#</th>
+                    <th className="sticky left-16 z-30 w-24 bg-[#1a1a1a] px-3 py-3">Trunk no.</th>
+                    <th className="sticky left-40 z-30 w-48 border-r border-white/10 bg-[#1a1a1a] px-3 py-3">Name</th>
+                    {judges.map((judge) => {
+                      const hasSubmitted = currentHeat && submittedJudgeSet.has(judge.id);
+                      return (
+                        <th key={judge.id} className="w-32 px-3 py-2.5 text-center">
+                          <div className="truncate font-semibold text-zinc-200" title={judge.name}>{judge.name}</div>
+                          <div className={`mt-0.5 text-[10px] font-medium ${hasSubmitted ? 'text-emerald-400' : 'text-amber-300'}`}>
+                            {hasSubmitted ? 'Submitted' : 'Waiting'}
+                          </div>
+                          {isThisRoundLive && hasSubmitted && onUnlockJudgeSheet && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => onUnlockJudgeSheet(currentHeat.heatId, judge.id)}
+                              className="mt-1 rounded border border-amber-500/40 px-2 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-500/15"
+                            >
+                              Reopen sheet
+                            </button>
+                          )}
+                        </th>
+                      );
+                    })}
+                    <th className="sticky right-0 z-30 w-28 border-l border-white/10 bg-[#1a1a1a] px-4 py-3 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {(() => {
+                    const r2Rows = currentHeat?.liveResults?.rows || rows;
+                    const tieGroups = currentHeat?.liveResults?.tieGroups || [];
+                    const groupByStartId = new Map();
+                    for (const g of tieGroups) {
+                      if (g.registrationIds.length > 1) {
+                        groupByStartId.set(g.registrationIds[0], g);
+                      }
+                    }
+                    const tiedIdSet = new Set(tieGroups.flatMap((g) => (g.registrationIds.length > 1 ? g.registrationIds : [])));
+                    return r2Rows.map((row) => {
+                      const startGroup = currentHeat && submitted > 0 && isThisRoundClosed ? groupByStartId.get(row.registrationId) : null;
+                      const inTie = tiedIdSet.has(row.registrationId);
+                      return (
+                        <Fragment key={row.registrationId}>
+                          {startGroup && (
+                            <tr className="bg-amber-500/12">
+                              <td colSpan={4 + judges.length} className="px-4 py-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="flex items-center gap-2 text-xs font-semibold text-amber-100">
+                                    <AdminStatusBadge tone="amber">Tie</AdminStatusBadge>
+                                    <span>
+                                      Positions {startGroup.position}–{startGroup.position + startGroup.registrationIds.length - 1} · {startGroup.registrationIds.length} athletes tied on {row.total ?? 0} pts
+                                    </span>
+                                  </span>
+                                  {onSaveRankingOrder && (
+                                    <AdminButton
+                                      variant="secondary"
+                                      disabled={busy}
+                                      onClick={() => openDecideTie(startGroup.registrationIds)}
+                                      className="min-h-7 px-2.5 py-1 text-[11px]"
+                                    >
+                                      Decide order
+                                    </AdminButton>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                          <tr className={`group ${inTie ? 'bg-amber-500/[0.04]' : 'hover:bg-[#1f1f1f]'}`}>
+                            <td className="sticky left-0 z-10 bg-[#171717] px-4 py-3 font-semibold text-white tabular-nums">
+                              {row.position != null ? row.position : '—'}
+                            </td>
+                            <td className="sticky left-16 z-10 bg-[#171717] px-3 py-3 font-semibold text-[#fb784b] tabular-nums">
+                              #{row.participant?.trunkNumber ?? '—'}
+                            </td>
+                            <td className="sticky left-40 z-10 truncate border-r border-white/10 bg-[#171717] px-3 py-3 font-medium text-white">
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="truncate">{row.participant?.participantName || '—'}</span>
+                                {row.decidedByAdmin && <AdminStatusBadge tone="amber">Decided by admin</AdminStatusBadge>}
+                              </span>
+                            </td>
+                            {judges.map((judge) => {
+                              const pts = row.ranksByJudge?.[judge.id];
+                              const hasSubmitted = currentHeat && submittedJudgeSet.has(judge.id);
+                              return (
+                                <td key={judge.id} className="px-3 py-3 text-center tabular-nums text-white">
+                                  {!hasSubmitted ? <span className="text-zinc-500">—</span> : pts != null ? pts : '—'}
+                                </td>
+                              );
+                            })}
+                            <td className="sticky right-0 z-10 border-l border-white/10 bg-[#171717] px-4 py-3 text-right font-semibold text-white tabular-nums">
+                              {submitted > 0 ? (row.total ?? row.score ?? 0) : '—'}
+                            </td>
+                          </tr>
+                        </Fragment>
+                      );
+                    });
+                  })()}
+                </tbody>
+              </table>
+            </div>
           ) : (
             <table className="w-full table-fixed border-collapse text-left text-sm">
               <thead className="sticky top-0 z-10 border-b border-white/10 bg-[#1a1a1a] text-xs font-medium text-zinc-400">
@@ -1690,6 +1975,22 @@ function RoundModal({
         tone="primary"
         busy={busy}
         onConfirm={handleTieBreakConfirmed}
+        onCancel={() => setConfirmState(null)}
+      />
+      <AdminConfirmDialog
+        isOpen={confirmState?.type === 'RESET_RANKING'}
+        title="Reset Ranking to judge totals?"
+        message="This removes all manual admin tie decisions for this Ranking round and returns to judge totals. Original judge sheets are kept."
+        confirmLabel="Reset to totals"
+        tone="danger"
+        busy={busy}
+        onConfirm={async () => {
+          setConfirmState(null);
+          if (currentHeat?.heatId && onResetRanking) {
+            await onResetRanking(currentHeat.heatId);
+            setDecideTieIds(null);
+          }
+        }}
         onCancel={() => setConfirmState(null)}
       />
       <AdminConfirmDialog
@@ -2300,6 +2601,10 @@ export function CategoryRoundButtons({
   onCloseHeat,
   onReopenHeat,
   onCancelHeat,
+  onUnlockJudgeSheet,
+  onSaveRankingOrder,
+  onSaveRanking,
+  onResetRanking,
   onSaveAdvancements,
   showComparisonTile = false,
   openModal: controlledOpenModal = undefined,
@@ -2381,6 +2686,10 @@ export function CategoryRoundButtons({
           onCloseHeat={onCloseHeat}
           onReopenHeat={onReopenHeat}
           onCancelHeat={onCancelHeat}
+          onUnlockJudgeSheet={onUnlockJudgeSheet}
+          onSaveRankingOrder={onSaveRankingOrder}
+          onSaveRanking={onSaveRanking}
+          onResetRanking={onResetRanking}
           onSaveAdvancements={onSaveAdvancements}
         />
       )}
