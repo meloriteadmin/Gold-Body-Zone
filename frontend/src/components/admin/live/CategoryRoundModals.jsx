@@ -345,12 +345,19 @@ function RoundModal({
   }, [round, rankedPool.length, nextRoundParticipants.length, latestClosedRanking, latestSavedElim]);
 
   const maxSelect = round === 1 ? nextRoundParticipants.length : verifiedWithTrunk.length;
-  const maxPick = Math.max(0, maxSelect - 1);
-  const defaultLimit = maxPick >= 1 ? String(Math.min(6, maxPick)) : '';
+  const computeDefaultPick = (count, prevTarget = null) => {
+    if (count < 1) return '';
+    if (prevTarget && Number.isInteger(prevTarget) && prevTarget >= 1 && prevTarget < count) {
+      return String(prevTarget);
+    }
+    return String(Math.max(1, Math.min(6, count - 1 || 1)));
+  };
+  const defaultLimit = computeDefaultPick(maxSelect, latestSavedElim?.target ?? null);
   const [selectionLimit, setSelectionLimit] = useState(defaultLimit);
   const [pickTouched, setPickTouched] = useState(false);
   const [draftIds, setDraftIds] = useState(null);
   const [isDirty, setIsDirty] = useState(false);
+  const [pendingAction, setPendingAction] = useState(null);
   const [preSelectedIds, setPreSelectedIds] = useState(() => new Set());
   const [preManualChanged, setPreManualChanged] = useState(false);
   const [titleLabel, setTitleLabel] = useState('Category Winner');
@@ -372,15 +379,17 @@ function RoundModal({
   const parsedLimit = Number(selectionLimit);
   const limitValid =
     round !== 1
-    || (maxPick >= 1
+    || (maxSelect >= 1
       && selectionLimit.trim() !== ''
       && Number.isInteger(parsedLimit)
       && parsedLimit >= 1
-      && parsedLimit <= maxPick);
+      && parsedLimit <= maxSelect);
+
+  const pickEqualsAll = round === 1 && !currentHeat && limitValid && maxSelect > 0 && parsedLimit === maxSelect;
 
   const pickError =
-    round === 1 && !currentHeat && maxPick >= 1 && !limitValid && pickTouched
-      ? `Must be between 1 and ${maxPick}`
+    round === 1 && !currentHeat && maxSelect >= 1 && !limitValid && pickTouched
+      ? `Enter a whole number between 1 and ${maxSelect}.`
       : '';
 
   let startDisabledReason = '';
@@ -390,10 +399,8 @@ function RoundModal({
     startDisabledReason = `Close "${dash.openHeat.label || 'the open round'}" first.`;
   } else if (round === 1 && maxSelect === 0) {
     startDisabledReason = 'No verified participants with trunk numbers.';
-  } else if (round === 1 && maxPick < 1) {
-    startDisabledReason = 'At least 2 verified participants are required for elimination.';
   } else if (round === 1 && !limitValid) {
-    startDisabledReason = `Must be between 1 and ${maxPick}.`;
+    startDisabledReason = `Enter a whole number between 1 and ${maxSelect}.`;
   } else if (round === 3 && !titleLabel.trim()) {
     startDisabledReason = 'Enter a title name before starting.';
   }
@@ -406,7 +413,7 @@ function RoundModal({
   const submitted = currentHeat?.judgesSubmitted ?? 0;
   const totalJudges = currentHeat?.totalJudges ?? judges.length;
   const hasVotes = Boolean(currentHeat && !isCancelledElim && submitted > 0);
-  const targetN = currentHeat?.target ?? (limitValid ? parsedLimit : Math.min(6, maxPick));
+  const targetN = currentHeat?.target ?? (limitValid ? parsedLimit : Math.max(1, Math.min(6, maxSelect)));
 
   const tieInfo = useMemo(() => (hasVotes ? detectTie(currentHeat) : null), [hasVotes, currentHeat]);
   const elimAuto = useMemo(
@@ -531,13 +538,34 @@ function RoundModal({
     performSaveResults();
   };
 
-  const requestClose = () => {
+  const executePendingAction = (action) => {
+    if (!action) return;
+    if (action.type === 'NEW_ELIM') {
+      const prevTarget = currentHeat?.target ?? latestSavedElim?.target ?? null;
+      const nextCount = latestSavedElim ? latestSavedCount : verifiedWithTrunk.length;
+      setSelectionLimit(computeDefaultPick(nextCount, prevTarget));
+      setPickTouched(false);
+      setParticipantSource(latestSavedElim && latestSavedCount > 0 ? 'LATEST_SAVED' : 'ALL');
+      setCreatingNewElim(true);
+    } else if (action.type === 'REOPEN') {
+      setConfirmState({ type: 'REOPEN' });
+    } else if (action.type === 'SWITCH_ELIM') {
+      setCreatingNewElim(false);
+      setViewingElimId(action.heatId);
+    } else if (action.type === 'CLOSE') {
+      onClose?.();
+    }
+  };
+
+  const guardUnsaved = (action) => {
     if (round === 1 && isDirty) {
-      setConfirmState({ type: 'DISCARD' });
+      setPendingAction(action);
       return;
     }
-    onClose?.();
+    executePendingAction(action);
   };
+
+  const requestClose = () => guardUnsaved({ type: 'CLOSE' });
 
   const resetToAuto = async () => {
     if (round !== 1 || savingSelection) return;
@@ -702,7 +730,7 @@ function RoundModal({
                   <button
                     key={h.heatId}
                     type="button"
-                    onClick={() => { setCreatingNewElim(false); setViewingElimId(h.heatId); }}
+                    onClick={() => guardUnsaved({ type: 'SWITCH_ELIM', heatId: h.heatId })}
                     className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                       isSelected
                         ? 'border-[#F15A24] bg-[#F15A24]/15 text-[#fb784b]'
@@ -751,14 +779,21 @@ function RoundModal({
                       onFocus={(e) => e.target.select()}
                       onClick={(e) => e.target.select()}
                       onBlur={() => setPickTouched(true)}
-                      disabled={maxPick < 1}
+                      disabled={maxSelect < 1}
                       aria-invalid={Boolean(pickError)}
                       className={`h-10 w-16 rounded-lg border bg-[#222222] px-2 text-center text-sm font-semibold text-white tabular-nums focus:outline-none disabled:opacity-50 ${
                         pickError ? 'border-red-500/70 focus:border-red-400' : 'border-white/15 focus:border-[#F15A24]'
                       }`}
                     />
                   </label>
-                  <p className="text-[11px] text-zinc-400">How many athletes each judge selects.</p>
+                  <p className="text-[11px] text-zinc-400">
+                    1–{maxSelect} for {maxSelect} {maxSelect === 1 ? 'athlete' : 'athletes'}
+                  </p>
+                  {pickEqualsAll && (
+                    <p className="text-[11px] font-medium text-amber-300">
+                      Every athlete will be picked, so no one is eliminated.
+                    </p>
+                  )}
                   {pickError && (
                     <p className="text-[11px] font-medium text-red-400">{pickError}</p>
                   )}
@@ -817,10 +852,7 @@ function RoundModal({
                 <AdminButton
                   variant="primary"
                   disabled={busy}
-                  onClick={() => {
-                    setParticipantSource(latestSavedElim && latestSavedCount > 1 ? 'LATEST_SAVED' : 'ALL');
-                    setCreatingNewElim(true);
-                  }}
+                  onClick={() => guardUnsaved({ type: 'NEW_ELIM' })}
                 >
                   <Play className="size-4" aria-hidden="true" />
                   New elimination round
@@ -855,7 +887,7 @@ function RoundModal({
                   variant="secondary"
                   disabled={busy || Boolean(reopenDisabledReason)}
                   title={reopenDisabledReason || 'Reopen this round'}
-                  onClick={() => setConfirmState({ type: 'REOPEN' })}
+                  onClick={() => guardUnsaved({ type: 'REOPEN' })}
                 >
                   <RotateCcw className="size-4" aria-hidden="true" />
                   Reopen round
@@ -1108,6 +1140,67 @@ function RoundModal({
         onConfirm={() => { setConfirmState(null); performSaveResults(); }}
         onCancel={() => setConfirmState(null)}
       />
+      {pendingAction && createPortal(
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          className={`fixed inset-0 ${Z_INDEX.NESTED_MODAL_OVERLAY} flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm`}
+          onClick={(e) => { if (e.target === e.currentTarget && !savingSelection) setPendingAction(null); }}
+        >
+          <div className={`relative ${Z_INDEX.NESTED_MODAL} w-full max-w-md rounded-2xl border border-white/10 bg-[#171717] p-6 text-white shadow-2xl`}>
+            <h3 className="font-display text-2xl font-bold tracking-wide text-white uppercase">
+              Unsaved changes
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-zinc-300">
+              You have unsaved changes to who advances. Save before continuing?
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
+              <AdminButton variant="secondary" disabled={savingSelection} onClick={() => setPendingAction(null)}>
+                Cancel
+              </AdminButton>
+              <AdminButton
+                variant="danger"
+                disabled={savingSelection}
+                onClick={() => {
+                  const action = pendingAction;
+                  setPendingAction(null);
+                  setDraftIds(null);
+                  setIsDirty(false);
+                  executePendingAction(action);
+                }}
+              >
+                Discard changes
+              </AdminButton>
+              <AdminButton
+                variant="primary"
+                disabled={savingSelection || !isThisRoundClosed}
+                onClick={async () => {
+                  const action = pendingAction;
+                  setSavingSelection(true);
+                  try {
+                    const ok = await onSaveAdvancements?.({
+                      heatId: currentHeat.heatId,
+                      registrationIds: [...activeSelectedSet],
+                    });
+                    if (ok !== false) {
+                      setDraftIds(null);
+                      setIsDirty(false);
+                      setPendingAction(null);
+                      executePendingAction(action);
+                    }
+                  } finally {
+                    setSavingSelection(false);
+                  }
+                }}
+              >
+                {savingSelection ? 'Saving…' : 'Save and continue'}
+              </AdminButton>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
       <AdminConfirmDialog
         isOpen={confirmState?.type === 'DISCARD'}
         title="Discard changes?"

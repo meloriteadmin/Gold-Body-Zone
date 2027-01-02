@@ -1323,8 +1323,8 @@ async function buildCategoryRoundHeat(tx, competition, round, body) {
     if (!Number.isInteger(parsed) || parsed < 1) {
       throw new HttpError(400, 'Picks per judge must be a whole number of 1 or more.');
     }
-    if (parsed >= participantIds.length) {
-      throw new HttpError(400, `Picks per judge must be between 1 and ${Math.max(1, participantIds.length - 1)}.`);
+    if (parsed > participantIds.length) {
+      throw new HttpError(400, `Picks per judge must be between 1 and ${participantIds.length}.`);
     }
     return {
       categoryId,
