@@ -153,6 +153,31 @@ function ResultCard({ entry, defaultExpanded, onOpenModal }) {
             <p className="px-5 py-6 text-center text-xs text-zinc-400">
               Waiting for judges&apos; votes
             </p>
+          ) : entry.round === 3 && Array.isArray(entry.liveResults) ? (
+            <div className="divide-y divide-white/[0.06]">
+              {entry.liveResults.map((tr) => (
+                <div key={tr.title} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm sm:px-5">
+                  <div className="min-w-0">
+                    <span className="font-semibold text-white">{tr.title}</span>
+                    {tr.resolvedNote && (
+                      <p className="mt-0.5 text-[11px] text-amber-300">{tr.resolvedNote}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {tr.isTied ? (
+                      <AdminStatusBadge tone="amber">Tie</AdminStatusBadge>
+                    ) : tr.winnerParticipant ? (
+                      <span className="text-xs font-semibold text-emerald-300 tabular-nums">
+                        #{tr.winnerParticipant.trunkNumber} {tr.winnerParticipant.participantName}
+                        {' '}({tr.votes?.find((v) => v.registrationId === tr.winnerId)?.votes ?? 0} votes)
+                      </span>
+                    ) : (
+                      <span className="text-xs text-zinc-500">No winner</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : rows.length === 0 ? (
             <p className="px-5 py-6 text-center text-xs text-zinc-400">
               No results recorded.

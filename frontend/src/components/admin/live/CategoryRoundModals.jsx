@@ -2,11 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
   ArrowLeftRight,
+  ArrowUp,
   Crown,
   ListOrdered,
   Play,
+  Plus,
   RotateCcw,
   Square,
   Swords,
@@ -22,6 +25,18 @@ import {
   AdminStatusBadge,
 } from '../AdminUi.jsx';
 import { Z_INDEX } from '../../../constants/zIndex.js';
+
+const PLACING_PRESETS = [
+  'Category Winner',
+  'Overall Champion',
+  'First Runner-Up',
+  'Second Runner-Up',
+];
+
+const AWARD_PRESETS = [
+  'Best Poser',
+  'Most Improved Body Builder',
+];
 
 const ROUND_META = {
   1: { key: 'ELIMINATION', title: 'Elimination round', icon: Vote },
@@ -360,10 +375,38 @@ function RoundModal({
   const [pendingAction, setPendingAction] = useState(null);
   const [preSelectedIds, setPreSelectedIds] = useState(() => new Set());
   const [preManualChanged, setPreManualChanged] = useState(false);
-  const [titleLabel, setTitleLabel] = useState('Category Winner');
+  const [selectedTitles, setSelectedTitles] = useState(['Category Winner']);
+  const [customTitleInput, setCustomTitleInput] = useState('');
+  const [customIsPlacing, setCustomIsPlacing] = useState(false);
+  const [showCustomInput, setShowCustomInput] = useState(false);
   const [activeTitleTab, setActiveTitleTab] = useState(0);
   const [confirmState, setConfirmState] = useState(null);
   const [savingSelection, setSavingSelection] = useState(false);
+
+  const togglePresetTitle = (title) => {
+    setSelectedTitles((prev) =>
+      prev.includes(title) ? prev.filter((t) => t !== title) : [...prev, title]
+    );
+  };
+
+  const addCustomTitle = () => {
+    const clean = customTitleInput.trim().replace(/\s+/g, ' ');
+    if (!clean) return;
+    setSelectedTitles((prev) => (prev.some((t) => t.toLowerCase() === clean.toLowerCase()) ? prev : [...prev, clean]));
+    setCustomTitleInput('');
+    setCustomIsPlacing(false);
+    setShowCustomInput(false);
+  };
+
+  const moveTitle = (idx, dir) => {
+    setSelectedTitles((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return next;
+    });
+  };
 
   // Reset local draft when switching viewed elimination heat
   useEffect(() => {
@@ -401,8 +444,8 @@ function RoundModal({
     startDisabledReason = 'No verified participants with trunk numbers.';
   } else if (round === 1 && !limitValid) {
     startDisabledReason = `Enter a whole number between 1 and ${maxSelect}.`;
-  } else if (round === 3 && !titleLabel.trim()) {
-    startDisabledReason = 'Enter a title name before starting.';
+  } else if (round === 3 && selectedTitles.length === 0) {
+    startDisabledReason = 'Select at least 1 title before starting.';
   }
 
   let reopenDisabledReason = '';
@@ -601,7 +644,7 @@ function RoundModal({
       body.participantSource = participantSource;
     }
     if (round === 3) {
-      body.titles = [titleLabel.trim() || 'Category Winner'];
+      body.titles = selectedTitles.length > 0 ? selectedTitles : ['Category Winner'];
       if (rankedPool.length > 0 && finalistCount.trim() !== '' && finalistsValid) {
         body.finalistCount = parsedFinalists;
       }
@@ -808,32 +851,133 @@ function RoundModal({
                 </div>
               )}
               {!currentHeat && round === 3 && (
-                <div className="flex flex-wrap items-center gap-3">
-                  <label className="inline-flex items-center gap-2 text-xs text-zinc-300">
-                    <span>Title</span>
-                    <input
-                      type="text"
-                      maxLength={80}
-                      value={titleLabel}
-                      onChange={(e) => setTitleLabel(e.target.value)}
-                      placeholder="Category Winner"
-                      className="h-10 w-56 rounded-lg border border-white/15 bg-[#222222] px-3 text-sm text-white placeholder:text-zinc-500 focus:border-[#F15A24] focus:outline-none"
-                    />
-                  </label>
-                  {rankedPool.length > 0 && (
-                    <label className="inline-flex items-center gap-2 text-xs text-zinc-300">
-                      <span>Finalists</span>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        value={finalistCount}
-                        onChange={(e) => setFinalistCount(e.target.value.replace(/\D+/g, ''))}
-                        onFocus={(e) => e.target.select()}
-                        onClick={(e) => e.target.select()}
-                        className="h-10 w-16 rounded-lg border border-white/15 bg-[#222222] px-2 text-center text-sm font-semibold text-white tabular-nums focus:border-[#F15A24] focus:outline-none"
-                      />
-                    </label>
+                <div className="w-full space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zinc-200">Titles for this round</span>
+                    {rankedPool.length > 0 && (
+                      <label className="inline-flex items-center gap-2 text-xs text-zinc-300">
+                        <span>Finalists</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          value={finalistCount}
+                          onChange={(e) => setFinalistCount(e.target.value.replace(/\D+/g, ''))}
+                          onFocus={(e) => e.target.select()}
+                          onClick={(e) => e.target.select()}
+                          className="h-9 w-14 rounded-lg border border-white/15 bg-[#222222] px-2 text-center text-sm font-semibold text-white tabular-nums focus:border-[#F15A24] focus:outline-none"
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  {/* Placings group */}
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-zinc-400">Placings (one athlete holds at most one)</p>
+                    <div className="flex flex-wrap gap-2">
+                      {PLACING_PRESETS.map((t) => {
+                        const on = selectedTitles.includes(t);
+                        return (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => togglePresetTitle(t)}
+                            className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                              on
+                                ? 'border-[#F15A24] bg-[#F15A24]/15 text-[#fb784b]'
+                                : 'border-white/15 bg-[#222222] text-zinc-300 hover:text-white'
+                            }`}
+                          >
+                            {t}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Awards group */}
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-zinc-400">Awards (can overlap with placings and other awards)</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {AWARD_PRESETS.map((t) => {
+                        const on = selectedTitles.includes(t);
+                        return (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => togglePresetTitle(t)}
+                            className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                              on
+                                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                                : 'border-white/15 bg-[#222222] text-zinc-300 hover:text-white'
+                            }`}
+                          >
+                            {t}
+                          </button>
+                        );
+                      })}
+                      {!showCustomInput ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowCustomInput(true)}
+                          className="inline-flex items-center gap-1 rounded-full border border-dashed border-white/25 px-3 py-1 text-xs font-medium text-zinc-300 hover:border-[#F15A24] hover:text-white"
+                        >
+                          <Plus className="size-3" aria-hidden="true" /> Custom title
+                        </button>
+                      ) : (
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            maxLength={80}
+                            value={customTitleInput}
+                            onChange={(e) => setCustomTitleInput(e.target.value)}
+                            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addCustomTitle())}
+                            placeholder="e.g. Best Symmetry"
+                            className="h-8 w-44 rounded-lg border border-white/15 bg-[#222222] px-2.5 text-xs text-white focus:border-[#F15A24] focus:outline-none"
+                            autoFocus
+                          />
+                          <label className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                            <input
+                              type="checkbox"
+                              checked={customIsPlacing}
+                              onChange={(e) => setCustomIsPlacing(e.target.checked)}
+                              className="accent-[#F15A24]"
+                            />
+                            Placing title
+                          </label>
+                          <button type="button" onClick={addCustomTitle} className="rounded-lg bg-[#F15A24] px-2.5 py-1 text-xs font-semibold text-white">Add</button>
+                          <button type="button" onClick={() => setShowCustomInput(false)} className="text-xs text-zinc-400 hover:text-white">Cancel</button>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Selected order list */}
+                  {selectedTitles.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <span className="text-[11px] text-zinc-400">Order:</span>
+                      {selectedTitles.map((t, idx) => (
+                        <span key={t} className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#1d1d1d] px-2 py-1 text-xs text-white">
+                          <span>{idx + 1}. {t}</span>
+                          <button type="button" disabled={idx === 0} onClick={() => moveTitle(idx, -1)} aria-label={`Move ${t} up`} className="text-zinc-400 hover:text-white disabled:opacity-30">
+                            <ArrowUp className="size-3" />
+                          </button>
+                          <button type="button" disabled={idx === selectedTitles.length - 1} onClick={() => moveTitle(idx, 1)} aria-label={`Move ${t} down`} className="text-zinc-400 hover:text-white disabled:opacity-30">
+                            <ArrowDown className="size-3" />
+                          </button>
+                          <button type="button" onClick={() => togglePresetTitle(t)} aria-label={`Remove ${t}`} className="text-zinc-500 hover:text-red-300">
+                            <X className="size-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {nextRoundParticipants.length === 1 && (
+                    <p className="flex items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-200">
+                      <AlertTriangle className="size-4 shrink-0 text-amber-400" aria-hidden="true" />
+                      Only 1 athlete. They will win every title automatically.
+                    </p>
                   )}
                 </div>
               )}
@@ -941,22 +1085,31 @@ function RoundModal({
               )}
             </div>
           )}
-          {round === 3 && titleResults.length > 1 && (
-            <div className="flex flex-wrap gap-2">
-              {titleResults.map((tr, idx) => (
-                <button
-                  key={tr.title}
-                  type="button"
-                  onClick={() => setActiveTitleTab(idx)}
-                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                    idx === activeTitleTab
-                      ? 'border-[#F15A24] bg-[#F15A24]/15 text-[#fb784b]'
-                      : 'border-white/10 bg-[#222222] text-zinc-300 hover:text-white'
-                  }`}
-                >
-                  {tr.title}
-                </button>
-              ))}
+          {round === 3 && titleResults.length > 0 && (
+            <div className="space-y-2">
+              {titleResults.length > 1 && (
+                <div className="flex flex-wrap gap-2">
+                  {titleResults.map((tr, idx) => (
+                    <button
+                      key={tr.title}
+                      type="button"
+                      onClick={() => setActiveTitleTab(idx)}
+                      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                        idx === activeTitleTab
+                          ? 'border-[#F15A24] bg-[#F15A24]/15 text-[#fb784b]'
+                          : 'border-white/10 bg-[#222222] text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      {tr.title}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {selectedTitleResult?.resolvedNote && (
+                <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  {selectedTitleResult.resolvedNote}
+                </p>
+              )}
             </div>
           )}
         </div>

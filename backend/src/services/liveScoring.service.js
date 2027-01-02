@@ -38,6 +38,29 @@ export const STANDARD_TITLES = [
   'Second Runner-Up',
 ];
 
+export const PLACING_TITLES = [
+  'Category Winner',
+  'Overall Champion',
+  'First Runner-Up',
+  'Second Runner-Up',
+];
+
+export const AWARD_TITLES = [
+  'Best Poser',
+  'Most Improved Body Builder',
+];
+
+export function isPlacingTitle(title) {
+  const norm = String(title || '').trim().toLowerCase();
+  return PLACING_TITLES.some((t) => t.toLowerCase() === norm);
+}
+
+export function placingOrderIndex(title) {
+  const norm = String(title || '').trim().toLowerCase();
+  const idx = PLACING_TITLES.findIndex((t) => t.toLowerCase() === norm);
+  return idx === -1 ? 999 : idx;
+}
+
 const ELIGIBLE_REGISTRATION_WHERE = CONFIRMED_PAID_WHERE;
 
 const VERIFIED_ELIGIBLE_WHERE = {
@@ -498,10 +521,21 @@ export function computeRound2Results(rootHeat, heats, participantsById, orderedI
  * ROUND 3 results: votes per title.
  */
 export function computeRound3Results(heat, participantsById, heats = [heat], voteOverrides = {}) {
-  const titles = Array.isArray(heat.titles) ? heat.titles : [];
+  const rawTitles = Array.isArray(heat.titles) ? heat.titles : [];
+  // Decide placing titles first in priority order, then award titles (awards can overlap).
+  const titles = [...rawTitles].sort((a, b) => {
+    const ap = isPlacingTitle(a) ? 0 : 1;
+    const bp = isPlacingTitle(b) ? 0 : 1;
+    if (ap !== bp) return ap - bp;
+    if (ap === 0) return placingOrderIndex(a) - placingOrderIndex(b);
+    return 0;
+  });
   const subs = heat.submissions || [];
   const closedTiebreaks = heat.id ? closedTiebreaksFor(heat, heats) : [];
+  const takenPlacingWinnerById = new Map(); // registrationId -> higher placing title name
+
   return titles.map((title) => {
+    const isPlacing = isPlacingTitle(title);
     const counts = new Map();
     const judgesByReg = new Map();
     subs.forEach((s) => {
@@ -521,8 +555,37 @@ export function computeRound3Results(heat, participantsById, heats = [heat], vot
         participant: participantsById.get(registrationId) || null,
       }))
       .sort((a, b) => b.votes - a.votes || compareTrunk(a.participant, b.participant));
-    const top = votes[0]?.votes || 0;
-    let leaders = votes.filter((v) => v.votes === top && top > 0);
+
+    const rawOverrides = asObject(voteOverrides);
+    const titleOverride = rawOverrides[title] && typeof rawOverrides[title] === 'object' && !Array.isArray(rawOverrides[title])
+      ? rawOverrides[title]
+      : null;
+    const override = titleOverride || (Object.values(rawOverrides).some((v) => typeof v === 'number' || typeof v === 'string') ? rawOverrides : {});
+    if (Object.keys(override).length) {
+      votes = asIdArray(heat.participantIds).map((registrationId) => ({
+        registrationId,
+        votes: Object.hasOwn(override, registrationId) ? Number(override[registrationId]) : counts.get(registrationId) || 0,
+        judgeVotes: counts.get(registrationId) || 0,
+        votedByJudgeIds: judgesByReg.get(registrationId) || [],
+        participant: participantsById.get(registrationId) || null,
+      })).sort((a, b) => b.votes - a.votes || compareTrunk(a.participant, b.participant));
+    }
+
+    // For placing titles, exclude athletes who already won a higher placing
+    let resolvedNote = null;
+    let eligibleVotes = votes;
+    if (isPlacing && takenPlacingWinnerById.size > 0) {
+      const topRaw = votes[0];
+      if (topRaw && topRaw.votes > 0 && takenPlacingWinnerById.has(topRaw.registrationId)) {
+        const higherTitle = takenPlacingWinnerById.get(topRaw.registrationId);
+        const trunk = topRaw.participant?.trunkNumber != null ? `#${topRaw.participant.trunkNumber}` : (topRaw.participant?.participantName || 'Athlete');
+        resolvedNote = `${trunk} won ${higherTitle}, so ${title} goes to the next highest.`;
+      }
+      eligibleVotes = votes.filter((v) => !takenPlacingWinnerById.has(v.registrationId));
+    }
+
+    const top = eligibleVotes[0]?.votes || 0;
+    let leaders = eligibleVotes.filter((v) => v.votes === top && top > 0);
     const tiebreaks = [];
     closedTiebreaks
       .filter((tb) => (Array.isArray(tb.titles) ? tb.titles : []).some((value) => value.toLowerCase() === title.toLowerCase()))
@@ -549,25 +612,16 @@ export function computeRound3Results(heat, participantsById, heats = [heat], vot
         leaders = rows.filter((row) => row.votes === maxVotes && maxVotes > 0);
         tiebreaks.push({ heatId: tb.id, votes: rows });
       });
-    const rawOverrides = asObject(voteOverrides);
-    const titleOverride = rawOverrides[title] && typeof rawOverrides[title] === 'object' && !Array.isArray(rawOverrides[title])
-      ? rawOverrides[title]
-      : null;
-    const override = titleOverride || (Object.values(rawOverrides).some((v) => typeof v === 'number' || typeof v === 'string') ? rawOverrides : {});
-    if (Object.keys(override).length) {
-      votes = asIdArray(heat.participantIds).map((registrationId) => ({
-        registrationId,
-        votes: Object.hasOwn(override, registrationId) ? Number(override[registrationId]) : counts.get(registrationId) || 0,
-        judgeVotes: counts.get(registrationId) || 0,
-        votedByJudgeIds: judgesByReg.get(registrationId) || [],
-        participant: participantsById.get(registrationId) || null,
-      })).sort((a, b) => b.votes - a.votes || compareTrunk(a.participant, b.participant));
-      const max = votes[0]?.votes || 0;
-      leaders = votes.filter((vote) => vote.votes === max && max > 0);
-    }
+
     const winnerId = leaders.length === 1 ? leaders[0].registrationId : null;
+    if (isPlacing && winnerId) {
+      takenPlacingWinnerById.set(winnerId, title);
+    }
+
     return {
       title,
+      isPlacing,
+      resolvedNote,
       votes,
       winnerId,
       winnerParticipant: winnerId ? participantsById.get(winnerId) || null : null,
@@ -2208,22 +2262,22 @@ export function validateSubmissionPayload(heat, payload) {
   const titles = Array.isArray(heat.titles) ? heat.titles : [];
   const chosen = asObject(body.titles);
   const clean = {};
-  const usedRegs = new Set();
-  const requiredCount = Math.min(titles.length, allowed.size);
+  const usedPlacingRegs = new Set();
   for (const title of titles) {
     const regId = chosen[title];
-    if (typeof regId !== 'string' || !regId) continue;
+    if (typeof regId !== 'string' || !regId) {
+      throw new HttpError(400, `Pick 1 athlete for "${title}" before submitting.`);
+    }
     if (!allowed.has(regId)) {
       throw new HttpError(400, `Invalid trunk number chosen for "${title}".`);
     }
-    if (usedRegs.has(regId)) {
-      throw new HttpError(400, 'Each participant can only receive one title on your sheet.');
+    if (isPlacingTitle(title)) {
+      if (usedPlacingRegs.has(regId)) {
+        throw new HttpError(400, 'Each athlete can hold only one placing title.');
+      }
+      usedPlacingRegs.add(regId);
     }
-    usedRegs.add(regId);
     clean[title] = regId;
-  }
-  if (Object.keys(clean).length < requiredCount) {
-    throw new HttpError(400, `Assign ${requiredCount === titles.length ? 'every title' : `${requiredCount} titles`} to different trunk numbers before submitting.`);
   }
   return { titles: clean };
 }
