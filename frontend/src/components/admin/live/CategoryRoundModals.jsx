@@ -25,6 +25,7 @@ import {
   AdminStatusBadge,
 } from '../AdminUi.jsx';
 import { Z_INDEX } from '../../../constants/zIndex.js';
+import { acquireBodyScrollLock } from '../../../lib/bodyScrollLock.js';
 
 const PLACING_PRESETS = [
   'Category Winner',
@@ -184,8 +185,7 @@ function SharedPortalModal({ title, subtitle, badge = null, onClose, children, f
   onCloseRef.current = onClose;
 
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseLock = acquireBodyScrollLock();
     // Focus close button only once when modal mounts so polling never steals input focus
     closeRef.current?.focus();
     const onKey = (e) => {
@@ -193,7 +193,7 @@ function SharedPortalModal({ title, subtitle, badge = null, onClose, children, f
     };
     document.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseLock();
       document.removeEventListener('keydown', onKey);
     };
   }, []);
@@ -209,7 +209,7 @@ function SharedPortalModal({ title, subtitle, badge = null, onClose, children, f
       }}
     >
       <div
-        className={`relative ${Z_INDEX.MODAL} flex h-full w-full flex-col overflow-hidden bg-[#171717] text-white shadow-2xl md:h-[88vh] md:max-h-[900px] md:w-[1160px] md:max-w-[94vw] md:rounded-2xl md:border md:border-white/10`}
+        className={`relative ${Z_INDEX.MODAL} flex h-[100dvh] w-full flex-col overflow-hidden bg-[#171717] text-white shadow-2xl md:h-[88dvh] md:max-h-[900px] md:w-[1160px] md:max-w-[94vw] md:rounded-2xl md:border md:border-white/10`}
       >
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-white/10 px-5 py-4 md:px-6">
           <div className="min-w-0">
@@ -1371,7 +1371,7 @@ function RoundModal({
         </div>
 
         {/* Scrollable matrix table area */}
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
           {rows.length === 0 ? (
             <div className="p-6">
               <AdminEmptyState
@@ -1714,8 +1714,8 @@ function RoundModal({
           className={`fixed inset-0 ${Z_INDEX.NESTED_MODAL_OVERLAY} flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm`}
           onClick={(e) => { if (e.target === e.currentTarget && !busy) setTbSetupOpen(false); }}
         >
-          <div className={`relative ${Z_INDEX.NESTED_MODAL} flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] text-white shadow-2xl`}>
-            <div className="flex items-start justify-between gap-3 border-b border-white/10 px-5 py-4">
+          <div className={`relative ${Z_INDEX.NESTED_MODAL} flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] text-white shadow-2xl`}>
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-white/10 px-5 py-4">
               <div>
                 <h3 className="font-display text-2xl font-bold tracking-wide text-white uppercase">Tie-break setup</h3>
                 <p className="mt-1 text-xs text-zinc-400">
@@ -1731,13 +1731,13 @@ function RoundModal({
                 <X className="size-4" />
               </button>
             </div>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4 [-webkit-overflow-scrolling:touch]">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs font-medium text-zinc-300">
                   <span>Athletes in tie-break (min 2)</span>
                   <span className="tabular-nums text-amber-300">{tbSelectedIds.size} selected</span>
                 </div>
-                <div className="max-h-60 divide-y divide-white/[0.06] overflow-y-auto rounded-xl border border-white/10 bg-[#121212]">
+                <div className="divide-y divide-white/[0.06] rounded-xl border border-white/10 bg-[#121212]">
                   {rows.map((r) => {
                     const checked = tbSelectedIds.has(r.registrationId);
                     const isClearlyIn = clearlyInSet.has(r.registrationId);
@@ -1846,7 +1846,7 @@ function ParticipantsListModal({ competition, division, onClose, onGoCheckIn }) 
           </AdminButton>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
         {filtered.length === 0 ? (
           <div className="p-6">
             <AdminEmptyState
@@ -2091,7 +2091,7 @@ function ComparisonRoundModal({
             <ArrowLeft className="size-3.5" aria-hidden="true" /> Back to Comparison round
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
           <ComparisonResultsTable compHeat={viewingHistory} judges={judges} />
         </div>
       </SharedPortalModal>
@@ -2138,7 +2138,7 @@ function ComparisonRoundModal({
               Waiting for judges&apos; votes
             </div>
           )}
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="min-h-0 flex-1 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
             <ComparisonResultsTable compHeat={liveComp} judges={judges} />
           </div>
         </SharedPortalModal>
@@ -2215,7 +2215,7 @@ function ComparisonRoundModal({
           />
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto p-5 md:p-6 space-y-6">
+        <div className="min-h-0 flex-1 space-y-6 overflow-auto overscroll-contain p-5 [-webkit-overflow-scrolling:touch] md:p-6">
           <div>
             <p className="mb-2.5 text-xs font-semibold text-zinc-300">Athletes to compare (select 2 to 5)</p>
             {filteredAthletes.length === 0 ? (

@@ -62,8 +62,8 @@ export function CreateJudgeModal({ onClose, onCreated }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
-      <form onSubmit={submit} className="w-full max-w-lg overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/[0.08] p-5">
+      <form onSubmit={submit} className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] p-5">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F15A24]/10 text-[#F15A24]">
               <Gavel className="h-5 w-5" />
@@ -77,7 +77,7 @@ export function CreateJudgeModal({ onClose, onCreated }) {
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="space-y-4 p-5">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 [-webkit-overflow-scrolling:touch]">
           {error && (
             <div className="flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
               <AlertCircle className="h-4 w-4 shrink-0 text-red-400" /> {error}
@@ -149,15 +149,15 @@ function EditJudgeModal({ judge, onClose, onSaved }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
-      <form onSubmit={submit} className="w-full max-w-lg overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/[0.08] p-5">
+      <form onSubmit={submit} className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] p-5">
           <div>
             <h3 className="font-display text-lg font-bold text-white uppercase">Edit Judge</h3>
             <p className="text-xs text-zinc-400">Update this judge’s name, phone, or city.</p>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"><X className="h-5 w-5" /></button>
         </div>
-        <div className="space-y-3 p-5">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-5 [-webkit-overflow-scrolling:touch]">
           {error && <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">{error}</div>}
           <div>
             <label className="mb-1 block text-[11px] font-bold text-zinc-400 uppercase">Full name</label>

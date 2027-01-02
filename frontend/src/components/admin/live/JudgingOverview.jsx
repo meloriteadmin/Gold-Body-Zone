@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { AdminButton, AdminConfirmDialog } from '../AdminUi.jsx';
 import { Z_INDEX } from '../../../constants/zIndex.js';
+import { acquireBodyScrollLock } from '../../../lib/bodyScrollLock.js';
 import { StatusBadge } from '../../common/StatusBadge.jsx';
 import { formatDate } from '../../../utils/formatters.js';
 import { GhostButton } from './liveUi.jsx';
@@ -67,8 +68,7 @@ export function ResetScoringDialog({ isOpen, competitionName, busy, onConfirm, o
   useEffect(() => {
     if (!isOpen) return undefined;
     setTyped('');
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseLock = acquireBodyScrollLock();
     const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 0);
     const onKey = (e) => {
       if (e.key === 'Escape' && !busyRef.current) onCancelRef.current?.();
@@ -76,7 +76,7 @@ export function ResetScoringDialog({ isOpen, competitionName, busy, onConfirm, o
     document.addEventListener('keydown', onKey);
     return () => {
       window.clearTimeout(focusTimer);
-      document.body.style.overflow = prev;
+      releaseLock();
       document.removeEventListener('keydown', onKey);
     };
   }, [isOpen]);

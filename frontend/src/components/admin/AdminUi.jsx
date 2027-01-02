@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Search, X } from 'lucide-react';
 import { Z_INDEX } from '../../constants/zIndex.js';
+import { acquireBodyScrollLock } from '../../lib/bodyScrollLock.js';
 
 export const AdminHeaderContext = createContext({
   setHeaderDescription: () => {},
@@ -247,14 +248,13 @@ export function AdminConfirmDialog({
   useEffect(() => {
     if (!isOpen) return undefined;
     cancelRef.current?.focus();
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseLock = acquireBodyScrollLock();
     const onKey = (e) => {
       if (e.key === 'Escape' && !busyRef.current) onCancelRef.current?.();
     };
     document.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prev;
+      releaseLock();
       document.removeEventListener('keydown', onKey);
     };
   }, [isOpen]);
