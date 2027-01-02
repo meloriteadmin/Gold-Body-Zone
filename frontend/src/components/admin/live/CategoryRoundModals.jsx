@@ -2756,6 +2756,7 @@ export function CategoryRoundButtons({
   onUndoWinner,
   onSaveAdvancements,
   onUnsavedChange = null,
+  winnerTileLabel = 'Category Winner',
   showComparisonTile = false,
   openModal: controlledOpenModal = undefined,
   onOpenModalChange = null,
@@ -2788,7 +2789,7 @@ export function CategoryRoundButtons({
     { id: 1, label: 'Elimination round', icon: Vote, badge: elimBadge },
     { id: 2, label: 'Ranking', icon: ListOrdered, badge: roundBadge(rankHeat) },
     { id: 3, label: 'Title round', icon: Crown, badge: roundBadge(titleHeat) },
-    { id: 'WINNER', label: 'Category Winner', icon: Trophy, badge: winnerBadge },
+    { id: 'WINNER', label: winnerTileLabel, icon: Trophy, badge: winnerBadge },
     { id: 'PARTICIPANTS', label: 'Participants list', icon: Users, badge: { tone: 'grey', label: `${(division?.participants || []).length}` } },
   ];
 

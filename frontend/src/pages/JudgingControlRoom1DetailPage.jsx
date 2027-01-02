@@ -340,6 +340,16 @@ export function JudgingControlRoom1DetailPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
+            <Link
+              to={`/admin/judging/${competitionId}/finals`}
+              className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20"
+            >
+              <Trophy className="size-3.5 text-amber-300" aria-hidden="true" />
+              <span>All Category Winners</span>
+              <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-bold text-amber-100 tabular-nums">
+                {dash?.finals?.confirmedCategoryWinnersCount ?? 0} / {dash?.finals?.totalCategoriesCount ?? (dash?.categories?.length || 0)} confirmed
+              </span>
+            </Link>
             <GhostButton onClick={() => load()} disabled={loading} className="min-h-10">
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
             </GhostButton>

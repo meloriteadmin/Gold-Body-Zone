@@ -68,6 +68,7 @@ import {
   categoryBoardHandler,
   closeHeatHandler,
   confirmCategoryWinnerHandler,
+  confirmOverallChampionHandler,
   getLiveDashboardHandler,
   listAttendanceCompetitionsHandler,
   listLiveCompetitionsHandler,
@@ -87,6 +88,7 @@ import {
   setAdminVoteTotalsHandler,
   setAdminRankingHandler,
   undoCategoryWinnerHandler,
+  undoOverallChampionHandler,
   unlockJudgeSubmissionHandler,
   updateParticipantHandler,
 } from '../controllers/liveScoring.controller.js';
@@ -287,6 +289,8 @@ router.post('/live/competitions/:id/rounds/:heatId/save-ranking', saveRankingRes
 router.post('/live/competitions/:id/rounds/:heatId/reset-ranking', resetRankingOverridesHandler);
 router.post('/live/competitions/:id/category-winner', confirmCategoryWinnerHandler);
 router.delete('/live/competitions/:id/category-winner/:categoryId', undoCategoryWinnerHandler);
+router.post('/live/competitions/:id/overall-champion', confirmOverallChampionHandler);
+router.delete('/live/competitions/:id/overall-champion', undoOverallChampionHandler);
 router.post('/live/competitions/:id/judges/:judgeId/regenerate-link', regenerateJudgeLinkHandler);
 
 // Participant verification & category board

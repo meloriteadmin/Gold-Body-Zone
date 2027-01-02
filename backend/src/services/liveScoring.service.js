@@ -1247,6 +1247,43 @@ export async function getLiveDashboard(competitionId) {
         finalistIds: round2.finalistIds,
         finalists: round2.finalists,
         overallTitleAwards,
+        overallChampion: (() => {
+          const oc = asObject(rankingOverrides.__overallChampion);
+          if (!oc?.registrationId) return null;
+          return { ...oc, participant: participantsById.get(oc.registrationId) || null };
+        })(),
+        confirmedCategoryWinnersCount: round1Divisions.filter((d) => !d.groupId && d.categoryWinner?.registrationId).length,
+        totalCategoriesCount: competition.categories.length,
+        division: {
+          divisionKey: 'FINALS',
+          categoryId: null,
+          groupId: null,
+          categoryName: 'Finals',
+          groupName: null,
+          status: finalsRounds.some((r) => r.status === 'OPEN') ? 'IN_PROGRESS' : finalsRounds.length ? 'RESULTS_READY' : 'NOT_STARTED',
+          rounds: finalsRounds,
+          eliminationHistory: finalsRounds.filter((r) => r.round === 1),
+          comparisons: [],
+          categoryWinner: (() => {
+            const oc = asObject(rankingOverrides.__overallChampion);
+            if (!oc?.registrationId) return null;
+            return { ...oc, participant: participantsById.get(oc.registrationId) || null };
+          })(),
+          participants: round1Divisions
+            .filter((d) => !d.groupId && d.categoryWinner?.registrationId)
+            .map((d) => {
+              const reg = registrations.find((r) => r.id === d.categoryWinner.registrationId);
+              if (!reg) return null;
+              return {
+                ...participantView(reg, categoriesById),
+                isVerified: hasVerifiedAttendance(reg) && reg.trunkNumber != null,
+                verifiedAt: toIso(reg.verifiedAt),
+                sourceCategoryName: d.categoryName,
+              };
+            })
+            .filter(Boolean)
+            .sort(compareTrunk),
+        },
       },
       titleAwards,
       overallTitleAwards,
@@ -1592,7 +1629,10 @@ async function resolveFinalsParticipants(tx, competition, body = {}) {
     if (latestWithAdv) {
       ids = asIdArray(advancements[latestWithAdv.id]);
     } else {
-      ids = allQualifierIds(state.round1Qualifiers);
+      // Prioritize confirmed Category Winners from __categoryWinners
+      const cwMap = asObject(asObject(state.rankingOverrides).__categoryWinners);
+      const confirmedIds = [...new Set(Object.values(cwMap).map((w) => w?.registrationId).filter((v) => typeof v === 'string' && v))];
+      ids = confirmedIds.length > 0 ? confirmedIds : allQualifierIds(state.round1Qualifiers);
     }
   }
   if (ids.length === 0) {
@@ -2332,6 +2372,100 @@ export async function confirmCategoryWinner(competitionId, body = {}, admin = nu
   });
 }
 
+export async function confirmOverallChampion(competitionId, body = {}, admin = null) {
+  const adminId = typeof admin === 'string' ? admin : admin?.id || null;
+  const adminObj = typeof admin === 'object' && admin ? admin : { id: adminId };
+  return withMigrationHint(async () => {
+    const prisma = getPrismaClient();
+    const registrationId = typeof body.registrationId === 'string' ? body.registrationId : '';
+    const sourceHeatId = typeof body.sourceHeatId === 'string' ? body.sourceHeatId : null;
+    const sourceSavedAt = typeof body.sourceSavedAt === 'string' ? body.sourceSavedAt : null;
+    const sourceOrderHash = typeof body.sourceOrderHash === 'string' ? body.sourceOrderHash : null;
+
+    if (!registrationId) {
+      throw new HttpError(400, 'Choose an athlete to confirm as Overall Champion.');
+    }
+
+    return prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`live:${competitionId}`}))`;
+      const reg = await tx.registration.findFirst({
+        where: { id: registrationId, competitionId },
+        select: { id: true, participantName: true, trunkNumber: true },
+      });
+      if (!reg) throw new HttpError(404, 'Selected athlete was not found in this competition.');
+
+      const state = await getOrCreateState(tx, competitionId);
+      const previous = asObject(state.rankingOverrides);
+      const prevChamp = previous.__overallChampion || null;
+      const confirmedAt = new Date().toISOString();
+      const entry = {
+        registrationId,
+        confirmedAt,
+        adminId,
+        sourceHeatId,
+        sourceSavedAt,
+        sourceOrderHash,
+      };
+      await tx.liveCompetitionState.update({
+        where: { id: state.id },
+        data: {
+          rankingOverrides: { ...previous, __overallChampion: entry },
+          decisionLog: [
+            ...(Array.isArray(state.decisionLog) ? state.decisionLog : []),
+            { at: confirmedAt, adminId, action: 'OVERALL_CHAMPION_CONFIRMED', before: prevChamp, after: entry },
+          ],
+        },
+      });
+      await recordLiveHeatAudit(tx, {
+        heatId: sourceHeatId,
+        competitionId,
+        categoryId: null,
+        admin: adminObj,
+        action: 'OVERALL_CHAMPION_CONFIRMED',
+        oldValues: { overallChampion: prevChamp },
+        newValues: { ...entry, trunkNumber: reg.trunkNumber, participantName: reg.participantName },
+      });
+      return { overallChampion: { ...entry, participant: reg } };
+    });
+  });
+}
+
+export async function undoOverallChampion(competitionId, admin = null) {
+  const adminId = typeof admin === 'string' ? admin : admin?.id || null;
+  const adminObj = typeof admin === 'object' && admin ? admin : { id: adminId };
+  return withMigrationHint(async () => {
+    const prisma = getPrismaClient();
+    return prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`live:${competitionId}`}))`;
+      const state = await getOrCreateState(tx, competitionId);
+      const previous = asObject(state.rankingOverrides);
+      const before = previous.__overallChampion || null;
+      const nextOverrides = { ...previous };
+      delete nextOverrides.__overallChampion;
+      await tx.liveCompetitionState.update({
+        where: { id: state.id },
+        data: {
+          rankingOverrides: nextOverrides,
+          decisionLog: [
+            ...(Array.isArray(state.decisionLog) ? state.decisionLog : []),
+            { at: new Date().toISOString(), adminId, action: 'OVERALL_CHAMPION_UNDONE', before, after: null },
+          ],
+        },
+      });
+      await recordLiveHeatAudit(tx, {
+        heatId: before?.sourceHeatId || null,
+        competitionId,
+        categoryId: null,
+        admin: adminObj,
+        action: 'OVERALL_CHAMPION_UNDONE',
+        oldValues: { overallChampion: before },
+        newValues: { undone: true },
+      });
+      return { undone: true };
+    });
+  });
+}
+
 export async function undoCategoryWinner(competitionId, categoryId, groupId = null, admin = null) {
   const adminId = typeof admin === 'string' ? admin : admin?.id || null;
   const adminObj = typeof admin === 'object' && admin ? admin : { id: adminId };
@@ -2617,13 +2751,13 @@ export async function getJudgeScoringState(token) {
       .map((r) => ({ id: r.id, trunkNumber: r.trunkNumber }))
       .sort(compareTrunk);
 
-    let categoryName = null;
+    let categoryName = 'Finals';
     if (openHeat.categoryId) {
       const cat = await prisma.competitionCategory.findUnique({
         where: { id: openHeat.categoryId },
         select: { name: true },
       });
-      categoryName = cat?.name || null;
+      categoryName = cat?.name || 'Finals';
     }
 
     return {

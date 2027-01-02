@@ -17,6 +17,7 @@ import { HistoryPage } from '../pages/HistoryPage.jsx';
 import { JudgingControlRoom1Page } from '../pages/JudgingControlRoom1Page.jsx';
 import { JudgingControlRoom1DetailPage } from '../pages/JudgingControlRoom1DetailPage.jsx';
 import { JudgingControlRoom1CategoryPage } from '../pages/JudgingControlRoom1CategoryPage.jsx';
+import { JudgingControlRoomFinalsPage } from '../pages/JudgingControlRoomFinalsPage.jsx';
 import { JudgingControlRoomCheckInPage } from '../pages/JudgingControlRoomCheckInPage.jsx';
 
 function LegacyJudgeRedirect() {
@@ -95,6 +96,7 @@ export function AppRouter() {
               <Route path="judge" element={<LegacyJudgeRedirect />} />
               <Route path="judging" element={<JudgingControlRoom1Page />} />
               <Route path="judging/:competitionId" element={<JudgingControlRoom1DetailPage />} />
+              <Route path="judging/:competitionId/finals" element={<JudgingControlRoomFinalsPage />} />
               <Route path="judging/:competitionId/check-in" element={<JudgingControlRoomCheckInPage />} />
               <Route path="judging/:competitionId/:categoryId" element={<JudgingControlRoom1CategoryPage />} />
               <Route path="profile" element={<AdminProfilePage />} />

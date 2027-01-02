@@ -741,6 +741,10 @@ export const apiClient = {
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-winner`, { method: 'POST', body: payload }),
   undoCategoryWinner: (competitionId, categoryId, groupId = null) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-winner/${encodeURIComponent(categoryId)}${groupId ? `?groupId=${encodeURIComponent(groupId)}` : ''}`, { method: 'DELETE' }),
+  confirmOverallChampion: (competitionId, payload) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/overall-champion`, { method: 'POST', body: payload }),
+  undoOverallChampion: (competitionId) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/overall-champion`, { method: 'DELETE' }),
   setLiveTitleAwards: (competitionId, awards) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/titles`, {
       method: 'PUT',
