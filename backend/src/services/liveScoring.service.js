@@ -390,19 +390,23 @@ export function advancingIds(root, heats, participantsById, savedAdvancements = 
 /**
  * ROUND 1 results for one main heat (+ its closed tie-breaks).
  */
-export function computeRound1Results(rootHeat, heats, participantsById, voteOverrides = {}) {
+export function computeRound1Results(rootHeat, heats, participantsById, voteOverrides = {}, orderedIds = []) {
   const ids = asIdArray(rootHeat.participantIds);
   const subs = rootHeat.submissions || [];
+  const overridesObj = asObject(voteOverrides);
   const rows = ids.map((id) => {
     const marks = subs.filter((s) => asIdArray(asObject(s.payload).selected).includes(id));
+    const hasOverride = Object.hasOwn(overridesObj, id);
     return {
       registrationId: id,
-      votes: Object.hasOwn(asObject(voteOverrides), id) ? Number(voteOverrides[id]) : marks.length,
+      votes: hasOverride ? Number(overridesObj[id]) : marks.length,
       judgeVotes: marks.length,
+      voteCorrected: hasOverride && Number(overridesObj[id]) !== marks.length,
       votedByJudgeIds: marks.map((s) => s.judgeId),
       tiebreaks: [],
       eliminated: false,
       eliminatedInHeatId: null,
+      manualOrder: false,
       participant: participantsById.get(id) || null,
     };
   });
@@ -412,18 +416,36 @@ export function computeRound1Results(rootHeat, heats, participantsById, voteOver
   tiebreaks.forEach((tb, level) => {
     const tbIds = asIdArray(tb.participantIds);
     const tbSubs = tb.submissions || [];
+    const isRankingTb = String(tb.label || '').includes('Tie-break (Ranking)');
     const counts = new Map(
-      tbIds.map((id) => [
-        id,
-        tbSubs.filter((s) => asIdArray(asObject(s.payload).selected).includes(id)).length,
-      ])
+      tbIds.map((id) => {
+        if (isRankingTb) {
+          let pts = 0;
+          tbSubs.forEach((s) => {
+            const rank = Number(asObject(asObject(s.payload).ranks)[id]);
+            if (Number.isInteger(rank)) pts += rank;
+          });
+          return [id, pts];
+        }
+        return [
+          id,
+          tbSubs.filter((s) => asIdArray(asObject(s.payload).selected).includes(id)).length,
+        ];
+      })
     );
     const max = Math.max(0, ...counts.values());
     tbIds.forEach((id) => {
       const row = rowById.get(id);
       if (!row) return;
       row.tiebreaks[level] = counts.get(id) || 0;
-      if (!String(tb.label || '').includes('Admin comparison') && (!/Stage [123]\b/.test(String(rootHeat.label || '')) || round1Stage(rootHeat) === 3) && !row.eliminated && (counts.get(id) || 0) < max) {
+      // Reorder inside the tied group without pushing losers below lower-vote athletes outside the tie-break.
+      if (
+        !String(tb.label || '').includes('Admin comparison')
+        && !String(tb.label || '').includes('Tie-break (')
+        && (!/Stage [123]\b/.test(String(rootHeat.label || '')) || round1Stage(rootHeat) === 3)
+        && !row.eliminated
+        && (counts.get(id) || 0) < max
+      ) {
         row.eliminated = true;
         row.eliminatedInHeatId = tb.id;
       }
@@ -439,11 +461,52 @@ export function computeRound1Results(rootHeat, heats, participantsById, voteOver
   });
 
   const tieGroups = assignPositions(rows, 'votes', 'desc');
+  // Annotate honest position ranges for tied groups (e.g. "1–12", "13–23")
+  for (const g of tieGroups) {
+    const start = g.position;
+    const end = g.position + g.registrationIds.length - 1;
+    const rangeLabel = end > start ? `${start}–${end}` : String(start);
+    for (const id of g.registrationIds) {
+      const row = rowById.get(id);
+      if (row) {
+        row.positionRange = rangeLabel;
+        row.tieGroupSize = g.registrationIds.length;
+        row.tieGroupStart = start;
+        row.tieGroupEnd = end;
+      }
+    }
+  }
+  for (const row of rows) {
+    if (!row.positionRange) {
+      row.positionRange = String(row.position);
+      row.tieGroupSize = 1;
+      row.tieGroupStart = row.position;
+      row.tieGroupEnd = row.position;
+    }
+  }
+
+  // Apply manual admin order override if valid
+  const manualOrder = asIdArray(orderedIds);
+  const adminOrdered = manualOrder.length === rows.length && rows.every((row) => manualOrder.includes(row.registrationId));
+  if (adminOrdered) {
+    rows.sort((a, b) => manualOrder.indexOf(a.registrationId) - manualOrder.indexOf(b.registrationId));
+    rows.forEach((row, index) => {
+      row.position = index + 1;
+      row.positionRange = String(index + 1);
+      row.isTied = false;
+      row.manualOrder = true;
+      row.tieGroupSize = 1;
+      row.tieGroupStart = index + 1;
+      row.tieGroupEnd = index + 1;
+    });
+  }
+
   const leaders = rows.filter((r) => r.position === 1).map((r) => r.registrationId);
 
   return {
     rows,
-    tieGroups,
+    tieGroups: adminOrdered ? [] : tieGroups,
+    adminOrdered,
     judgesSubmitted: subs.length,
     tiebreakHeatIds: tiebreaks.map((t) => t.id),
     suggestedQualifierIds: leaders.length === 1 ? leaders : [],
@@ -884,21 +947,55 @@ export async function getLiveDashboard(competitionId) {
     const buildRoundEntry = (root, idx, eliminationNumber = null) => {
       const isClosed = root.status === LIVE_HEAT_STATUS.CLOSED;
       let liveResults = null;
-      if (root.round === 1) liveResults = computeRound1Results(root, heats, participantsById, asObject(voteOverrides[root.id]));
+      if (root.round === 1) liveResults = computeRound1Results(root, heats, participantsById, asObject(voteOverrides[root.id]), asIdArray(rankingOverrides[root.id]));
       else if (root.round === 2) liveResults = computeRound2Results(root, heats, participantsById, asIdArray(rankingOverrides[root.id]));
       else liveResults = computeRound3Results(root, participantsById, heats, asObject(voteOverrides[root.id]));
       const results = isClosed ? liveResults : null;
       const submittedJudgeIds = (root.submissions || []).map((s) => s.judgeId);
       const childTiebreaks = heats
         .filter((h) => h.parentHeatId === root.id && h.status !== LIVE_HEAT_STATUS.CANCELLED)
-        .map((h) => ({
-          id: h.id,
-          label: h.label,
-          status: h.status,
-          participantIds: asIdArray(h.participantIds),
-          submittedCount: (h.submissions || []).length,
-          totalJudges: panel.length,
-        }));
+        .map((h) => {
+          const tbIds = asIdArray(h.participantIds);
+          const tbSubs = h.submissions || [];
+          const labelStr = String(h.label || '');
+          const tiebreakType = labelStr.includes('Tie-break (Ranking)')
+            ? 'RANKING'
+            : labelStr.includes('Tie-break (Single winner)')
+              ? 'SINGLE'
+              : 'SELECTION';
+          const scored = tbIds
+            .map((id) => {
+              let val = 0;
+              if (tiebreakType === 'RANKING') {
+                tbSubs.forEach((s) => {
+                  const r = Number(asObject(asObject(s.payload).ranks)[id]);
+                  if (Number.isInteger(r)) val += r;
+                });
+              } else {
+                val = tbSubs.filter((s) => asIdArray(asObject(s.payload).selected).includes(id)).length;
+              }
+              return { id, trunkNumber: participantsById.get(id)?.trunkNumber ?? null, score: val };
+            })
+            .sort((a, b) => b.score - a.score || (a.trunkNumber ?? 9999) - (b.trunkNumber ?? 9999));
+          const trunkNumbers = scored.map((s) => s.trunkNumber).filter((n) => n != null).sort((a, b) => a - b);
+          const resultSummary = tbSubs.length > 0
+            ? scored.map((s) => `#${s.trunkNumber ?? '?'} (${s.score})`).join(', ')
+            : 'Waiting for judges';
+          return {
+            id: h.id,
+            label: h.label,
+            tiebreakType,
+            status: h.status,
+            target: h.selectionLimit,
+            participantIds: tbIds,
+            trunkNumbers,
+            resultSummary,
+            submittedCount: tbSubs.length,
+            totalJudges: panel.length,
+            openedAt: toIso(h.openedAt),
+            closedAt: toIso(h.closedAt),
+          };
+        });
       return {
         roundNumber: idx + 1,
         ...(eliminationNumber != null ? { eliminationNumber } : {}),
@@ -1643,10 +1740,12 @@ async function buildTiebreakHeat(tx, competition, round, parentHeatId, body) {
   }
 
   const ids = [...new Set(asIdArray(body.participantIds))];
-  if (ids.length < 2) throw new HttpError(400, 'Select at least two participants for a comparison.');
-  const comparison = body.comparison === true;
+  if (ids.length < 2) throw new HttpError(400, 'Select at least two participants for a tie-break.');
+  const comparison = body.comparison === true || body.customTiebreak === true;
+  const rawTbType = String(body.tiebreakType || 'SELECTION').toUpperCase();
+  const tiebreakType = ['SELECTION', 'RANKING', 'SINGLE'].includes(rawTbType) ? rawTbType : 'SELECTION';
   const rootIds = new Set(asIdArray(root.participantIds));
-  if (ids.some((id) => !rootIds.has(id))) throw new HttpError(400, 'Comparison participants must have competed in the original form.');
+  if (ids.some((id) => !rootIds.has(id))) throw new HttpError(400, 'Tie-break participants must have competed in the original form.');
 
   // Verify they are currently tied according to the latest results
   const heats = await tx.liveHeat.findMany({
@@ -1682,15 +1781,21 @@ async function buildTiebreakHeat(tx, competition, round, parentHeatId, body) {
       throw new HttpError(400, 'The selected participants are not tied on the same position. Pick participants from one tie group.');
     }
     if (round === 1) {
-      // Admins may request a re-vote for any true tie, including one that does not
-      // change the cutoff. Otherwise the normal vote order fills the stage quota.
-      const cutoff = Math.min(root.selectionLimit || results.rows.length, results.rows.length);
-      const crossesCutoff = tiedGroup && tiedGroup.position <= cutoff && tiedGroup.position + tiedGroup.registrationIds.length - 1 > cutoff;
-      const requestedLimit = body.selectionLimit == null ? 1 : Number(body.selectionLimit);
-      if (comparison && (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > ids.length)) {
-        throw new HttpError(400, `Choose a whole number from 1 to ${ids.length} for the comparison form.`);
+      if (tiebreakType === 'SINGLE') {
+        tiebreakSelectionLimit = 1;
+      } else if (tiebreakType === 'RANKING') {
+        tiebreakSelectionLimit = null;
+      } else {
+        const cutoff = Math.min(root.selectionLimit || results.rows.length, results.rows.length);
+        const crossesCutoff = tiedGroup && tiedGroup.position <= cutoff && tiedGroup.position + tiedGroup.registrationIds.length - 1 > cutoff;
+        const defaultTieLimit = crossesCutoff ? Math.max(1, cutoff - (tiedGroup.position - 1)) : 1;
+        const hasRequestedLimit = body.selectionLimit !== undefined && body.selectionLimit !== null && body.selectionLimit !== '';
+        const requestedLimit = hasRequestedLimit ? Number(body.selectionLimit) : defaultTieLimit;
+        if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > ids.length) {
+          throw new HttpError(400, `Choose a whole number from 1 to ${ids.length} for the tie-break form.`);
+        }
+        tiebreakSelectionLimit = requestedLimit;
       }
-      tiebreakSelectionLimit = comparison ? requestedLimit : crossesCutoff ? cutoff - (tiedGroup.position - 1) : 1;
     }
   }
 
@@ -1703,7 +1808,10 @@ async function buildTiebreakHeat(tx, competition, round, parentHeatId, body) {
     throw new HttpError(400, 'Every tie-break participant needs a trunk number.');
   }
 
-  let label = comparison ? `${root.label || `Round ${round}`} · Admin comparison` : `${root.label || `Round ${round}`} · Tie-break (pos ${tiedGroup.position})`;
+  const tbTypeLabel = tiebreakType === 'RANKING' ? 'Ranking' : tiebreakType === 'SINGLE' ? 'Single winner' : 'Selection';
+  let label = body.comparison === true
+    ? `${root.label || `Round ${round}`} · Admin comparison`
+    : `${root.label || `Round ${round}`} · Tie-break (${tbTypeLabel})`;
   if (round === 3) {
     label = `${root.label || `Title: ${title || 'Title'}`} · Tie-break`;
   }
@@ -1715,7 +1823,7 @@ async function buildTiebreakHeat(tx, competition, round, parentHeatId, body) {
     isTiebreak: true,
     heatType: 'TIEBREAK',
     label,
-    selectionLimit: round === 1 ? Math.min(tiebreakSelectionLimit, regs.length) : null,
+    selectionLimit: round === 1 && tiebreakSelectionLimit != null ? Math.min(tiebreakSelectionLimit, regs.length) : null,
     participantIds: regs.map((r) => r.id),
     titles: round === 3 && title ? [title] : [],
   };
@@ -2014,15 +2122,18 @@ export async function setCategoryPlacements(competitionId, body = {}, adminId = 
   });
 }
 
-export async function setAdminVoteTotals(competitionId, body = {}, adminId = null) {
+export async function setAdminVoteTotals(competitionId, body = {}, admin = null) {
+  const adminId = typeof admin === 'string' ? admin : admin?.id || null;
+  const adminObj = typeof admin === 'object' && admin ? admin : { id: adminId };
   return withMigrationHint(async () => {
     const prisma = getPrismaClient();
     return prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`live:${competitionId}`}))`;
-      await assertNoOpenHeat(tx, competitionId);
+      await assertNoOpenHeat(tx);
       const heat = await tx.liveHeat.findUnique({ where: { id: body.heatId } });
       if (!heat || heat.competitionId !== competitionId || ![1, 3].includes(heat.round) || heat.isTiebreak || heat.status !== LIVE_HEAT_STATUS.CLOSED) throw new HttpError(400, 'Close a Round 1 or title form before adjusting vote totals.');
-      const note = String(body.reason || '').trim() || 'Admin adjustment';
+      const note = String(body.reason || '').trim();
+      if (!note) throw new HttpError(400, 'Enter a short reason for correcting votes.');
       if (note.length > 200) throw new HttpError(400, 'Adjustment note must be 200 characters or fewer.');
       const totals = asObject(body.totals);
       const ids = new Set(asIdArray(heat.participantIds));
@@ -2038,31 +2149,103 @@ export async function setAdminVoteTotals(competitionId, body = {}, adminId = nul
         voteOverrides: { ...previous, [heat.id]: nextHeatOverride },
         decisionLog: [...(Array.isArray(state.decisionLog) ? state.decisionLog : []), { at: new Date().toISOString(), adminId, action: 'VOTE_TOTAL_OVERRIDE', reason: note, heatId: heat.id, title: titleKey, before: previous[heat.id] || {}, after: nextHeatOverride }],
       } });
+      await recordLiveHeatAudit(tx, {
+        heatId: heat.id,
+        competitionId,
+        categoryId: heat.categoryId || null,
+        admin: adminObj,
+        action: 'VOTE_TOTAL_OVERRIDE',
+        oldValues: { voteOverrides: previous[heat.id] || {} },
+        newValues: { voteOverrides: nextHeatOverride, reason: note, title: titleKey },
+      });
+      invalidateLiveDashboardCache(competitionId);
       return { heatId: heat.id, totals: clean };
     });
   });
 }
 
-export async function setAdminRanking(competitionId, body = {}, adminId = null) {
+export async function setAdminRanking(competitionId, body = {}, admin = null) {
+  const adminId = typeof admin === 'string' ? admin : admin?.id || null;
+  const adminObj = typeof admin === 'object' && admin ? admin : { id: adminId };
   return withMigrationHint(async () => {
     const prisma = getPrismaClient();
     return prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`live:${competitionId}`}))`;
-      await assertNoOpenHeat(tx, competitionId);
+      await assertNoOpenHeat(tx);
       const heat = await tx.liveHeat.findUnique({ where: { id: body.heatId } });
-      if (!heat || heat.competitionId !== competitionId || heat.round !== 2 || heat.isTiebreak || heat.status !== LIVE_HEAT_STATUS.CLOSED) throw new HttpError(400, 'Close the Round 2 ranking form first.');
+      if (!heat || heat.competitionId !== competitionId || ![1, 2].includes(heat.round) || heat.isTiebreak || heat.status !== LIVE_HEAT_STATUS.CLOSED) throw new HttpError(400, 'Close the round form before editing order.');
       const ids = asIdArray(body.orderedIds);
       const participants = asIdArray(heat.participantIds);
-      if (ids.length !== participants.length || new Set(ids).size !== ids.length || ids.some((id) => !participants.includes(id))) throw new HttpError(400, 'Rank every Round 2 participant exactly once.');
-      const note = String(body.reason || '').trim() || 'Admin adjustment';
+      if (ids.length !== participants.length || new Set(ids).size !== ids.length || ids.some((id) => !participants.includes(id))) throw new HttpError(400, 'Rank every participant exactly once.');
+      const note = String(body.reason || '').trim();
+      if (!note) throw new HttpError(400, 'Enter a short reason for changing positions.');
       if (note.length > 200) throw new HttpError(400, 'Ranking note must be 200 characters or fewer.');
       const state = await getOrCreateState(tx, competitionId);
       const previous = asObject(state.rankingOverrides);
+      const actionName = heat.round === 1 ? 'ROUND1_ORDER_OVERRIDE' : 'ROUND2_RANKING_OVERRIDE';
       await tx.liveCompetitionState.update({ where: { id: state.id }, data: {
         rankingOverrides: { ...previous, [heat.id]: ids },
-        decisionLog: [...(Array.isArray(state.decisionLog) ? state.decisionLog : []), { at: new Date().toISOString(), adminId, action: 'ROUND2_RANKING_OVERRIDE', reason: note, heatId: heat.id, before: previous[heat.id] || [], after: ids }],
+        decisionLog: [...(Array.isArray(state.decisionLog) ? state.decisionLog : []), { at: new Date().toISOString(), adminId, action: actionName, reason: note, heatId: heat.id, before: previous[heat.id] || [], after: ids }],
       } });
+      await recordLiveHeatAudit(tx, {
+        heatId: heat.id,
+        competitionId,
+        categoryId: heat.categoryId || null,
+        admin: adminObj,
+        action: actionName,
+        oldValues: { orderedIds: previous[heat.id] || [] },
+        newValues: { orderedIds: ids, reason: note },
+      });
+      invalidateLiveDashboardCache(competitionId);
       return { heatId: heat.id, orderedIds: ids };
+    });
+  });
+}
+
+export async function resetRoundOverrides(competitionId, heatId, admin = null) {
+  const adminId = typeof admin === 'string' ? admin : admin?.id || null;
+  const adminObj = typeof admin === 'object' && admin ? admin : { id: adminId };
+  return withMigrationHint(async () => {
+    const prisma = getPrismaClient();
+    return prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`live:${competitionId}`}))`;
+      const heat = await tx.liveHeat.findUnique({ where: { id: heatId } });
+      if (!heat || heat.competitionId !== competitionId) throw new HttpError(404, 'Round not found.');
+      const state = await getOrCreateState(tx, competitionId);
+      const nextVotes = { ...asObject(state.voteOverrides) };
+      const nextRanks = { ...asObject(state.rankingOverrides) };
+      const nextAdv = { ...asObject(state.round1Advancements) };
+      const before = {
+        voteOverrides: nextVotes[heatId] || null,
+        rankingOverrides: nextRanks[heatId] || null,
+        advancementIds: nextAdv[heatId] || null,
+      };
+      delete nextVotes[heatId];
+      delete nextRanks[heatId];
+      delete nextAdv[heatId];
+      await tx.liveCompetitionState.update({
+        where: { id: state.id },
+        data: {
+          voteOverrides: nextVotes,
+          rankingOverrides: nextRanks,
+          round1Advancements: nextAdv,
+          decisionLog: [
+            ...(Array.isArray(state.decisionLog) ? state.decisionLog : []),
+            { at: new Date().toISOString(), adminId, action: 'RESET_TO_VOTES', heatId, before, after: null },
+          ],
+        },
+      });
+      await recordLiveHeatAudit(tx, {
+        heatId,
+        competitionId,
+        categoryId: heat.categoryId || null,
+        admin: adminObj,
+        action: 'RESET_TO_VOTES',
+        oldValues: before,
+        newValues: { reset: true },
+      });
+      invalidateLiveDashboardCache(competitionId);
+      return { heatId, reset: true };
     });
   });
 }
@@ -2295,11 +2478,13 @@ export async function getJudgeScoringState(token, knownVersion = '') {
       },
       heat: {
         id: openHeat.id,
-        round: openHeat.round,
+        round: String(openHeat.label || '').includes('Tie-break (Ranking)') ? 2 : openHeat.round,
         heatType: openHeat.heatType || 'MAIN',
         roundName: openHeat.heatType === 'COMPARISON'
           ? (openHeat.label?.split(' · ')?.[1] || 'Comparison')
-          : roundDisplayName(openHeat.round),
+          : String(openHeat.label || '').includes('Tie-break (')
+            ? (openHeat.label?.split(' · ')?.slice(1).join(' · ') || 'Tie-break')
+            : roundDisplayName(openHeat.round),
         label: openHeat.label,
         categoryName,
         isTiebreak: openHeat.isTiebreak,
@@ -2318,8 +2503,9 @@ export async function getJudgeScoringState(token, knownVersion = '') {
 export function validateSubmissionPayload(heat, payload) {
   const allowed = new Set(asIdArray(heat.participantIds));
   const body = asObject(payload);
+  const effectiveRound = String(heat.label || '').includes('Tie-break (Ranking)') ? 2 : heat.round;
 
-  if (heat.round === 1) {
+  if (effectiveRound === 1) {
     const selected = [...new Set(asIdArray(body.selected))];
     if (selected.some((id) => !allowed.has(id))) throw new HttpError(400, 'Invalid participant in your selection.');
     if (heat.selectionLimit) {
@@ -2332,7 +2518,7 @@ export function validateSubmissionPayload(heat, payload) {
     return { selected };
   }
 
-  if (heat.round === 2) {
+  if (effectiveRound === 2) {
     const ranks = asObject(body.ranks);
     const ids = [...allowed];
     const used = new Set();

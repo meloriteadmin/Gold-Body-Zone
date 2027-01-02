@@ -21,13 +21,41 @@ export function JudgingControlRoom1CategoryPage() {
   const [resetOpen, setResetOpen] = useState(false);
   const [openModal, setOpenModal] = useState(null);
   const versionRef = useRef('');
+  const pendingDashRef = useRef(null);
+
+  const isEditingInsideDialog = () => {
+    const active = document.activeElement;
+    if (!active) return false;
+    const tag = active.tagName;
+    const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable;
+    return isInput && Boolean(active.closest('[role="dialog"]'));
+  };
+
+  useEffect(() => {
+    const handleFocusOut = () => {
+      window.setTimeout(() => {
+        if (pendingDashRef.current && !isEditingInsideDialog()) {
+          const next = pendingDashRef.current;
+          pendingDashRef.current = null;
+          setDash(next);
+        }
+      }, 0);
+    };
+    document.addEventListener('focusout', handleFocusOut);
+    return () => document.removeEventListener('focusout', handleFocusOut);
+  }, []);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
     try {
       const data = await apiClient.fetchLiveDashboard(competitionId);
       if (data?.version) versionRef.current = data.version;
-      setDash(data);
+      if (silent && isEditingInsideDialog()) {
+        pendingDashRef.current = data;
+      } else {
+        pendingDashRef.current = null;
+        setDash(data);
+      }
       setError('');
     } catch (err) {
       if (!silent) setError(humanizeError(err.message, 'Could not load category.'));
@@ -109,6 +137,24 @@ export function JudgingControlRoom1CategoryPage() {
       opts?.reset ? 'Selection reset to automatic top by votes.' : `${ids.length} participant(s) saved for next round.`
     );
 
+  const saveVoteTotals = (heatId, totals, reason, title = null) =>
+    run(
+      () => apiClient.setLiveVoteTotals(competitionId, heatId, totals, reason, title),
+      'Vote corrections saved.'
+    );
+
+  const saveOrder = (heatId, orderedIds, reason) =>
+    run(
+      () => apiClient.setLiveRanking(competitionId, heatId, orderedIds, reason),
+      'Manual order saved.'
+    );
+
+  const resetOverrides = (heatId) =>
+    run(
+      () => apiClient.resetRoundOverrides(competitionId, heatId),
+      'Round reset to original judges’ votes.'
+    );
+
   const handleResetScoring = async () => {
     setResetOpen(false);
     await run(() => apiClient.resetLiveScoring(competitionId), 'Live scoring reset.');
@@ -185,6 +231,9 @@ export function JudgingControlRoom1CategoryPage() {
             onCloseHeat={closeHeat}
             onReopenHeat={reopenHeat}
             onSaveAdvancements={(body) => saveAdvance(body.heatId, body.reset ? [] : body.registrationIds, { reset: body.reset })}
+            onSaveVoteTotals={saveVoteTotals}
+            onSaveOrder={saveOrder}
+            onResetOverrides={resetOverrides}
           />
 
           <CategoryResultsStack

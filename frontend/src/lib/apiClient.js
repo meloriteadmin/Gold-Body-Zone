@@ -742,6 +742,8 @@ export const apiClient = {
     }),
   resetLiveScoring: (competitionId) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/reset`, { method: 'POST' }),
+  resetRoundOverrides: (competitionId, heatId) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/rounds/${encodeURIComponent(heatId)}/reset-overrides`, { method: 'POST' }),
   resetJudgeLink: (judgeId) =>
     request(`/admin/judges/${encodeURIComponent(judgeId)}/reset-link`, { method: 'POST' }),
   regenerateLiveJudgeLink: (competitionId, judgeId) =>

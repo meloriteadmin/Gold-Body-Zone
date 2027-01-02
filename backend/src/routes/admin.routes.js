@@ -76,6 +76,7 @@ import {
   regenerateJudgeLinkHandler,
   reopenHeatHandler,
   resetLiveScoringHandler,
+  resetRoundOverridesHandler,
   searchAttendanceParticipantsHandler,
   searchParticipantsHandler,
   setRound1QualifiersHandler,
@@ -281,6 +282,7 @@ router.put('/live/competitions/:id/titles', setTitleAwardsHandler);
 router.put('/live/competitions/:id/vote-totals', setAdminVoteTotalsHandler);
 router.put('/live/competitions/:id/ranking', setAdminRankingHandler);
 router.post('/live/competitions/:id/reset', resetLiveScoringHandler);
+router.post('/live/competitions/:id/rounds/:heatId/reset-overrides', resetRoundOverridesHandler);
 router.post('/live/competitions/:id/judges/:judgeId/regenerate-link', regenerateJudgeLinkHandler);
 
 // Participant verification & category board
