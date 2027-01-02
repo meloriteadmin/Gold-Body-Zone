@@ -1,4 +1,6 @@
+import { createPortal } from 'react-dom';
 import { Clock, LogOut, ShieldAlert } from 'lucide-react';
+import { Z_INDEX } from '../../constants/zIndex.js';
 
 export function AdminSessionWarningModal({
   isOpen,
@@ -12,13 +14,13 @@ export function AdminSessionWarningModal({
   const seconds = secondsRemaining % 60;
   const formattedTime = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 
-  return (
+  return createPortal(
     <div
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="inactivity-warning-title"
       aria-describedby="inactivity-warning-desc"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4 backdrop-blur-sm"
+      className={`fixed inset-0 ${Z_INDEX.TOAST} flex items-center justify-center bg-black/80 px-4 backdrop-blur-sm`}
     >
       <div className="relative w-full max-w-md rounded-2xl border border-amber-500/30 bg-[#171717] p-6 shadow-2xl">
         <div className="flex items-start gap-4">
@@ -71,6 +73,7 @@ export function AdminSessionWarningModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

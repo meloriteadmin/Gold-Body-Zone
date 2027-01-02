@@ -1,0 +1,1408 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  AlertTriangle,
+  CalendarDays,
+  Check,
+  Loader2,
+  Pencil,
+  RefreshCw,
+  Save,
+  Search,
+  Users,
+  X,
+} from 'lucide-react';
+import { Z_INDEX } from '../constants/zIndex.js';
+import {
+  AdminButton,
+  AdminConfirmDialog,
+  AdminEmptyState,
+  AdminPageHeader,
+  AdminSearchBar,
+  AdminSkeletonCard,
+  AdminStatChip,
+  AdminToast,
+  humanizeError,
+} from '../components/admin/AdminUi.jsx';
+import { CompetitionParticipantsPanel } from '../components/admin/CompetitionParticipantsPanel.jsx';
+import { HighlightedText } from '../components/common/HighlightedText.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
+import { apiClient } from '../lib/apiClient.js';
+import { formatDate, formatFee } from '../utils/formatters.js';
+
+const TRUNK_MIN = 1;
+const TRUNK_MAX = 99999;
+
+function toInputValue(value) {
+  return value === null || value === undefined ? '' : String(value);
+}
+
+function buildDraft(competition) {
+  return {
+    start: toInputValue(competition.trunkStart),
+    end: toInputValue(competition.trunkEnd),
+    categories: Object.fromEntries(
+      (competition.categories || []).map((cat) => [
+        cat.id,
+        {
+          start: toInputValue(cat.trunkStart),
+          end: toInputValue(cat.trunkEnd),
+        },
+      ])
+    ),
+  };
+}
+
+function hasSavedRange(competition) {
+  if (competition.trunkStart != null && competition.trunkEnd != null) return true;
+  return (competition.categories || []).some((c) => c.trunkStart != null && c.trunkEnd != null);
+}
+
+function parseDraftRange(rawStart, rawEnd, label) {
+  const s = String(rawStart ?? '').trim();
+  const e = String(rawEnd ?? '').trim();
+  if (!s && !e) return { valid: true, start: null, end: null, size: null };
+  if (!s || !e) {
+    return { valid: false, error: `${label}: enter both From and To values, or leave both empty.` };
+  }
+  if (!/^\d+$/.test(s) || !/^\d+$/.test(e)) {
+    return { valid: false, error: `${label}: enter whole numbers only (minimum ${TRUNK_MIN}).` };
+  }
+  const start = Number(s);
+  const end = Number(e);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < TRUNK_MIN || end < TRUNK_MIN) {
+    return { valid: false, error: `${label}: minimum trunk number is ${TRUNK_MIN}.` };
+  }
+  if (end > TRUNK_MAX) {
+    return { valid: false, error: `${label}: maximum trunk number is ${TRUNK_MAX}.` };
+  }
+  if (start > end) {
+    return { valid: false, error: `${label}: From (${start}) cannot be greater than To (${end}).` };
+  }
+  return { valid: true, start, end, size: end - start + 1 };
+}
+
+function rangesOverlap(aStart, aEnd, bStart, bEnd) {
+  return aStart <= bEnd && aEnd >= bStart;
+}
+
+function validateCard(competition, draft, allCompetitions, allDrafts) {
+  const errors = [];
+  const main = parseDraftRange(draft.start, draft.end, competition.name);
+  if (!main.valid) errors.push(main.error);
+
+  if (main.valid && main.start !== null) {
+    for (const other of allCompetitions) {
+      if (other.id === competition.id) continue;
+      const otherDraft = allDrafts[other.id];
+      const otherParsed = otherDraft
+        ? parseDraftRange(otherDraft.start, otherDraft.end, other.name)
+        : { valid: true, start: other.trunkStart, end: other.trunkEnd };
+      if (otherParsed.valid && otherParsed.start !== null) {
+        if (rangesOverlap(main.start, main.end, otherParsed.start, otherParsed.end)) {
+          errors.push(
+            `${main.start}-${main.end} overlaps with ${other.name} (${otherParsed.start}-${otherParsed.end})`
+          );
+        }
+      }
+    }
+  }
+
+  const parsedCategories = [];
+  let allocatedCount = 0;
+
+  for (const cat of competition.categories || []) {
+    const catDraft = draft.categories[cat.id] || { start: '', end: '' };
+    const parsed = parseDraftRange(catDraft.start, catDraft.end, cat.name);
+    if (!parsed.valid) {
+      errors.push(parsed.error);
+      parsedCategories.push({ cat, parsed: null });
+      continue;
+    }
+    if (parsed.start !== null) {
+      allocatedCount += parsed.size;
+      if (main.valid && main.start === null) {
+        errors.push(`Set a trunk number range for ${competition.name} before setting category ranges.`);
+      } else if (main.valid && main.start !== null) {
+        if (parsed.start < main.start || parsed.end > main.end) {
+          errors.push(
+            `${cat.name} (${parsed.start}-${parsed.end}) must be inside ${competition.name} (${main.start}-${main.end}).`
+          );
+        }
+      }
+    }
+    parsedCategories.push({ cat, parsed });
+  }
+
+  const setCats = parsedCategories.filter((item) => item.parsed?.start !== null && item.parsed !== null);
+  for (let i = 0; i < setCats.length; i++) {
+    for (let j = i + 1; j < setCats.length; j++) {
+      const a = setCats[i];
+      const b = setCats[j];
+      if (rangesOverlap(a.parsed.start, a.parsed.end, b.parsed.start, b.parsed.end)) {
+        errors.push(
+          `${b.parsed.start}-${b.parsed.end} overlaps with ${a.cat.name} (${a.parsed.start}-${a.parsed.end})`
+        );
+      }
+    }
+  }
+
+  const warnings = [];
+  if (main.valid && main.size !== null && main.size < competition.paidCount) {
+    warnings.push(`${competition.name}: ${main.size} numbers for ${competition.paidCount} paid.`);
+  }
+  for (const item of parsedCategories) {
+    if (item.parsed?.size != null && item.parsed.size < item.cat.paidCount) {
+      warnings.push(`${item.cat.name}: ${item.parsed.size} numbers for ${item.cat.paidCount} paid.`);
+    }
+  }
+
+  return {
+    main,
+    parsedCategories,
+    allocatedCount,
+    unallocatedCount: main.valid && main.size !== null ? main.size - allocatedCount : null,
+    errors: [...new Set(errors)],
+    warnings,
+  };
+}
+
+function isDraftDirty(competition, draft) {
+  if (!draft) return false;
+  if (draft.start !== toInputValue(competition.trunkStart)) return true;
+  if (draft.end !== toInputValue(competition.trunkEnd)) return true;
+  for (const cat of competition.categories || []) {
+    const c = draft.categories[cat.id];
+    if (!c) continue;
+    if (c.start !== toInputValue(cat.trunkStart)) return true;
+    if (c.end !== toInputValue(cat.trunkEnd)) return true;
+  }
+  return false;
+}
+
+function needsAgeField(competition) {
+  return Boolean(competition?.ageEligibility || competition?.competitionType === 'Masters');
+}
+
+function getCardStatus(competition) {
+  const hasMain = competition.trunkStart != null && competition.trunkEnd != null;
+  if (!hasMain) {
+    return {
+      label: 'Not set up',
+      shortLabel: 'Setup',
+      dotClass: 'bg-zinc-400',
+      className: 'border-white/15 bg-white/[0.06] text-zinc-300',
+    };
+  }
+  const rangeSize = competition.trunkEnd - competition.trunkStart + 1;
+  const assigned = competition.assignedCount || 0;
+  if (assigned >= rangeSize || competition.capacityWarning) {
+    return {
+      label: 'Range full',
+      shortLabel: 'Full',
+      dotClass: 'bg-amber-400',
+      className: 'border-amber-500/40 bg-amber-500/15 text-amber-200',
+    };
+  }
+  return {
+    label: 'Ready',
+    shortLabel: 'Ready',
+    dotClass: 'bg-emerald-400',
+    className: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300',
+  };
+}
+
+function getSaveDisabledReason(draft, analysis, dirty) {
+  if (!dirty) return 'No changes to save';
+  const s = String(draft.start ?? '').trim();
+  const e = String(draft.end ?? '').trim();
+  if ((s && !e) || (!s && e)) return 'Enter both From and To';
+  if (analysis.errors.length > 0) return analysis.errors[0];
+  return '';
+}
+
+function sortByEventDate(list) {
+  return [...list].sort((a, b) => {
+    const aTime = a.eventDate ? new Date(a.eventDate).getTime() : Number.POSITIVE_INFINITY;
+    const bTime = b.eventDate ? new Date(b.eventDate).getTime() : Number.POSITIVE_INFINITY;
+    if (Number.isNaN(aTime) && Number.isNaN(bTime)) return (a.name || '').localeCompare(b.name || '');
+    if (Number.isNaN(aTime)) return 1;
+    if (Number.isNaN(bTime)) return -1;
+    if (aTime !== bTime) return aTime - bTime;
+    return (a.name || '').localeCompare(b.name || '');
+  });
+}
+
+function CardsSkeleton() {
+  return (
+    <div
+      className="grid grid-cols-1 gap-3 sm:grid-cols-4 lg:gap-4"
+      aria-busy="true"
+      aria-label="Loading competitions"
+    >
+      {[1, 2, 3, 4].map((n) => (
+        <AdminSkeletonCard key={n} rows={4} />
+      ))}
+    </div>
+  );
+}
+
+function CompetitionRangeCard({
+  competition,
+  draft,
+  isEditing,
+  highlighted = false,
+  allCompetitions,
+  allDrafts,
+  saving,
+  status,
+  onStartEdit,
+  onCancelEdit,
+  onOpenParticipants,
+  onChangeMain,
+  onChangeCategory,
+  onSave,
+}) {
+  const [showAllCategories, setShowAllCategories] = useState(false);
+  const mainStartRef = useRef(null);
+  const prevEditingRef = useRef(isEditing);
+
+  useEffect(() => {
+    if (isEditing && !prevEditingRef.current) {
+      mainStartRef.current?.focus();
+    }
+    prevEditingRef.current = isEditing;
+  }, [isEditing]);
+
+  const dirty = useMemo(() => isDraftDirty(competition, draft), [competition, draft]);
+  const analysis = useMemo(
+    () => validateCard(competition, draft, allCompetitions, allDrafts),
+    [competition, draft, allCompetitions, allDrafts]
+  );
+
+  const hasCategories = (competition.categories || []).length > 0;
+  const saved = hasSavedRange(competition);
+  const canOpenPanel = !(isEditing && dirty);
+  const badge = getCardStatus(competition);
+  const saveReason = getSaveDisabledReason(draft, analysis, dirty);
+
+  const mainSize = analysis.main.valid && analysis.main.size != null ? analysis.main.size : null;
+
+  const mainError = !analysis.main.valid
+    ? analysis.main.error
+    : analysis.errors.find((err) => err.includes('overlaps with') && mainSize != null && err.startsWith(`${analysis.main.start}-${analysis.main.end}`)) || '';
+  const firstError = status?.error || (isEditing ? analysis.errors[0] : '');
+  const firstWarning = isEditing && !firstError ? analysis.warnings[0] : '';
+
+  const handleSaveAction = () => {
+    if (saving) return;
+    if (!dirty) {
+      onCancelEdit();
+      return;
+    }
+    if (analysis.errors.length > 0) return;
+    onSave();
+  };
+
+  const handleEditKeyDown = (e) => {
+    if (!isEditing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (!saving) onCancelEdit();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSaveAction();
+    }
+  };
+
+  return (
+    <article
+      onKeyDown={handleEditKeyDown}
+      className={`@container flex h-full min-w-0 flex-col rounded-xl border p-3 transition-colors @min-[220px]:p-4 ${
+        highlighted
+          ? 'border-[#F15A24] bg-[#F15A24]/[0.06] ring-2 ring-[#F15A24]/50'
+          : 'border-white/10 bg-[#1a1a1a]'
+      }`}
+    >
+      {/* Header */}
+      <div className="border-b border-white/[0.08] pb-2.5 @min-[220px]:pb-3">
+        <div
+          role={canOpenPanel ? 'button' : undefined}
+          tabIndex={canOpenPanel ? 0 : undefined}
+          onClick={() => {
+            if (canOpenPanel) onOpenParticipants();
+          }}
+          onKeyDown={(e) => {
+            if (canOpenPanel && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onOpenParticipants();
+            }
+          }}
+          className={`flex items-center justify-between gap-1.5 ${canOpenPanel ? 'cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-[#fb784b]' : 'cursor-default'}`}
+        >
+          <h3
+            title={competition.name}
+            className={`min-w-0 truncate font-display text-[16px] leading-tight font-bold tracking-wide text-white uppercase @min-[220px]:text-[18px] ${canOpenPanel ? 'transition-colors hover:text-[#fb784b]' : ''}`}
+          >
+            {competition.name}
+          </h3>
+          {/* Dot + short word under 220px */}
+          <span
+            className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-zinc-300 @min-[220px]:hidden"
+            title={badge.label}
+          >
+            <span className={`size-1.5 rounded-full ${badge.dotClass}`} aria-hidden="true" />
+            {badge.shortLabel}
+          </span>
+          {/* Full pill at 220px+ */}
+          <span className={`hidden shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap @min-[220px]:inline-flex ${badge.className}`}>
+            {badge.label}
+          </span>
+        </div>
+
+        {/* Date + paid count left, two compact 36px icon buttons right (40px click area) */}
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-col gap-0.5 text-[11px] text-zinc-400 @min-[220px]:flex-row @min-[220px]:items-center @min-[220px]:gap-2.5">
+            <span className="inline-flex shrink-0 items-center gap-1 truncate">
+              <CalendarDays className="size-3 shrink-0 text-[#fb784b]" aria-hidden="true" />
+              {competition.eventDate ? formatDate(competition.eventDate) : 'No date'}
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
+              <Users className="size-3 shrink-0 text-[#fb784b]" aria-hidden="true" />
+              {competition.paidCount} paid
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {isEditing ? (
+              <>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={onCancelEdit}
+                  title="Cancel"
+                  aria-label="Cancel"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-[10px] border border-white/15 bg-white/[0.05] text-zinc-300 transition-colors after:absolute after:-inset-0.5 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleSaveAction}
+                  title="Save"
+                  aria-label="Save"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-[10px] border border-[#F15A24]/60 bg-[#F15A24]/20 text-[#fb784b] transition-colors after:absolute after:-inset-0.5 hover:bg-[#F15A24] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {saving ? (
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Check className="size-4" aria-hidden="true" />
+                  )}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={!canOpenPanel}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (canOpenPanel) onOpenParticipants();
+                  }}
+                  title={!canOpenPanel ? 'Save or cancel your changes before viewing participants.' : 'View participants'}
+                  aria-label="View participants"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-[10px] border border-white/15 bg-white/[0.05] text-zinc-300 transition-colors after:absolute after:-inset-0.5 hover:border-[#F15A24]/60 hover:bg-white/10 hover:text-[#fb784b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Users className="size-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onStartEdit();
+                  }}
+                  title="Edit ranges"
+                  aria-label="Edit ranges"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-[10px] border border-white/15 bg-white/[0.05] text-zinc-300 transition-colors after:absolute after:-inset-0.5 hover:border-[#F15A24]/60 hover:bg-white/10 hover:text-[#fb784b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Main range + categories — identical height in view & edit modes */}
+      <div className="flex flex-1 flex-col pt-3">
+        <div className="pb-2.5">
+          {/* Fixed-height big range boxes (plain non-interactive spans in view mode, inputs in edit mode) */}
+          <div className="flex h-[32px] items-center">
+            <div className="flex items-center gap-1.5">
+              {isEditing ? (
+                <>
+                  <input
+                    ref={mainStartRef}
+                    type="text"
+                    inputMode="numeric"
+                    aria-label={`${competition.name} From`}
+                    title={mainError || undefined}
+                    value={draft.start}
+                    onChange={(e) => onChangeMain('start', e.target.value)}
+                    placeholder="From"
+                    className={`h-[32px] w-[58px] rounded-md border bg-[#0f0f0f] p-0 text-center font-display text-[18px] leading-[32px] font-extrabold text-white placeholder:font-sans placeholder:text-[11px] placeholder:leading-[32px] placeholder:font-normal placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[72px] @min-[220px]:text-[22px] @min-[220px]:placeholder:text-[13px] ${
+                      mainError
+                        ? 'border-red-500/80 focus-visible:border-red-400'
+                        : 'border-white/25 focus-visible:border-[#fb784b]'
+                    }`}
+                  />
+                  <span className="font-display text-[20px] leading-[32px] font-bold text-zinc-400">–</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label={`${competition.name} To`}
+                    title={mainError || undefined}
+                    value={draft.end}
+                    onChange={(e) => onChangeMain('end', e.target.value)}
+                    placeholder="To"
+                    className={`h-[32px] w-[58px] rounded-md border bg-[#0f0f0f] p-0 text-center font-display text-[18px] leading-[32px] font-extrabold text-white placeholder:font-sans placeholder:text-[11px] placeholder:leading-[32px] placeholder:font-normal placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[72px] @min-[220px]:text-[22px] @min-[220px]:placeholder:text-[13px] ${
+                      mainError
+                        ? 'border-red-500/80 focus-visible:border-red-400'
+                        : 'border-white/25 focus-visible:border-[#fb784b]'
+                    }`}
+                  />
+                </>
+              ) : (
+                <>
+                  <span
+                    className={`inline-flex h-[32px] w-[58px] cursor-default select-none items-center justify-center rounded-md border border-white/10 bg-[#0f0f0f] p-0 text-center @min-[220px]:w-[72px] ${
+                      draft.start
+                        ? 'font-display text-[18px] leading-[32px] font-extrabold text-white tabular-nums @min-[220px]:text-[22px]'
+                        : 'font-sans text-[11px] leading-[32px] font-normal text-zinc-500 @min-[220px]:text-[13px]'
+                    }`}
+                  >
+                    {draft.start || 'From'}
+                  </span>
+                  <span className="select-none font-display text-[20px] leading-[32px] font-bold text-zinc-400">–</span>
+                  <span
+                    className={`inline-flex h-[32px] w-[58px] cursor-default select-none items-center justify-center rounded-md border border-white/10 bg-[#0f0f0f] p-0 text-center @min-[220px]:w-[72px] ${
+                      draft.end
+                        ? 'font-display text-[18px] leading-[32px] font-extrabold text-white tabular-nums @min-[220px]:text-[22px]'
+                        : 'font-sans text-[11px] leading-[32px] font-normal text-zinc-500 @min-[220px]:text-[13px]'
+                    }`}
+                  >
+                    {draft.end || 'To'}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Fixed-height single-line caption (doubles as inline error/warning line) */}
+          <p
+            title={firstError || firstWarning || undefined}
+            className={`mt-2 h-4 truncate text-[11px] leading-4 tabular-nums ${
+              firstError
+                ? 'font-medium text-red-300'
+                : firstWarning
+                  ? 'font-medium text-amber-300'
+                  : 'text-zinc-400'
+            }`}
+          >
+            {firstError ? (
+              firstError
+            ) : firstWarning ? (
+              firstWarning
+            ) : mainSize == null ? (
+              'Not allocated'
+            ) : hasCategories ? (
+              <>
+                <span className="@min-[220px]:hidden">{analysis.allocatedCount}/{mainSize}</span>
+                <span className="hidden @min-[220px]:inline">{analysis.allocatedCount}/{mainSize} allocated</span>
+              </>
+            ) : (
+              <>
+                <span className="@min-[220px]:hidden">{competition.assignedCount || 0}/{mainSize}</span>
+                <span className="hidden @min-[220px]:inline">{competition.assignedCount || 0}/{mainSize} assigned</span>
+              </>
+            )}
+          </p>
+        </div>
+
+        {hasCategories && (() => {
+          const totalCats = analysis.parsedCategories.length;
+          const visibleCats =
+            showAllCategories || totalCats <= 6
+              ? analysis.parsedCategories
+              : analysis.parsedCategories.slice(0, 6);
+
+          return (
+            <div className="mt-2 flex-1 divide-y divide-white/[0.06] border-t border-white/[0.08]">
+              {visibleCats.map(({ cat, parsed }) => {
+                const catDraft = draft.categories[cat.id] || { start: '', end: '' };
+                const size = parsed?.valid && parsed.size != null ? parsed.size : null;
+                const overCapacity = size != null && cat.paidCount > size;
+                const catError = isEditing
+                  ? analysis.errors.find(
+                      (err) =>
+                        err.startsWith(`${cat.name}:`) ||
+                        err.startsWith(`${cat.name} (`) ||
+                        (parsed?.start != null && err.startsWith(`${parsed.start}-${parsed.end} overlaps`))
+                    ) || ''
+                  : '';
+
+                return (
+                  <div
+                    key={cat.id}
+                    title={catError || `${cat.name} · ${cat.paidCount} paid`}
+                    className={`flex h-[40px] items-center justify-between gap-1.5 px-1 text-xs transition-colors ${
+                      overCapacity ? 'bg-amber-500/10' : 'hover:bg-white/[0.02]'
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-white">
+                      {cat.name}
+                    </span>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      {isEditing ? (
+                        <>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            aria-label={`${cat.name} From`}
+                            title={catError || undefined}
+                            value={catDraft.start}
+                            onChange={(e) => onChangeCategory(cat.id, 'start', e.target.value)}
+                            placeholder="From"
+                            className={`h-[32px] w-[44px] rounded-md border bg-[#0f0f0f] p-0 text-center text-[12px] leading-[32px] font-semibold text-white placeholder:font-sans placeholder:text-[12px] placeholder:leading-[32px] placeholder:font-normal placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[52px] ${
+                              catError
+                                ? 'border-red-500/80 focus-visible:border-red-400'
+                                : 'border-white/25 focus-visible:border-[#fb784b]'
+                            }`}
+                          />
+                          <span className="shrink-0 text-[10px] text-zinc-500">–</span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            aria-label={`${cat.name} To`}
+                            title={catError || undefined}
+                            value={catDraft.end}
+                            onChange={(e) => onChangeCategory(cat.id, 'end', e.target.value)}
+                            placeholder="To"
+                            className={`h-[32px] w-[44px] rounded-md border bg-[#0f0f0f] p-0 text-center text-[12px] leading-[32px] font-semibold text-white placeholder:font-sans placeholder:text-[12px] placeholder:leading-[32px] placeholder:font-normal placeholder:text-zinc-500 focus-visible:outline-none tabular-nums @min-[220px]:w-[52px] ${
+                              catError
+                                ? 'border-red-500/80 focus-visible:border-red-400'
+                                : 'border-white/25 focus-visible:border-[#fb784b]'
+                            }`}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <span
+                            className={`inline-flex h-[32px] w-[44px] cursor-default select-none items-center justify-center rounded-md border border-white/10 bg-[#0f0f0f] p-0 text-center text-[12px] leading-[32px] @min-[220px]:w-[52px] ${
+                              catDraft.start
+                                ? 'font-semibold text-white tabular-nums'
+                                : 'font-sans font-normal text-zinc-500'
+                            }`}
+                          >
+                            {catDraft.start || 'From'}
+                          </span>
+                          <span className="shrink-0 select-none text-[10px] text-zinc-500">–</span>
+                          <span
+                            className={`inline-flex h-[32px] w-[44px] cursor-default select-none items-center justify-center rounded-md border border-white/10 bg-[#0f0f0f] p-0 text-center text-[12px] leading-[32px] @min-[220px]:w-[52px] ${
+                              catDraft.end
+                                ? 'font-semibold text-white tabular-nums'
+                                : 'font-sans font-normal text-zinc-500'
+                            }`}
+                          >
+                            {catDraft.end || 'To'}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {totalCats > 6 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllCategories((prev) => !prev)}
+                  className="flex h-[40px] w-full items-center justify-center text-xs font-semibold text-[#fb784b] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+                >
+                  {showAllCategories ? 'Show fewer' : `Show all (${totalCats})`}
+                </button>
+              )}
+            </div>
+          );
+        })()}
+      </div>
+    </article>
+  );
+}
+
+function AssignParticipantModal({
+  participant,
+  competitions,
+  accessToken,
+  onClose,
+  onSaved,
+}) {
+  const [competitionId, setCompetitionId] = useState(participant.competitionId);
+  const [categoryId, setCategoryId] = useState(participant.categoryId);
+  const [trunkNumber, setTrunkNumber] = useState(
+    participant.trunkNumber != null ? String(participant.trunkNumber) : ''
+  );
+  const [age, setAge] = useState(participant.age != null ? String(participant.age) : '');
+  const [weightKg, setWeightKg] = useState(
+    participant.weightKg != null ? String(participant.weightKg) : ''
+  );
+  const [heightCm, setHeightCm] = useState(
+    participant.heightCm != null ? String(participant.heightCm) : ''
+  );
+  const [suggestion, setSuggestion] = useState(null);
+  const [loadingSuggestion, setLoadingSuggestion] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmNoTrunk, setConfirmNoTrunk] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const trunkInputRef = useRef(null);
+
+  const initialTrunk = participant.trunkNumber != null ? String(participant.trunkNumber) : '';
+  const initialAge = participant.age != null ? String(participant.age) : '';
+  const initialWeight = participant.weightKg != null ? String(participant.weightKg) : '';
+  const initialHeight = participant.heightCm != null ? String(participant.heightCm) : '';
+
+  const isDirty =
+    competitionId !== participant.competitionId ||
+    categoryId !== participant.categoryId ||
+    trunkNumber !== initialTrunk ||
+    age !== initialAge ||
+    weightKg !== initialWeight ||
+    heightCm !== initialHeight;
+
+  const requestClose = useCallback(() => {
+    if (saving) return;
+    if (isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  }, [saving, isDirty, onClose]);
+
+  useEffect(() => {
+    if (participant.trunkNumber == null) {
+      trunkInputRef.current?.focus();
+    }
+  }, [participant.trunkNumber]);
+
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !confirmDiscard) {
+        requestClose();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [confirmDiscard, requestClose]);
+
+  const sourceComp = competitions.find((c) => c.id === participant.competitionId);
+  const selectedComp = competitions.find((c) => c.id === competitionId) || participant.competition;
+  const categories = selectedComp?.categories || [];
+  const selectedCat = categories.find((c) => c.id === categoryId) || null;
+  const moving = competitionId !== participant.competitionId || categoryId !== participant.categoryId;
+
+  const sourceFee = sourceComp?.registrationFee ?? participant.competition?.registrationFee ?? null;
+
+  useEffect(() => {
+    if (!accessToken || !competitionId || !categoryId) return undefined;
+    let active = true;
+    setLoadingSuggestion(true);
+    apiClient
+      .fetchNextFreeTrunkNumber(accessToken, competitionId, categoryId)
+      .then((res) => {
+        if (!active) return;
+        setSuggestion(res);
+      })
+      .catch(() => {
+        if (active) setSuggestion(null);
+      })
+      .finally(() => {
+        if (active) setLoadingSuggestion(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [accessToken, competitionId, categoryId, moving, participant.trunkNumber]);
+
+  const handleCompetitionChange = (nextCompId) => {
+    const nextComp = competitions.find((c) => c.id === nextCompId);
+    if (!nextComp) return;
+    if (nextComp.id !== participant.competitionId && nextComp.registrationFee !== sourceFee) {
+      setError('Fee differs. Change not allowed here.');
+      return;
+    }
+    setError('');
+    setCompetitionId(nextCompId);
+    const firstCat = nextComp.categories?.[0];
+    setCategoryId(firstCat?.id || '');
+    setTrunkNumber('');
+  };
+
+  const handleCategoryChange = (nextCatId) => {
+    setError('');
+    setCategoryId(nextCatId);
+    setTrunkNumber('');
+  };
+
+  const showWeight = selectedCat?.categoryType === 'WEIGHT';
+  const showHeight = selectedCat?.categoryType === 'HEIGHT';
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (trunkNumber.trim() === '' && !confirmNoTrunk) {
+      setError('');
+      setConfirmNoTrunk(true);
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setConfirmNoTrunk(false);
+    try {
+      const res = await apiClient.assignParticipantTrunk(accessToken, participant.id, {
+        competitionId,
+        categoryId,
+        trunkNumber: trunkNumber.trim() === '' ? null : trunkNumber.trim(),
+        age,
+        weightKg: showWeight ? weightKg : undefined,
+        heightCm: showHeight ? heightCm : undefined,
+      });
+      onSaved(res.participant, res.message);
+    } catch (err) {
+      setError(humanizeError(err.message, 'Could not save trunk assignment.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return createPortal(
+    <>
+      <div
+        className={`fixed inset-0 ${Z_INDEX.NESTED_MODAL_OVERLAY} flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Assign trunk number for ${participant.participantName}`}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) requestClose();
+        }}
+      >
+        <div className={`relative ${Z_INDEX.NESTED_MODAL} max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/10 bg-[#1a1a1a] p-5 text-white shadow-2xl`}>
+          <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+            <div>
+              <h3 className="font-display text-2xl font-bold text-white uppercase">
+                {participant.participantName}
+              </h3>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                <span className="font-mono text-[#fb784b]">{participant.registrationCode}</span>
+                {' · '}
+                {participant.mobileNumber}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={requestClose}
+              aria-label="Close modal"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmit} className="mt-4 space-y-3.5 text-sm">
+            {/* Competition selector */}
+            <label className="block">
+              <span className="text-xs font-semibold text-zinc-300">Competition</span>
+              <select
+                value={competitionId}
+                onChange={(e) => handleCompetitionChange(e.target.value)}
+                className="mt-1 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none"
+              >
+                {competitions.map((comp) => {
+                  const sameFee = comp.id === participant.competitionId || comp.registrationFee === sourceFee;
+                  const feeText = comp.registrationFee != null ? formatFee(comp.registrationFee) : 'No fee';
+                  return (
+                    <option key={comp.id} value={comp.id}>
+                      {comp.name} ({feeText}){sameFee ? '' : ' — Fee differs. Change not allowed here.'}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+
+            {/* Category selector */}
+            <label className="block">
+              <span className="text-xs font-semibold text-zinc-300">Category</span>
+              <select
+                value={categoryId}
+                onChange={(e) => handleCategoryChange(e.target.value)}
+                className="mt-1 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none"
+              >
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                    {cat.trunkStart != null && cat.trunkEnd != null
+                      ? ` (${cat.trunkStart}–${cat.trunkEnd})`
+                      : ' (no range)'}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Eligibility fields */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {showWeight && (
+                <label className="block">
+                  <span className="text-xs font-semibold text-zinc-300">Weight (kg)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={weightKg}
+                    onChange={(e) => setWeightKg(e.target.value)}
+                    className="mt-1 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                  />
+                </label>
+              )}
+              {showHeight && (
+                <label className="block">
+                  <span className="text-xs font-semibold text-zinc-300">Height (cm)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={heightCm}
+                    onChange={(e) => setHeightCm(e.target.value)}
+                    className="mt-1 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                  />
+                </label>
+              )}
+              <label className="block">
+                <span className="text-xs font-semibold text-zinc-300">Age</span>
+                <input
+                  type="number"
+                  step="1"
+                  value={age}
+                  onChange={(e) => setAge(e.target.value)}
+                  className="mt-1 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+                />
+              </label>
+            </div>
+
+            {/* Trunk number */}
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="modal-trunk-number" className="text-xs font-semibold text-zinc-300">
+                  Trunk number
+                </label>
+                {loadingSuggestion ? (
+                  <span className="text-[11px] text-zinc-400">Checking next free…</span>
+                ) : suggestion?.nextNumber != null ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrunkNumber(String(suggestion.nextNumber));
+                      if (confirmNoTrunk) setConfirmNoTrunk(false);
+                      trunkInputRef.current?.focus();
+                    }}
+                    className="rounded-full border border-[#F15A24]/45 bg-[#F15A24]/15 px-2.5 py-1 text-[11px] font-semibold text-[#fb9f7e] transition-colors hover:bg-[#F15A24]/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F15A24]/70 tabular-nums"
+                  >
+                    Use #{suggestion.nextNumber}
+                  </button>
+                ) : suggestion?.reason ? (
+                  <span className="text-[11px] text-zinc-400">{suggestion.reason}</span>
+                ) : null}
+              </div>
+              <input
+                ref={trunkInputRef}
+                id="modal-trunk-number"
+                type="text"
+                inputMode="numeric"
+                value={trunkNumber}
+                onChange={(e) => {
+                  setTrunkNumber(e.target.value);
+                  if (confirmNoTrunk) setConfirmNoTrunk(false);
+                }}
+                placeholder="Enter trunk number"
+                className="mt-1.5 h-11 w-full rounded-xl border border-white/15 bg-[#111] px-3 font-mono text-sm text-white focus-visible:border-[#fb784b] focus-visible:outline-none tabular-nums"
+              />
+              {moving && participant.trunkNumber != null && (
+                <p className="mt-1 text-[11px] text-amber-300">
+                  Moving clears previous trunk #{participant.trunkNumber}.
+                </p>
+              )}
+            </div>
+
+            {confirmNoTrunk && (
+              <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>No trunk number is assigned. Click <strong>Save anyway</strong> to save without one.</span>
+              </div>
+            )}
+
+            {error && (
+              <div role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2.5 text-xs text-red-200">
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-3">
+              <AdminButton variant="secondary" onClick={requestClose} disabled={saving}>
+                Cancel
+              </AdminButton>
+              <AdminButton type="submit" disabled={saving}>
+                {saving ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                    Saving…
+                  </>
+                ) : (
+                  <>
+                    <Save className="size-3.5" aria-hidden="true" />
+                    {confirmNoTrunk ? 'Save anyway' : 'Save'}
+                  </>
+                )}
+              </AdminButton>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <AdminConfirmDialog
+        isOpen={confirmDiscard}
+        title="Discard changes?"
+        message="You have unsaved changes for this participant. Leaving now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          onClose();
+        }}
+        onCancel={() => setConfirmDiscard(false)}
+      />
+    </>,
+    document.body
+  );
+}
+
+export function AssignTrunkNumberPage() {
+  const { accessToken } = useAuth();
+  const [competitions, setCompetitions] = useState([]);
+  const [drafts, setDrafts] = useState({});
+  const [editingById, setEditingById] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [savingById, setSavingById] = useState({});
+  const [statusById, setStatusById] = useState({});
+  const [notice, setNotice] = useState('');
+
+  // Participant search state
+  const [searchInput, setSearchInput] = useState('');
+  const [searchState, setSearchState] = useState(null);
+  const [searchRetryKey, setSearchRetryKey] = useState(0);
+  const [selectedParticipant, setSelectedParticipant] = useState(null);
+  const [panelCompetitionId, setPanelCompetitionId] = useState(null);
+  const [panelRefreshKey, setPanelRefreshKey] = useState(0);
+  const [highlightedCompId, setHighlightedCompId] = useState(null);
+  const cardRefs = useRef(new Map());
+
+  const query = searchInput.trim().replace(/\s+/g, ' ');
+
+  useEffect(() => {
+    if (!highlightedCompId) return undefined;
+    const timer = window.setTimeout(() => setHighlightedCompId(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [highlightedCompId]);
+
+  const scrollCardIntoView = useCallback((compId) => {
+    const node = cardRefs.current.get(compId);
+    if (node) {
+      node.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    }
+  }, []);
+
+  const loadRanges = useCallback(async ({ silent = false } = {}) => {
+    if (!accessToken) return;
+    if (!silent) {
+      setLoading(true);
+      setLoadError('');
+    }
+    try {
+      const data = await apiClient.fetchTrunkRanges(accessToken);
+      const list = sortByEventDate(data.competitions || []);
+      setCompetitions(list);
+      setDrafts(Object.fromEntries(list.map((comp) => [comp.id, buildDraft(comp)])));
+      if (!silent) {
+        setEditingById({});
+      }
+    } catch (err) {
+      if (!silent) {
+        setLoadError(humanizeError(err.message, 'Could not load active competition trunk ranges.'));
+      }
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    loadRanges();
+  }, [loadRanges]);
+
+  useEffect(() => {
+    if (!accessToken || !query) return undefined;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const data = await apiClient.searchTrunkParticipants(accessToken, query);
+        if (active) {
+          setSearchState({
+            query,
+            participants: data.participants || [],
+            searchMeta: data.searchMeta || { fuzzyOnly: false, query },
+          });
+        }
+      } catch (err) {
+        if (active) {
+          setSearchState({
+            query,
+            error: humanizeError(err.message, 'Could not search participants.'),
+          });
+        }
+      }
+    }, 300);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [accessToken, query, searchRetryKey]);
+
+  const activeSearch = query && searchState?.query === query ? searchState : null;
+  const searching = Boolean(query && !activeSearch);
+
+  const handleMainChange = (competitionId, field, value) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [competitionId]: { ...prev[competitionId], [field]: value },
+    }));
+    setStatusById((prev) => ({ ...prev, [competitionId]: null }));
+  };
+
+  const handleCategoryChange = (competitionId, categoryId, field, value) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [competitionId]: {
+        ...prev[competitionId],
+        categories: {
+          ...prev[competitionId]?.categories,
+          [categoryId]: {
+            ...prev[competitionId]?.categories?.[categoryId],
+            [field]: value,
+          },
+        },
+      },
+    }));
+    setStatusById((prev) => ({ ...prev, [competitionId]: null }));
+  };
+
+  const handleCancelEdit = (competition) => {
+    setDrafts((prev) => ({ ...prev, [competition.id]: buildDraft(competition) }));
+    setStatusById((prev) => ({ ...prev, [competition.id]: null }));
+    setEditingById((prev) => ({ ...prev, [competition.id]: false }));
+  };
+
+  const handleSave = async (competition) => {
+    const draft = drafts[competition.id];
+    if (!draft) return;
+
+    setSavingById((prev) => ({ ...prev, [competition.id]: true }));
+    setStatusById((prev) => ({ ...prev, [competition.id]: null }));
+
+    try {
+      const payload = {
+        start: draft.start.trim() === '' ? null : Number(draft.start.trim()),
+        end: draft.end.trim() === '' ? null : Number(draft.end.trim()),
+        categories: (competition.categories || []).map((cat) => {
+          const catDraft = draft.categories[cat.id] || { start: '', end: '' };
+          return {
+            categoryId: cat.id,
+            start: catDraft.start.trim() === '' ? null : Number(catDraft.start.trim()),
+            end: catDraft.end.trim() === '' ? null : Number(catDraft.end.trim()),
+          };
+        }),
+      };
+
+      const res = await apiClient.saveCompetitionTrunkRanges(accessToken, competition.id, payload);
+      const updatedComp = res.competition;
+      setCompetitions((prev) => prev.map((c) => (c.id === updatedComp.id ? updatedComp : c)));
+      setDrafts((prev) => ({ ...prev, [updatedComp.id]: buildDraft(updatedComp) }));
+      setEditingById((prev) => ({ ...prev, [updatedComp.id]: false }));
+      setStatusById((prev) => ({
+        ...prev,
+        [competition.id]: null,
+      }));
+      setNotice(res.message || `Saved ${updatedComp.name} ranges.`);
+    } catch (err) {
+      setStatusById((prev) => ({
+        ...prev,
+        [competition.id]: { error: humanizeError(err.message, 'Could not save trunk number ranges.') },
+      }));
+    } finally {
+      setSavingById((prev) => ({ ...prev, [competition.id]: false }));
+    }
+  };
+
+  const handleParticipantSaved = (updated, message) => {
+    setSelectedParticipant(null);
+    setNotice(message || `Saved ${updated.participantName}.`);
+    setSearchState((prev) => {
+      if (!prev?.participants) return prev;
+      return {
+        ...prev,
+        participants: prev.participants.map((p) => (p.id === updated.id ? { ...p, ...updated } : p)),
+      };
+    });
+    setPanelRefreshKey((v) => v + 1);
+    loadRanges({ silent: true });
+  };
+
+  const panelCompetition = panelCompetitionId
+    ? competitions.find((c) => c.id === panelCompetitionId) || null
+    : null;
+
+  const totalPaid = competitions.reduce((sum, c) => sum + (c.paidCount || 0), 0);
+  const totalAssigned = competitions.reduce((sum, c) => sum + (c.assignedCount || 0), 0);
+
+  return (
+    <div className="w-full space-y-6">
+      <AdminPageHeader description="Set number ranges and assign trunk numbers." />
+      {/* Compact top bar: search left + 3 real-data stat chips right */}
+      <section className="space-y-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <AdminSearchBar
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            onClear={() => setSearchInput('')}
+            ariaLabel="Search participants"
+            placeholder="Search participant by name, phone or registration code"
+          />
+
+          {!loading && !loadError && (
+            <div className="flex flex-wrap items-center gap-2">
+              <AdminStatChip
+                value={competitions.length}
+                label={competitions.length === 1 ? 'competition' : 'competitions'}
+              />
+              <AdminStatChip value={totalPaid} label="paid" />
+              <AdminStatChip
+                value={totalAssigned}
+                label={totalAssigned === 1 ? 'number assigned' : 'numbers assigned'}
+                accent
+              />
+            </div>
+          )}
+        </div>
+
+        {searching && (
+          <p role="status" className="flex items-center gap-2 text-xs text-zinc-300">
+            <Loader2 className="size-4 animate-spin text-[#fb784b]" aria-hidden="true" />
+            Searching paid participants…
+          </p>
+        )}
+
+        {activeSearch?.error && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200"
+          >
+            <span>{activeSearch.error}</span>
+            <AdminButton
+              variant="secondary"
+              onClick={() => {
+                setSearchState(null);
+                setSearchRetryKey((v) => v + 1);
+              }}
+            >
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              Retry search
+            </AdminButton>
+          </div>
+        )}
+
+        {activeSearch?.participants && (
+          <div className="space-y-2">
+            {activeSearch.participants.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-white/15 bg-[#171717] px-4 py-4">
+                <div>
+                  <p className="text-sm font-semibold text-white">
+                    No participants found for &ldquo;{query}&rdquo;
+                  </p>
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    Check the spelling, or try a registration code or the last 4 digits of a phone number.
+                  </p>
+                </div>
+                <AdminButton variant="secondary" onClick={() => setSearchInput('')}>
+                  Clear search
+                </AdminButton>
+              </div>
+            ) : (
+              <>
+                {activeSearch.searchMeta?.fuzzyOnly && (
+                  <p role="status" className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+                    No exact match for &ldquo;{query}&rdquo;. Showing similar names.
+                  </p>
+                )}
+                <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/10 bg-[#171717]">
+                  {activeSearch.participants.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        if (p.competitionId) {
+                          setHighlightedCompId(p.competitionId);
+                          scrollCardIntoView(p.competitionId);
+                        }
+                        setSelectedParticipant(p);
+                      }}
+                      className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left text-xs transition-colors hover:bg-white/[0.04]"
+                    >
+                      <div className="min-w-0">
+                        <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">
+                          <span><HighlightedText text={p.participantName} query={query} /></span>
+                          {p.matchMeta?.isFuzzy && (
+                            <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 uppercase">
+                              Similar name
+                            </span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 text-zinc-400">
+                          <span className="font-mono text-[#fb784b]">{p.registrationCode}</span>
+                          {' · '}
+                          {p.mobileNumber}
+                          {' · '}
+                          {p.competition?.name} — {p.category?.name}
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-bold tabular-nums ${
+                          p.trunkNumber != null
+                            ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                            : 'border-white/15 bg-white/[0.05] text-zinc-400'
+                        }`}
+                      >
+                        {p.trunkNumber != null ? `#${p.trunkNumber}` : 'Not assigned'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </section>
+
+      <AdminToast message={notice} onClose={() => setNotice('')} />
+
+      {loading && <CardsSkeleton />}
+
+      {!loading && loadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-red-500/40 bg-red-500/10 p-5 text-sm text-red-200"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-red-400" aria-hidden="true" />
+            <div>
+              <p className="font-semibold text-white">Couldn&apos;t load trunk ranges</p>
+              <p className="mt-0.5 text-xs text-red-200/90">{loadError}</p>
+            </div>
+          </div>
+          <AdminButton variant="secondary" onClick={() => loadRanges()}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            Retry
+          </AdminButton>
+        </div>
+      )}
+
+      {!loading && !loadError && competitions.length === 0 && (
+        <AdminEmptyState
+          icon={Users}
+          title="No active competitions"
+          description="Active competitions will appear here once they are published or open for registration."
+          action={
+            <AdminButton variant="secondary" onClick={() => loadRanges()}>
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              Refresh
+            </AdminButton>
+          }
+        />
+      )}
+
+      {!loading && !loadError && competitions.length > 0 && (
+        <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-4 lg:gap-4">
+          {competitions.map((comp) => (
+            <div
+              key={comp.id}
+              ref={(node) => {
+                if (node) cardRefs.current.set(comp.id, node);
+                else cardRefs.current.delete(comp.id);
+              }}
+              className="min-w-0"
+            >
+              <CompetitionRangeCard
+                competition={comp}
+                draft={drafts[comp.id] || buildDraft(comp)}
+                isEditing={Boolean(editingById[comp.id])}
+                highlighted={highlightedCompId === comp.id}
+                allCompetitions={competitions}
+                allDrafts={drafts}
+                saving={Boolean(savingById[comp.id])}
+                status={statusById[comp.id]}
+                onStartEdit={() => setEditingById((prev) => ({ ...prev, [comp.id]: true }))}
+                onCancelEdit={() => handleCancelEdit(comp)}
+                onOpenParticipants={() => setPanelCompetitionId(comp.id)}
+                onChangeMain={(field, value) => handleMainChange(comp.id, field, value)}
+                onChangeCategory={(catId, field, value) =>
+                  handleCategoryChange(comp.id, catId, field, value)
+                }
+                onSave={() => handleSave(comp)}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {panelCompetition && (
+        <CompetitionParticipantsPanel
+          competition={panelCompetition}
+          accessToken={accessToken}
+          refreshKey={panelRefreshKey}
+          paused={Boolean(selectedParticipant)}
+          onClose={() => setPanelCompetitionId(null)}
+          onSelectParticipant={(p) => setSelectedParticipant(p)}
+        />
+      )}
+
+      {selectedParticipant && (
+        <AssignParticipantModal
+          participant={selectedParticipant}
+          competitions={competitions}
+          accessToken={accessToken}
+          onClose={() => setSelectedParticipant(null)}
+          onSaved={handleParticipantSaved}
+        />
+      )}
+    </div>
+  );
+}

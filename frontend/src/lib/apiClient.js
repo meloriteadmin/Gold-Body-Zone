@@ -440,6 +440,49 @@ export const apiClient = {
   },
 
   // Admin Trunk Numbers
+  fetchTrunkRanges: (token) =>
+    request('/admin/trunk-ranges', { token }),
+  saveCompetitionTrunkRanges: (token, competitionId, payload) =>
+    request(
+      `/admin/competitions/${encodeURIComponent(competitionId)}/trunk-ranges`,
+      {
+        method: 'PUT',
+        token,
+        body: payload,
+      }
+    ),
+  fetchCompetitionParticipants: (token, competitionId, params = {}) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') {
+        query.set(key, String(value));
+      }
+    }
+    const qs = query.toString();
+    return request(
+      `/admin/competitions/${encodeURIComponent(competitionId)}/participants${qs ? `?${qs}` : ''}`,
+      { token }
+    );
+  },
+  searchTrunkParticipants: (token, search) =>
+    request(
+      `/admin/trunk-numbers/participants?search=${encodeURIComponent(search)}`,
+      { token }
+    ),
+  fetchNextFreeTrunkNumber: (token, competitionId, categoryId) =>
+    request(
+      `/admin/trunk-numbers/next-free?competitionId=${encodeURIComponent(competitionId)}&categoryId=${encodeURIComponent(categoryId)}`,
+      { token }
+    ),
+  assignParticipantTrunk: (token, registrationId, payload) =>
+    request(
+      `/admin/trunk-numbers/participants/${encodeURIComponent(registrationId)}`,
+      {
+        method: 'PATCH',
+        token,
+        body: payload,
+      }
+    ),
   fetchCompetitionTrunkNumbers: (token, competitionId) =>
     request(
       `/admin/competitions/${encodeURIComponent(competitionId)}/trunk-numbers`,
@@ -664,6 +707,8 @@ export const apiClient = {
     }),
   closeLiveHeat: (heatId) =>
     request(`/admin/live/heats/${encodeURIComponent(heatId)}/close`, { method: 'POST' }),
+  reopenLiveHeat: (heatId) =>
+    request(`/admin/live/heats/${encodeURIComponent(heatId)}/reopen`, { method: 'POST' }),
   cancelLiveHeat: (heatId) =>
     request(`/admin/live/heats/${encodeURIComponent(heatId)}/cancel`, { method: 'POST' }),
   unlockLiveJudgeSheet: (heatId, judgeId) =>
@@ -676,8 +721,8 @@ export const apiClient = {
       method: 'PUT',
       body: payload,
     }),
-  setLiveAdvancements: (competitionId, heatId, registrationIds) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/advancements`, {
-    method: 'PUT', body: { heatId, registrationIds },
+  setLiveAdvancements: (competitionId, heatId, registrationIds, opts = {}) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/advancements`, {
+    method: 'PUT', body: { heatId, registrationIds, ...(opts?.reset ? { reset: true } : {}) },
   }),
   setCategoryPlacements: (competitionId, categoryId, groupId, registrationIds) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-placements`, {
     method: 'PUT', body: { categoryId, groupId, registrationIds },
@@ -688,6 +733,18 @@ export const apiClient = {
   setLiveRanking: (competitionId, heatId, orderedIds, reason) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/ranking`, {
     method: 'PUT', body: { heatId, orderedIds, reason },
   }),
+  saveRankingResults: (competitionId, heatId) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/rounds/${encodeURIComponent(heatId)}/save-ranking`, { method: 'POST' }),
+  resetRankingOverrides: (competitionId, heatId) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/rounds/${encodeURIComponent(heatId)}/reset-ranking`, { method: 'POST' }),
+  confirmCategoryWinner: (competitionId, payload) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-winner`, { method: 'POST', body: payload }),
+  undoCategoryWinner: (competitionId, categoryId, groupId = null) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-winner/${encodeURIComponent(categoryId)}${groupId ? `?groupId=${encodeURIComponent(groupId)}` : ''}`, { method: 'DELETE' }),
+  confirmOverallChampion: (competitionId, payload) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/overall-champion`, { method: 'POST', body: payload }),
+  undoOverallChampion: (competitionId) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/overall-champion`, { method: 'DELETE' }),
   setLiveTitleAwards: (competitionId, awards) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/titles`, {
       method: 'PUT',
@@ -695,6 +752,8 @@ export const apiClient = {
     }),
   resetLiveScoring: (competitionId) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/reset`, { method: 'POST' }),
+  resetJudgeLink: (judgeId) =>
+    request(`/admin/judges/${encodeURIComponent(judgeId)}/reset-link`, { method: 'POST' }),
   regenerateLiveJudgeLink: (competitionId, judgeId) =>
     request(
       `/admin/live/competitions/${encodeURIComponent(competitionId)}/judges/${encodeURIComponent(judgeId)}/regenerate-link`,
@@ -717,8 +776,9 @@ export const apiClient = {
       body: payload,
     }),
 
-  // Judge scoring portal (public, private token)
-  fetchJudgeScoringState: (token) => request(`/scoring/${encodeURIComponent(token)}`),
+  // Judge scoring portal (public, private token — server decides what is live)
+  fetchJudgeScoringState: (token) =>
+    request(`/scoring/${encodeURIComponent(token)}`),
   submitJudgeScoringSheet: (token, heatId, payload) =>
     request(`/scoring/${encodeURIComponent(token)}/submit`, {
       method: 'POST',

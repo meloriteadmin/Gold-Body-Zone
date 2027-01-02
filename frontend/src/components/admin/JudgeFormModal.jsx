@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { Z_INDEX } from '../../constants/zIndex.js';
 import { useEffect, useState } from 'react';
 import { AlertCircle, Gavel, Loader2, X } from 'lucide-react';
 
@@ -60,9 +62,9 @@ export function JudgeFormModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl">
+  return createPortal(
+    <div className={`fixed inset-0 ${Z_INDEX.MODAL_OVERLAY} flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm`}>
+      <div className={`relative ${Z_INDEX.MODAL} flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl`}>
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] p-5">
           <div className="flex items-center gap-3">
@@ -199,6 +201,7 @@ export function JudgeFormModal({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

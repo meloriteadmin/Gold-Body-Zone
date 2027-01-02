@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { Z_INDEX } from '../../constants/zIndex.js';
 import { useEffect, useState } from 'react';
 import {
   Award,
@@ -63,11 +65,11 @@ export function JudgeResultsModal({
     (j) => j.judge.id === selectedJudgeId
   );
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5"
+      className={`fixed inset-0 ${Z_INDEX.MODAL_OVERLAY} flex items-center justify-center p-3 sm:p-5`}
     >
       {/* Backdrop */}
       <div
@@ -392,6 +394,7 @@ export function JudgeResultsModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

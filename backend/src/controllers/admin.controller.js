@@ -1,5 +1,6 @@
 import { lockCheckoutCompetition } from '../services/checkoutSession.service.js';
 import { CONFIRMED_PAID_WHERE, VERIFIED_PAYMENT_WHERE } from '../services/paymentSettlement.service.js';
+import { assignAllJudgesToCompetition } from '../services/judge.service.js';
 import { getPrismaClient } from '../config/prisma.js';
 import { COMPETITION_TYPE_CONFIGS } from '../constants/competitionTypes.js';
 import {
@@ -416,33 +417,38 @@ export async function createCompetition(req, res, next) {
       data.ageEligibility = 'Above 40 years of age';
     }
 
-    const created = await prisma.competition.create({
-      data: {
-        ...data,
-        isPublished: true,
-        publishedAt: data.publishedAt,
-        slug: makeUniqueSlug(data.name),
-        isDefault: false,
-        categories:
-          finalCategories && finalCategories.length > 0
-            ? {
-                create: finalCategories.map(
-                  ({ id: _ignored, groups = [], ...rest }) => ({
-                    ...rest,
-                    groups:
-                      groups && groups.length > 0
-                        ? {
-                            create: groups.map(
-                              ({ id: _gId, ...gRest }) => gRest
-                            ),
-                          }
-                        : undefined,
-                  })
-                ),
-              }
-            : undefined,
-      },
-      include: ADMIN_COMPETITION_INCLUDE,
+    const created = await prisma.$transaction(async (tx) => {
+      const comp = await tx.competition.create({
+        data: {
+          ...data,
+          isPublished: true,
+          publishedAt: data.publishedAt,
+          slug: makeUniqueSlug(data.name),
+          isDefault: false,
+          categories:
+            finalCategories && finalCategories.length > 0
+              ? {
+                  create: finalCategories.map(
+                    ({ id: _ignored, groups = [], ...rest }) => ({
+                      ...rest,
+                      groups:
+                        groups && groups.length > 0
+                          ? {
+                              create: groups.map(
+                                ({ id: _gId, ...gRest }) => gRest
+                              ),
+                            }
+                          : undefined,
+                    })
+                  ),
+                }
+              : undefined,
+        },
+        include: ADMIN_COMPETITION_INCLUDE,
+      });
+
+      await assignAllJudgesToCompetition(tx, comp.id, req.admin);
+      return comp;
     });
 
     res.status(201).json({

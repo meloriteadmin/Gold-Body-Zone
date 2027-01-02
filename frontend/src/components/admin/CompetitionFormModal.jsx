@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { Z_INDEX } from '../../constants/zIndex.js';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ImageOff,
@@ -267,9 +269,9 @@ export function CompetitionFormModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl">
+  return createPortal(
+    <div className={`fixed inset-0 ${Z_INDEX.MODAL_OVERLAY} flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm`}>
+      <div className={`relative ${Z_INDEX.MODAL} flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl`}>
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4">
           <div>
@@ -602,11 +604,18 @@ export function CompetitionFormModal({
                   </div>
                 ) : (
                   <div className="flex flex-col gap-4 rounded-xl border border-dashed border-white/15 bg-[#222222] p-4 sm:flex-row sm:items-center">
-                    <div className="flex h-36 w-28 shrink-0 flex-col items-center justify-center rounded-lg border border-dashed border-white/10 bg-[#171717] text-zinc-500">
-                      <ImageOff className="h-8 w-8" />
-                      <span className="mt-2 text-[10px] font-semibold tracking-wider uppercase text-zinc-400">
-                        No Poster
-                      </span>
+                    <div className="flex h-36 w-28 shrink-0 flex-col items-center justify-center gap-2 rounded-lg border border-white/10 bg-[#121212] px-2 text-center">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-500">
+                        <ImageOff className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                      <div className="space-y-0.5">
+                        <p className="text-[8px] font-semibold tracking-[0.14em] text-zinc-400 uppercase">
+                          No poster available
+                        </p>
+                        <p className="text-[7px] font-medium tracking-[0.12em] text-zinc-500 uppercase">
+                          Official competition entry
+                        </p>
+                      </div>
                     </div>
                     <div className="flex-1 space-y-2">
                       <p className="text-xs font-semibold text-white">
@@ -729,6 +738,7 @@ export function CompetitionFormModal({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

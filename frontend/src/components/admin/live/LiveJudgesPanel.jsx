@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -15,6 +15,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AdminConfirmDialog } from '../AdminUi.jsx';
 import { apiClient } from '../../../lib/apiClient.js';
 
 export function judgeScoringUrl(token) {
@@ -25,22 +26,17 @@ const inputCls =
   'h-10 w-full rounded-xl border border-white/10 bg-[#222222] px-3 text-sm text-white placeholder-zinc-500 focus:border-[#F15A24] focus:outline-none';
 
 /**
- * Create a judge and choose the competition the judge belongs to.
+ * Create a judge — automatically assigned to all active competitions with one private link.
  */
-export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '', onClose, onCreated }) {
-  const [competitionId, setCompetitionId] = useState(defaultCompetitionId || '');
+export function CreateJudgeModal({ onClose, onCreated }) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [city, setCity] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const assignableCompetitions = competitions.filter((competition) => !competition.isCompleted);
-  const isAllSelected = competitionId === '__ALL__';
 
   const submit = async (e) => {
     e.preventDefault();
-    if (!competitionId) return setError('Select a competition (or "All") for this judge.');
-    if (isAllSelected && !assignableCompetitions.length) return setError('There are no active competitions to assign.');
     if (name.trim().length < 2) return setError('Enter the judge’s full name.');
     setSaving(true);
     setError('');
@@ -50,14 +46,11 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
         phone: phone.trim() || null,
         city: city.trim() || null,
         isActive: true,
-        ...(isAllSelected
-          ? { assignAll: true, competitionIds: assignableCompetitions.map((competition) => competition.id) }
-          : { competitionId }),
       });
       onCreated?.(
         res.judge,
-        isAllSelected ? null : competitionId,
-        isAllSelected ? (res.judge?.assignedCompetitionCount || assignableCompetitions.length) : 1
+        null,
+        res.judge?.assignedCompetitionCount || 0
       );
       onClose();
     } catch (err) {
@@ -69,40 +62,27 @@ export function CreateJudgeModal({ competitions = [], defaultCompetitionId = '',
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
-      <form onSubmit={submit} className="w-full max-w-lg overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/[0.08] p-5">
+      <form onSubmit={submit} className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] p-5">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F15A24]/10 text-[#F15A24]">
               <Gavel className="h-5 w-5" />
             </div>
             <div>
               <h3 className="font-display text-lg font-bold text-white uppercase">Create Judge</h3>
-              <p className="text-xs text-zinc-400">The judge gets a private link for the selected competition.</p>
+              <p className="text-xs text-zinc-400">The judge gets one private link for all competitions.</p>
             </div>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white">
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="space-y-4 p-5">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 [-webkit-overflow-scrolling:touch]">
           {error && (
             <div className="flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
-              <AlertCircle className="h-4 w-4 text-red-400" /> {error}
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-400" /> {error}
             </div>
           )}
-          <div>
-            <label htmlFor="create-judge-competition" className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
-              Competition <span className="text-[#F15A24]">*</span>
-            </label>
-            <select id="create-judge-competition" value={competitionId} onChange={(e) => setCompetitionId(e.target.value)} className={inputCls}>
-              <option value="">— Select competition —</option>
-              <option value="__ALL__">All ({assignableCompetitions.length} active competitions)</option>
-              {assignableCompetitions.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}{!c.isPublished ? ' (Draft)' : ''}</option>
-              ))}
-            </select>
-            <p className="mt-1 text-[11px] text-zinc-400">Choose &ldquo;All&rdquo; to assign this judge to every active competition and all of its categories.</p>
-          </div>
           <div>
             <label htmlFor="create-judge-name" className="mb-1 block text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
               Full Name <span className="text-[#F15A24]">*</span>
@@ -137,16 +117,14 @@ function EditJudgeModal({ judge, onClose, onSaved }) {
   const [form, setForm] = useState({
     name: judge.name || '',
     phone: judge.phone || '',
-    email: judge.email || '',
     city: judge.city || '',
-    designation: judge.designation || 'Judge',
-    isActive: judge.isActive !== false,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
   const set = (key) => (event) => setForm((prev) => ({
     ...prev,
-    [key]: key === 'isActive' ? event.target.checked : event.target.value,
+    [key]: event.target.value,
   }));
 
   const submit = async (event) => {
@@ -158,10 +136,7 @@ function EditJudgeModal({ judge, onClose, onSaved }) {
       await apiClient.updateAdminJudge(null, judge.id, {
         name: form.name.trim(),
         phone: form.phone.trim() || null,
-        email: form.email.trim() || null,
         city: form.city.trim() || null,
-        designation: form.designation.trim() || 'Judge',
-        isActive: form.isActive,
       });
       await onSaved?.();
       onClose();
@@ -174,15 +149,15 @@ function EditJudgeModal({ judge, onClose, onSaved }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
-      <form onSubmit={submit} className="w-full max-w-lg overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/[0.08] p-5">
+      <form onSubmit={submit} className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] p-5">
           <div>
             <h3 className="font-display text-lg font-bold text-white uppercase">Edit Judge</h3>
-            <p className="text-xs text-zinc-400">Updates apply to this judge’s profile and private scoring screen.</p>
+            <p className="text-xs text-zinc-400">Update this judge’s name, phone, or city.</p>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/5 hover:text-white"><X className="h-5 w-5" /></button>
         </div>
-        <div className="space-y-3 p-5">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-5 [-webkit-overflow-scrolling:touch]">
           {error && <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">{error}</div>}
           <div>
             <label className="mb-1 block text-[11px] font-bold text-zinc-400 uppercase">Full name</label>
@@ -190,14 +165,8 @@ function EditJudgeModal({ judge, onClose, onSaved }) {
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div><label className="mb-1 block text-[11px] font-bold text-zinc-400 uppercase">Phone</label><input value={form.phone} onChange={set('phone')} className={inputCls} /></div>
-            <div><label className="mb-1 block text-[11px] font-bold text-zinc-400 uppercase">Email</label><input type="email" value={form.email} onChange={set('email')} className={inputCls} /></div>
             <div><label className="mb-1 block text-[11px] font-bold text-zinc-400 uppercase">City</label><input value={form.city} onChange={set('city')} className={inputCls} /></div>
-            <div><label className="mb-1 block text-[11px] font-bold text-zinc-400 uppercase">Designation</label><input value={form.designation} onChange={set('designation')} className={inputCls} /></div>
           </div>
-          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-[#222222] p-3 text-xs text-white">
-            <input type="checkbox" checked={form.isActive} onChange={set('isActive')} className="h-4 w-4 accent-[#F15A24]" />
-            Judge is active and may use assigned private links
-          </label>
         </div>
         <div className="flex justify-end gap-2 border-t border-white/[0.08] p-4">
           <button type="button" onClick={onClose} className="rounded-xl border border-white/10 bg-[#222222] px-4 py-2.5 text-xs font-bold text-zinc-200">Cancel</button>
@@ -211,26 +180,13 @@ function EditJudgeModal({ judge, onClose, onSaved }) {
 }
 
 /**
- * Judges of one competition with their private scoring links.
+ * Judges of one competition with each judge's single private scoring link.
  */
-export function LiveJudgesPanel({ competition, judges = [], onChanged, onMessage }) {
-  const [assignOpen, setAssignOpen] = useState(false);
-  const [directory, setDirectory] = useState([]);
-  const [assignId, setAssignId] = useState('');
+export function LiveJudgesPanel({ competition, judges = [], competitions = [], onChanged, onMessage }) {
   const [editJudge, setEditJudge] = useState(null);
+  const [resetTarget, setResetTarget] = useState(null);
   const [busy, setBusy] = useState('');
   const [copied, setCopied] = useState('');
-
-  useEffect(() => {
-    if (!assignOpen) return;
-    apiClient
-      .fetchAdminJudges(null, { activeOnly: true })
-      .then((res) => setDirectory(res.judges || []))
-      .catch(() => setDirectory([]));
-  }, [assignOpen]);
-
-  const assignedIds = new Set(judges.map((j) => j.id));
-  const available = directory.filter((j) => !assignedIds.has(j.id));
 
   const copy = async (judge) => {
     const url = judgeScoringUrl(judge.accessToken);
@@ -256,15 +212,20 @@ export function LiveJudgesPanel({ competition, judges = [], onChanged, onMessage
     window.open(`${target}?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
   };
 
-  const regenerate = async (judge) => {
-    if (!window.confirm(`Create a NEW link for ${judge.name}? The old link will stop working immediately.`)) return;
-    setBusy(`regen:${judge.id}`);
+  const regenerate = (judge) => {
+    setResetTarget(judge);
+  };
+
+  const confirmResetLink = async () => {
+    if (!resetTarget) return;
+    setBusy(`regen:${resetTarget.id}`);
     try {
-      await apiClient.regenerateLiveJudgeLink(competition.id, judge.id);
-      onMessage?.(`New private link generated for ${judge.name}. Share it again.`);
+      await apiClient.resetJudgeLink(resetTarget.id);
+      onMessage?.(`New private link generated for ${resetTarget.name}. The old link no longer works.`);
+      setResetTarget(null);
       await onChanged?.();
     } catch (err) {
-      onMessage?.(err.message || 'Failed to regenerate link.', true);
+      onMessage?.(err.message || 'Failed to reset link.', true);
     } finally {
       setBusy('');
     }
@@ -298,22 +259,6 @@ export function LiveJudgesPanel({ competition, judges = [], onChanged, onMessage
     }
   };
 
-  const assign = async () => {
-    if (!assignId) return;
-    setBusy('assign');
-    try {
-      await apiClient.assignJudgeToCompetition(null, competition.id, assignId);
-      setAssignOpen(false);
-      setAssignId('');
-      onMessage?.('Judge added to this competition.');
-      await onChanged?.();
-    } catch (err) {
-      onMessage?.(err.message || 'Failed to assign judge.', true);
-    } finally {
-      setBusy('');
-    }
-  };
-
   return (
     <section className="rounded-2xl border border-white/[0.08] bg-[#171717] p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -328,30 +273,11 @@ export function LiveJudgesPanel({ competition, judges = [], onChanged, onMessage
             <p className="text-[11px] text-zinc-500">Each judge has a separate private link. Judges see trunk numbers only.</p>
           </div>
         </div>
-        <div className="flex gap-2">
-          <button type="button" onClick={() => setAssignOpen((v) => !v)} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-white/10 bg-[#222222] px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:border-[#F15A24]/50 hover:text-white">
-            <Users className="h-3.5 w-3.5 text-[#F15A24]" /> Add existing judge
-          </button>
-        </div>
       </div>
-
-      {assignOpen && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-[#1d1d1d] p-3">
-          <select value={assignId} onChange={(e) => setAssignId(e.target.value)} className="h-9 min-w-56 flex-1 rounded-lg border border-white/10 bg-[#222222] px-2 text-xs text-white">
-            <option value="">{available.length ? '— Select a judge from the directory —' : 'No other active judges in the directory'}</option>
-            {available.map((j) => (
-              <option key={j.id} value={j.id}>{j.name}{j.city ? ` · ${j.city}` : ''}</option>
-            ))}
-          </select>
-          <button type="button" disabled={!assignId || busy === 'assign'} onClick={assign} className="rounded-lg bg-[#F15A24] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
-            {busy === 'assign' ? 'Adding…' : 'Add to competition'}
-          </button>
-        </div>
-      )}
 
       {judges.length === 0 ? (
         <div className="mt-4 rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 p-5 text-center text-xs text-amber-200">
-          No judges assigned yet. Click <strong>Add existing judge</strong> above, or go back to <strong>All competitions</strong> and press <strong>Create Judge</strong>.
+          No judges assigned yet. Go back to <strong>All competitions</strong> and press <strong>Create Judge</strong>.
         </div>
       ) : (
         <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -365,7 +291,7 @@ export function LiveJudgesPanel({ competition, judges = [], onChanged, onMessage
                   <div className="min-w-0">
                     <p className="truncate text-base font-bold text-white" title={judge.name}>{judge.name}</p>
                     <p className="mt-0.5 truncate text-[11px] text-zinc-400">
-                      {[judge.designation || 'Judge', judge.city, judge.phone].filter(Boolean).join(' · ')}
+                      {['All competitions', judge.city, judge.phone].filter(Boolean).join(' · ')}
                     </p>
                   </div>
                 </div>
@@ -373,9 +299,11 @@ export function LiveJudgesPanel({ competition, judges = [], onChanged, onMessage
                   <button type="button" disabled={Boolean(busy)} onClick={() => setEditJudge(judge)} title="Edit judge" className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-[#242424] px-2.5 text-[11px] font-semibold text-zinc-200 hover:border-blue-500/40 hover:text-blue-200 disabled:opacity-50">
                     <Pencil className="h-3 w-3" /> Edit
                   </button>
-                  <button type="button" disabled={Boolean(busy)} onClick={() => remove(judge)} title="Remove from this competition" className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-[#242424] px-2 text-[11px] font-semibold text-amber-200 hover:border-amber-500/40 disabled:opacity-50">
-                    <Unlink className="h-3 w-3" />
-                  </button>
+                  {competition && (
+                    <button type="button" disabled={Boolean(busy)} onClick={() => remove(judge)} title="Remove from this competition" className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-[#242424] px-2 text-[11px] font-semibold text-amber-200 hover:border-amber-500/40 disabled:opacity-50">
+                      <Unlink className="h-3 w-3" />
+                    </button>
+                  )}
                   <button type="button" disabled={Boolean(busy)} onClick={() => deleteJudge(judge)} title="Delete judge profile" className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-[#242424] px-2 text-[11px] font-semibold text-red-300 hover:border-red-500/40 disabled:opacity-50">
                     <Trash2 className="h-3 w-3" />
                   </button>
@@ -410,13 +338,27 @@ export function LiveJudgesPanel({ competition, judges = [], onChanged, onMessage
       {editJudge && (
         <EditJudgeModal
           judge={editJudge}
+          competitions={competitions}
           onClose={() => setEditJudge(null)}
           onSaved={async () => {
-            onMessage?.('Judge profile updated.');
+            onMessage?.('Judge updated.');
             await onChanged?.();
           }}
         />
       )}
+      <AdminConfirmDialog
+        isOpen={Boolean(resetTarget)}
+        title="Reset private link?"
+        message={
+          resetTarget
+            ? `Generate a new private link for ${resetTarget.name}? Their old link will stop working immediately across all competitions.`
+            : ''
+        }
+        confirmLabel="Reset link"
+        busy={Boolean(resetTarget && busy === `regen:${resetTarget.id}`)}
+        onConfirm={confirmResetLink}
+        onCancel={() => setResetTarget(null)}
+      />
     </section>
   );
 }

@@ -5,6 +5,7 @@ import {
   getJudgeById,
   listJudges,
   removeJudgeFromCompetition,
+  resetJudgeLink,
   updateJudge,
 } from '../services/judge.service.js';
 import {
@@ -39,7 +40,7 @@ export async function getJudgeHandler(req, res, next) {
 
 export async function createJudgeHandler(req, res, next) {
   try {
-    const judge = await createJudge(req.body);
+    const judge = await createJudge(req.body, req.admin);
     res.status(201).json({
       message: 'Judge created successfully.',
       judge,
@@ -51,10 +52,22 @@ export async function createJudgeHandler(req, res, next) {
 
 export async function updateJudgeHandler(req, res, next) {
   try {
-    const judge = await updateJudge(req.params.id, req.body);
+    const judge = await updateJudge(req.params.id, req.body, req.admin);
     res.status(200).json({
       message: 'Judge updated successfully.',
       judge,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resetJudgeLinkHandler(req, res, next) {
+  try {
+    const result = await resetJudgeLink(req.params.id, req.admin);
+    res.status(200).json({
+      message: 'Private judge link reset successfully.',
+      ...result,
     });
   } catch (err) {
     next(err);

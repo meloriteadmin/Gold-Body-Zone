@@ -83,3 +83,26 @@
   #live-final-results { position: absolute; left: 0; top: 0; width: 100%; padding: 16px; }
   #live-final-results * { color: #000 !important; background: transparent !important; border-color: #999 !important; box-shadow: none !important; }
 }
+
+/* Admin panel UX & accessibility foundations (dark orange theme preserved) */
+.admin-shell .text-zinc-500 {
+  color: #a1a1aa;
+}
+
+.admin-shell button:focus-visible,
+.admin-shell a:focus-visible,
+.admin-shell input:focus-visible,
+.admin-shell select:focus-visible,
+.admin-shell textarea:focus-visible {
+  outline: 2px solid #f15a24;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-shell *,
+  .admin-shell *::before,
+  .admin-shell *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

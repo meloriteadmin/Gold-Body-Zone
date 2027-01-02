@@ -967,7 +967,7 @@ export function AdminCompetitionDetailPage() {
                   ? 'Registration is closed. Add any missing trunk numbers in the Trunk Numbers tab before judging.'
                   : 'Registration is closed. Manage scoring in the Judging Control Room, or mark the competition completed here.'}
           {isRegClosed && confirmedPaidCandidates.length > 0 && numberedConfirmedCount === confirmedPaidCandidates.length && (
-            <button type="button" onClick={() => navigate('/admin/judge')} className="ml-2 font-bold text-[#F15A24] hover:underline">
+            <button type="button" onClick={() => navigate(`/admin/judging/${id}`)} className="ml-2 font-bold text-[#F15A24] hover:underline">
               Open Judging →
             </button>
           )}

@@ -34,10 +34,16 @@ import {
   confirmOnSitePayment,
 } from '../controllers/adminRegistrations.controller.js';
 import {
+  assignParticipantTrunkHandler,
   assignTrunkNumbersHandler,
   editTrunkNumberHandler,
   exportTrunkNumbersExcelHandler,
   getCompetitionTrunkNumbersHandler,
+  getNextFreeTrunkNumberHandler,
+  listCompetitionParticipantsHandler,
+  listTrunkRangesHandler,
+  saveCompetitionTrunkRangesHandler,
+  searchTrunkParticipantsHandler,
   setCategoryTrunkRangeHandler,
 } from '../controllers/adminTrunkNumbers.controller.js';
 import {
@@ -52,6 +58,7 @@ import {
   listEligibleCompetitionsHandler,
   listJudgesHandler,
   removeJudgeFromCompetitionHandler,
+  resetJudgeLinkHandler,
   revokeJudgingSessionHandler,
   startJudgingSessionHandler,
   updateJudgeHandler,
@@ -60,13 +67,18 @@ import {
   cancelHeatHandler,
   categoryBoardHandler,
   closeHeatHandler,
+  confirmCategoryWinnerHandler,
+  confirmOverallChampionHandler,
   getLiveDashboardHandler,
   listAttendanceCompetitionsHandler,
   listLiveCompetitionsHandler,
   nextTrunkNumberHandler,
   openHeatHandler,
   regenerateJudgeLinkHandler,
+  reopenHeatHandler,
   resetLiveScoringHandler,
+  resetRankingOverridesHandler,
+  saveRankingResultsHandler,
   searchAttendanceParticipantsHandler,
   searchParticipantsHandler,
   setRound1QualifiersHandler,
@@ -75,6 +87,8 @@ import {
   setTitleAwardsHandler,
   setAdminVoteTotalsHandler,
   setAdminRankingHandler,
+  undoCategoryWinnerHandler,
+  undoOverallChampionHandler,
   unlockJudgeSubmissionHandler,
   updateParticipantHandler,
 } from '../controllers/liveScoring.controller.js';
@@ -164,6 +178,13 @@ router.delete(
   deleteCompetitionPhoto
 );
 
+router.get('/trunk-ranges', listTrunkRangesHandler);
+router.put('/competitions/:id/trunk-ranges', adminSensitiveLimiter, saveCompetitionTrunkRangesHandler);
+router.get('/competitions/:id/participants', listCompetitionParticipantsHandler);
+router.get('/trunk-numbers/participants', searchTrunkParticipantsHandler);
+router.get('/trunk-numbers/next-free', getNextFreeTrunkNumberHandler);
+router.patch('/trunk-numbers/participants/:registrationId', adminSensitiveLimiter, assignParticipantTrunkHandler);
+
 router.get(
   '/competitions/:id/trunk-numbers',
   getCompetitionTrunkNumbersHandler
@@ -233,6 +254,7 @@ router.get('/judges', listJudgesHandler);
 router.post('/judges', adminSensitiveLimiter, createJudgeHandler);
 router.get('/judges/:id', getJudgeHandler);
 router.put('/judges/:id', adminSensitiveLimiter, updateJudgeHandler);
+router.post('/judges/:id/reset-link', adminSensitiveLimiter, resetJudgeLinkHandler);
 router.delete('/judges/:id', adminSensitiveLimiter, deleteJudgeHandler);
 
 // Competition-Specific Judges
@@ -253,6 +275,7 @@ router.get('/live/competitions', listLiveCompetitionsHandler);
 router.get('/live/competitions/:id', getLiveDashboardHandler);
 router.post('/live/competitions/:id/heats', openHeatHandler);
 router.post('/live/heats/:heatId/close', closeHeatHandler);
+router.post('/live/heats/:heatId/reopen', reopenHeatHandler);
 router.post('/live/heats/:heatId/cancel', cancelHeatHandler);
 router.post('/live/heats/:heatId/judges/:judgeId/unlock', unlockJudgeSubmissionHandler);
 router.put('/live/competitions/:id/qualifiers', setRound1QualifiersHandler);
@@ -262,6 +285,12 @@ router.put('/live/competitions/:id/titles', setTitleAwardsHandler);
 router.put('/live/competitions/:id/vote-totals', setAdminVoteTotalsHandler);
 router.put('/live/competitions/:id/ranking', setAdminRankingHandler);
 router.post('/live/competitions/:id/reset', resetLiveScoringHandler);
+router.post('/live/competitions/:id/rounds/:heatId/save-ranking', saveRankingResultsHandler);
+router.post('/live/competitions/:id/rounds/:heatId/reset-ranking', resetRankingOverridesHandler);
+router.post('/live/competitions/:id/category-winner', confirmCategoryWinnerHandler);
+router.delete('/live/competitions/:id/category-winner/:categoryId', undoCategoryWinnerHandler);
+router.post('/live/competitions/:id/overall-champion', confirmOverallChampionHandler);
+router.delete('/live/competitions/:id/overall-champion', undoOverallChampionHandler);
 router.post('/live/competitions/:id/judges/:judgeId/regenerate-link', regenerateJudgeLinkHandler);
 
 // Participant verification & category board
