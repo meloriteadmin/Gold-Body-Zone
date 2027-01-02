@@ -41,7 +41,7 @@ export const getLiveDashboardHandler = wrap((req) => getLiveDashboard(req.params
 export const openHeatHandler = wrap((req) => openHeat(req.params.id, req.body || {}, req.admin));
 export const closeHeatHandler = wrap((req) => closeHeat(req.params.heatId, req.admin));
 export const reopenHeatHandler = wrap((req) => reopenHeat(req.params.heatId, req.admin));
-export const cancelHeatHandler = wrap((req) => cancelHeat(req.params.heatId));
+export const cancelHeatHandler = wrap((req) => cancelHeat(req.params.heatId, req.admin));
 export const unlockJudgeSubmissionHandler = wrap((req) => unlockJudgeSubmission(req.params.heatId, req.params.judgeId));
 export const setRound1QualifiersHandler = wrap((req) => setRound1Qualifiers(req.params.id, req.body || {}, req.admin.id));
 export const setRound1AdvancementsHandler = wrap((req) => setRound1Advancements(req.params.id, req.body || {}, req.admin));

@@ -123,6 +123,9 @@ export function JudgingControlRoom1CategoryPage() {
   const reopenHeat = (heatId) =>
     run(() => apiClient.reopenLiveHeat(heatId), 'Round reopened. Existing submissions are preserved.');
 
+  const cancelHeat = (heatId) =>
+    run(() => apiClient.cancelLiveHeat(heatId), 'Tie-break cancelled.');
+
   const saveAdvance = (heatId, ids, opts = {}) =>
     run(
       () => apiClient.setLiveAdvancements(competitionId, heatId, ids, opts),
@@ -204,6 +207,7 @@ export function JudgingControlRoom1CategoryPage() {
             onOpenHeat={openLiveHeat}
             onCloseHeat={closeHeat}
             onReopenHeat={reopenHeat}
+            onCancelHeat={cancelHeat}
             onSaveAdvancements={(body) => saveAdvance(body.heatId, body.reset ? [] : body.registrationIds, { reset: body.reset })}
           />
 

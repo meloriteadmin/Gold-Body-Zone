@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -258,6 +258,7 @@ function RoundModal({
   onOpenHeat,
   onCloseHeat,
   onReopenHeat,
+  onCancelHeat,
   onSaveAdvancements,
 }) {
   const meta = ROUND_META[round];
@@ -388,6 +389,12 @@ function RoundModal({
   const [activeTitleTab, setActiveTitleTab] = useState(0);
   const [confirmState, setConfirmState] = useState(null);
   const [savingSelection, setSavingSelection] = useState(false);
+  const [tbSetupOpen, setTbSetupOpen] = useState(false);
+  const [tbSelectedIds, setTbSelectedIds] = useState(() => new Set());
+  const [tbPicks, setTbPicks] = useState('');
+  const [tbPicksEdited, setTbPicksEdited] = useState(false);
+  const [tbError, setTbError] = useState('');
+  const [dismissedApplyTbIds, setDismissedApplyTbIds] = useState(() => new Set());
 
   const togglePresetTitle = (title) => {
     setSelectedTitles((prev) =>
@@ -714,6 +721,92 @@ function RoundModal({
     };
     await onOpenHeat(body);
   };
+
+  // Cut-off tie info (from backend computeRound1Results -> cutoffTie, or fallback computeEliminationAutoSelection)
+  const cutoffTie = round === 1 ? (currentHeat?.liveResults?.cutoffTie || null) : null;
+  const clearlyInSet = useMemo(() => new Set(cutoffTie?.clearlyInIds || []), [cutoffTie?.clearlyInIds]);
+  const liveChildTb = useMemo(
+    () => (currentHeat?.tiebreaks || []).find((tb) => tb.status === 'OPEN') || null,
+    [currentHeat?.tiebreaks]
+  );
+  const latestClosedTb = useMemo(() => {
+    const closed = (currentHeat?.tiebreaks || []).filter((tb) => tb.status === 'CLOSED' && (tb.winnerIds || []).length > 0);
+    return closed[closed.length - 1] || null;
+  }, [currentHeat?.tiebreaks]);
+
+  const computeOpenPlaces = useCallback((selectedSet) => {
+    if (!targetN) return 0;
+    const keptClearlyIn = [...clearlyInSet].filter((id) => !selectedSet.has(id)).length;
+    return Math.max(0, targetN - keptClearlyIn);
+  }, [clearlyInSet, targetN]);
+
+  const openTbSetup = () => {
+    const initialIds = new Set(cutoffTie?.tiedIds || tiedCutoffIds);
+    const open = computeOpenPlaces(initialIds);
+    const maxAllowed = Math.max(1, initialIds.size - 1);
+    const defaultPick = Math.max(1, Math.min(open || 1, maxAllowed));
+    setTbSelectedIds(initialIds);
+    setTbPicks(String(defaultPick));
+    setTbPicksEdited(false);
+    setTbError('');
+    setTbSetupOpen(true);
+  };
+
+  const toggleTbAthlete = (id) => {
+    setTbSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      if (!tbPicksEdited) {
+        const open = computeOpenPlaces(next);
+        const maxAllowed = Math.max(1, next.size - 1);
+        setTbPicks(next.size >= 2 ? String(Math.max(1, Math.min(open || 1, maxAllowed))) : '');
+      }
+      return next;
+    });
+    setTbError('');
+  };
+
+  const tbOpenPlaces = computeOpenPlaces(tbSelectedIds);
+  const submitTbSetup = async () => {
+    const ids = [...tbSelectedIds];
+    if (ids.length < 2) {
+      setTbError('Select at least 2 athletes for the tie-break.');
+      return;
+    }
+    const parsed = Number(tbPicks);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed >= ids.length) {
+      setTbError(`Picks per judge must be between 1 and ${ids.length - 1}.`);
+      return;
+    }
+    setTbError('');
+    const ok = await onOpenHeat({
+      round: 1,
+      parentHeatId: currentHeat.heatId,
+      participantIds: ids,
+      selectionLimit: parsed,
+    });
+    if (ok) {
+      setTbSetupOpen(false);
+    }
+  };
+
+  const applyLatestTieBreakToAdvances = () => {
+    if (!latestClosedTb) return;
+    const baseClearlyIn = new Set(cutoffTie?.clearlyInIds || []);
+    (latestClosedTb.winnerIds || []).forEach((id) => baseClearlyIn.add(id));
+    setDraftIds(baseClearlyIn);
+    setIsDirty(true);
+    setDismissedApplyTbIds((prev) => new Set([...prev, latestClosedTb.id]));
+  };
+
+  const showApplyPrompt = Boolean(
+    round === 1
+    && isThisRoundClosed
+    && isDirty
+    && latestClosedTb
+    && !dismissedApplyTbIds.has(latestClosedTb.id)
+  );
 
   const closeWarning = submitted < totalJudges
     ? `${submitted} of ${totalJudges} judges submitted. Close anyway? Results will be locked.`
@@ -1131,13 +1224,85 @@ function RoundModal({
               {selectedCount} of {targetN} selected. You can still adjust or save this selection.
             </p>
           )}
+          {showApplyPrompt && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-3.5 py-2.5">
+              <span className="text-xs font-medium text-emerald-100">
+                Tie-break {latestClosedTb.tiebreakNumber} picked{' '}
+                <strong className="tabular-nums">
+                  {(latestClosedTb.winnerTrunks || []).map((n) => `#${n}`).join(', ')}
+                </strong>
+                . Apply to Advances?
+              </span>
+              <div className="flex items-center gap-2">
+                <AdminButton variant="primary" disabled={busy} onClick={applyLatestTieBreakToAdvances} className="min-h-8 px-3 py-1 text-xs">
+                  Apply
+                </AdminButton>
+                <AdminButton
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => setDismissedApplyTbIds((prev) => new Set([...prev, latestClosedTb.id]))}
+                  className="min-h-8 px-3 py-1 text-xs"
+                >
+                  Keep my ticks
+                </AdminButton>
+              </div>
+            </div>
+          )}
+
+          {round === 1 && (currentHeat?.tiebreaks || []).length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {currentHeat.tiebreaks.map((tb) => {
+                const isCancelled = tb.status === 'CANCELLED';
+                const isLive = tb.status === 'OPEN';
+                const statusWord = isCancelled ? 'cancelled' : isLive ? 'live' : 'closed';
+                return (
+                  <div
+                    key={tb.id}
+                    className={`inline-flex flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5 text-xs ${
+                      isLive
+                        ? 'border-amber-500/45 bg-amber-500/10 text-amber-100'
+                        : isCancelled
+                          ? 'border-white/10 bg-white/[0.03] text-zinc-400'
+                          : 'border-white/10 bg-[#1f1f1f] text-zinc-200'
+                    }`}
+                  >
+                    <span className="font-semibold tabular-nums">
+                      Tie-break {tb.tiebreakNumber}
+                      {!isCancelled && ` · ${tb.participantIds?.length || 0} athletes · ${tb.target ?? 1} pick${tb.target === 1 ? '' : 's'}`}
+                      {` · ${statusWord}`}
+                    </span>
+                    {isLive && (
+                      <>
+                        <span className="text-[11px] text-amber-200/80 tabular-nums">
+                          ({tb.submittedCount}/{tb.totalJudges} submitted)
+                        </span>
+                        {onCancelHeat && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmState({ type: 'CANCEL_TB', heatId: tb.id, label: `Tie-break ${tb.tiebreakNumber}` })}
+                            className="rounded border border-red-500/40 px-2 py-0.5 text-[11px] font-medium text-red-300 hover:bg-red-500/10 hover:text-red-200 disabled:opacity-40"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {tieInfo?.label && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/50 bg-amber-500/15 px-3.5 py-2.5">
               <span className="flex items-center gap-2 text-xs font-semibold text-amber-100">
                 <AlertTriangle className="size-4 shrink-0 text-amber-400" aria-hidden="true" />
-                {round === 1 && tiedCutoffIds.length > 0
-                  ? `${tieInfo.tieBadge}: ${tiedCutoffIds.length ? tiedCutoffTrunks : ''}. Select who advances.`
-                  : tieInfo.label}
+                {round === 1 && cutoffTie?.hasTie
+                  ? `${cutoffTie.openPlaces} place${cutoffTie.openPlaces === 1 ? '' : 's'} left · ${cutoffTie.tiedIds.length} athletes tied on ${cutoffTie.tiedVotes} vote${cutoffTie.tiedVotes === 1 ? '' : 's'}`
+                  : round === 1 && tiedCutoffIds.length > 0
+                    ? `${tieInfo.tieBadge}: ${tiedCutoffIds.length ? tiedCutoffTrunks : ''}. Select who advances.`
+                    : tieInfo.label}
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 {round === 1 && tiedCutoffIds.length > 0 && (
@@ -1150,7 +1315,19 @@ function RoundModal({
                     Tick all tied
                   </AdminButton>
                 )}
-                {!isThisRoundLive && (
+                {round === 1 && isThisRoundClosed && cutoffTie?.hasTie && (
+                  <AdminButton
+                    variant="secondary"
+                    disabled={busy || Boolean(liveChildTb) || isOtherHeatOpen}
+                    title={liveChildTb || isOtherHeatOpen ? 'Close the currently live form first.' : 'Open tie-break setup'}
+                    onClick={openTbSetup}
+                    className="min-h-9 px-3 py-1.5"
+                  >
+                    <Swords className="size-3.5 text-[#F15A24]" aria-hidden="true" />
+                    Start tie-break
+                  </AdminButton>
+                )}
+                {round !== 1 && !isThisRoundLive && (
                   <AdminButton
                     variant="secondary"
                     disabled={busy || isOtherHeatOpen}
@@ -1515,6 +1692,105 @@ function RoundModal({
         onConfirm={handleTieBreakConfirmed}
         onCancel={() => setConfirmState(null)}
       />
+      <AdminConfirmDialog
+        isOpen={confirmState?.type === 'CANCEL_TB'}
+        title={`Cancel ${confirmState?.label || 'tie-break'}?`}
+        message="This cancels the live tie-break immediately. Existing round results and Advances checkboxes will not change."
+        confirmLabel="Cancel tie-break"
+        tone="danger"
+        busy={busy}
+        onConfirm={async () => {
+          const id = confirmState?.heatId;
+          setConfirmState(null);
+          if (id && onCancelHeat) await onCancelHeat(id);
+        }}
+        onCancel={() => setConfirmState(null)}
+      />
+      {tbSetupOpen && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tie-break setup"
+          className={`fixed inset-0 ${Z_INDEX.NESTED_MODAL_OVERLAY} flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm`}
+          onClick={(e) => { if (e.target === e.currentTarget && !busy) setTbSetupOpen(false); }}
+        >
+          <div className={`relative ${Z_INDEX.NESTED_MODAL} flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171717] text-white shadow-2xl`}>
+            <div className="flex items-start justify-between gap-3 border-b border-white/10 px-5 py-4">
+              <div>
+                <h3 className="font-display text-2xl font-bold tracking-wide text-white uppercase">Tie-break setup</h3>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Selection re-vote only. Advances checkboxes are not changed during setup.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTbSetupOpen(false)}
+                aria-label="Close tie-break setup"
+                className="rounded-lg border border-white/10 p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-medium text-zinc-300">
+                  <span>Athletes in tie-break (min 2)</span>
+                  <span className="tabular-nums text-amber-300">{tbSelectedIds.size} selected</span>
+                </div>
+                <div className="max-h-60 divide-y divide-white/[0.06] overflow-y-auto rounded-xl border border-white/10 bg-[#121212]">
+                  {rows.map((r) => {
+                    const checked = tbSelectedIds.has(r.registrationId);
+                    const isClearlyIn = clearlyInSet.has(r.registrationId);
+                    return (
+                      <label key={r.registrationId} className="flex cursor-pointer items-center gap-3 px-3 py-2 text-xs hover:bg-white/[0.04]">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleTbAthlete(r.registrationId)}
+                          className="h-4 w-4 accent-[#F15A24]"
+                        />
+                        <span className="w-10 font-semibold text-[#fb784b] tabular-nums">#{r.participant?.trunkNumber ?? '—'}</span>
+                        <span className="min-w-0 flex-1 truncate text-white">{r.participant?.participantName || '—'}</span>
+                        <span className="tabular-nums text-zinc-400">{r.score ?? 0} votes</span>
+                        {isClearlyIn && <AdminStatusBadge tone="green">In</AdminStatusBadge>}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#1f1f1f] px-3.5 py-2.5 text-xs font-medium text-zinc-200">
+                <span>Picks per judge</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={tbPicks}
+                  onChange={(e) => {
+                    setTbPicks(e.target.value.replace(/\D/g, ''));
+                    setTbPicksEdited(true);
+                    setTbError('');
+                  }}
+                  onFocus={(e) => e.target.select()}
+                  className="h-9 w-16 rounded-lg border border-white/20 bg-[#121212] text-center text-sm font-semibold text-white tabular-nums focus:border-[#F15A24] focus:outline-none"
+                />
+              </label>
+              <p className="text-xs font-medium text-zinc-300 tabular-nums">
+                Tie-break · {tbSelectedIds.size} athlete{tbSelectedIds.size === 1 ? '' : 's'} · {tbPicks || '—'} pick{Number(tbPicks) === 1 ? '' : 's'} per judge · {tbOpenPlaces} place{tbOpenPlaces === 1 ? '' : 's'} open
+              </p>
+              {tbError && <p className="text-xs text-red-300">{tbError}</p>}
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-white/10 px-5 py-3.5">
+              <AdminButton variant="secondary" disabled={busy} onClick={() => setTbSetupOpen(false)}>
+                Cancel
+              </AdminButton>
+              <AdminButton variant="primary" disabled={busy || tbSelectedIds.size < 2} onClick={submitTbSetup}>
+                Start tie-break
+              </AdminButton>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </>
   );
 }
@@ -2023,6 +2299,7 @@ export function CategoryRoundButtons({
   onOpenHeat,
   onCloseHeat,
   onReopenHeat,
+  onCancelHeat,
   onSaveAdvancements,
   showComparisonTile = false,
   openModal: controlledOpenModal = undefined,
@@ -2103,6 +2380,7 @@ export function CategoryRoundButtons({
           onOpenHeat={onOpenHeat}
           onCloseHeat={onCloseHeat}
           onReopenHeat={onReopenHeat}
+          onCancelHeat={onCancelHeat}
           onSaveAdvancements={onSaveAdvancements}
         />
       )}
