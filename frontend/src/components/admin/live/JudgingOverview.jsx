@@ -59,22 +59,27 @@ function CategoryCard({ category, division, isLive, onClick }) {
 export function ResetScoringDialog({ isOpen, competitionName, busy, onConfirm, onCancel }) {
   const [typed, setTyped] = useState('');
   const inputRef = useRef(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
   useEffect(() => {
     if (!isOpen) return undefined;
     setTyped('');
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    window.setTimeout(() => inputRef.current?.focus(), 0);
+    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 0);
     const onKey = (e) => {
-      if (e.key === 'Escape' && !busy) onCancel?.();
+      if (e.key === 'Escape' && !busyRef.current) onCancelRef.current?.();
     };
     document.addEventListener('keydown', onKey);
     return () => {
+      window.clearTimeout(focusTimer);
       document.body.style.overflow = prev;
       document.removeEventListener('keydown', onKey);
     };
-  }, [isOpen, busy, onCancel]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
   const matches = typed.trim() === String(competitionName || '').trim();

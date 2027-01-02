@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, Loader2, RotateCcw } from 'lucide-react';
 import { AdminPageHeader, AdminToast, humanizeError } from '../components/admin/AdminUi.jsx';
@@ -19,12 +19,40 @@ export function JudgingControlRoom1CategoryPage() {
   const [flashError, setFlashError] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [openModal, setOpenModal] = useState(null);
+  const pendingDashRef = useRef(null);
+
+  const isEditingInsideDialog = () => {
+    const active = document.activeElement;
+    if (!active) return false;
+    const tag = active.tagName;
+    const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable;
+    return isInput && Boolean(active.closest('[role="dialog"], [role="alertdialog"]'));
+  };
+
+  useEffect(() => {
+    const handleFocusOut = () => {
+      window.setTimeout(() => {
+        if (pendingDashRef.current && !isEditingInsideDialog()) {
+          const next = pendingDashRef.current;
+          pendingDashRef.current = null;
+          setDash(next);
+        }
+      }, 0);
+    };
+    document.addEventListener('focusout', handleFocusOut);
+    return () => document.removeEventListener('focusout', handleFocusOut);
+  }, []);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
     try {
       const data = await apiClient.fetchLiveDashboard(competitionId);
-      setDash(data);
+      if (silent && isEditingInsideDialog()) {
+        pendingDashRef.current = data;
+      } else {
+        pendingDashRef.current = null;
+        setDash(data);
+      }
       setError('');
     } catch (err) {
       if (!silent) setError(humanizeError(err.message, 'Could not load category.'));

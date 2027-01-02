@@ -180,20 +180,23 @@ function detectTie(heat) {
 
 function SharedPortalModal({ title, subtitle, badge = null, onClose, children, footer = null }) {
   const closeRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    // Focus close button only once when modal mounts so polling never steals input focus
     closeRef.current?.focus();
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
+      if (e.key === 'Escape') onCloseRef.current?.();
     };
     document.addEventListener('keydown', onKey);
     return () => {
       document.body.style.overflow = prevOverflow;
       document.removeEventListener('keydown', onKey);
     };
-  }, [onClose]);
+  }, []);
 
   return createPortal(
     <div
@@ -320,12 +323,15 @@ function RoundModal({
   const [finalistCount, setFinalistCount] = useState(() => (
     rankedPool.length > 0 ? String(rankedPool.length) : ''
   ));
+  const finalistInitRef = useRef(rankedPool.length > 0);
 
   useEffect(() => {
-    if (round === 3 && rankedPool.length > 0 && finalistCount === '') {
+    // Initialize once when rankedPool arrives; never overwrite when user clears the input to type
+    if (round === 3 && rankedPool.length > 0 && !finalistInitRef.current) {
+      finalistInitRef.current = true;
       setFinalistCount(String(rankedPool.length));
     }
-  }, [round, rankedPool.length, finalistCount]);
+  }, [round, rankedPool.length]);
 
   const parsedFinalists = Number(finalistCount);
   const finalistsValid =

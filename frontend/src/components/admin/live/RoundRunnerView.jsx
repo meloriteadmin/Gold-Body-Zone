@@ -49,13 +49,13 @@ function ordinal(n) {
 // Admin Override Controls (Vote counts & Ranking order)
 // ---------------------------------------------------------------------------
 function AdminVoteControls({ heatId, rows, busy, onSave, overrideTitle = null }) {
-  const rowsKey = rows.map((r) => `${r.registrationId}:${r.votes}`).join(',');
-  const [totals, setTotals] = useState(() => Object.fromEntries(rows.map((r) => [r.registrationId, r.votes])));
+  const [totals, setTotals] = useState(() => Object.fromEntries(rows.map((r) => [r.registrationId, String(r.votes ?? 0)])));
   const [reason, setReason] = useState('');
   useEffect(() => {
-    setTotals(Object.fromEntries(rows.map((r) => [r.registrationId, r.votes])));
+    setTotals(Object.fromEntries(rows.map((r) => [r.registrationId, String(r.votes ?? 0)])));
+    // Reset only when switching to a different heat, never during live polling updates
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [heatId, rowsKey]);
+  }, [heatId]);
 
   return (
     <details className="mt-3 rounded-xl border border-white/10 bg-[#141416] p-3.5">
@@ -71,13 +71,13 @@ function AdminVoteControls({ heatId, rows, busy, onSave, overrideTitle = null })
               <small className="block text-zinc-400">Judge votes: {row.judgeVotes ?? row.votes}</small>
             </span>
             <input
-              type="number"
-              min="0"
-              max="999"
+              type="text"
               inputMode="numeric"
-              value={totals[row.registrationId] ?? 0}
-              onChange={(e) => setTotals((prev) => ({ ...prev, [row.registrationId]: e.target.value }))}
-              className="h-10 w-20 rounded-lg border border-white/20 bg-[#1c1c1e] px-2 text-center text-sm font-bold text-white"
+              pattern="[0-9]*"
+              value={totals[row.registrationId] ?? ''}
+              onChange={(e) => setTotals((prev) => ({ ...prev, [row.registrationId]: e.target.value.replace(/\D/g, '') }))}
+              onFocus={(e) => e.target.select()}
+              className="h-10 w-20 rounded-lg border border-white/20 bg-[#1c1c1e] px-2 text-center text-sm font-bold text-white tabular-nums"
             />
           </label>
         ))}
@@ -101,13 +101,13 @@ function AdminVoteControls({ heatId, rows, busy, onSave, overrideTitle = null })
 }
 
 function AdminRankingControls({ heatId, rows, busy, onSave }) {
-  const rowsKey = rows.map((r) => r.registrationId).join(',');
   const [order, setOrder] = useState(() => rows.map((r) => r.registrationId));
   const [reason, setReason] = useState('');
   useEffect(() => {
     setOrder(rows.map((r) => r.registrationId));
+    // Reset only when switching to a different heat, never during live polling updates
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [heatId, rowsKey]);
+  }, [heatId]);
   const byId = useMemo(() => new Map(rows.map((r) => [r.registrationId, r])), [rows]);
   const move = (idx, step) => {
     setOrder((prev) => {

@@ -62,12 +62,40 @@ export function JudgingControlRoom1DetailPage() {
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const menuRef = useRef(null);
+  const pendingDashRef = useRef(null);
+
+  const isEditingInsideDialog = () => {
+    const active = document.activeElement;
+    if (!active) return false;
+    const tag = active.tagName;
+    const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable;
+    return isInput && Boolean(active.closest('[role="dialog"], [role="alertdialog"]'));
+  };
+
+  useEffect(() => {
+    const handleFocusOut = () => {
+      window.setTimeout(() => {
+        if (pendingDashRef.current && !isEditingInsideDialog()) {
+          const next = pendingDashRef.current;
+          pendingDashRef.current = null;
+          setDash(next);
+        }
+      }, 0);
+    };
+    document.addEventListener('focusout', handleFocusOut);
+    return () => document.removeEventListener('focusout', handleFocusOut);
+  }, []);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
     try {
       const data = await apiClient.fetchLiveDashboard(competitionId);
-      setDash(data);
+      if (silent && isEditingInsideDialog()) {
+        pendingDashRef.current = data;
+      } else {
+        pendingDashRef.current = null;
+        setDash(data);
+      }
       setError('');
     } catch (err) {
       if (!silent) setError(humanizeError(err.message, 'Failed to load competition.'));
