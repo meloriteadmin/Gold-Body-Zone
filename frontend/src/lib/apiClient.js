@@ -707,6 +707,8 @@ export const apiClient = {
     }),
   closeLiveHeat: (heatId) =>
     request(`/admin/live/heats/${encodeURIComponent(heatId)}/close`, { method: 'POST' }),
+  reopenLiveHeat: (heatId) =>
+    request(`/admin/live/heats/${encodeURIComponent(heatId)}/reopen`, { method: 'POST' }),
   cancelLiveHeat: (heatId) =>
     request(`/admin/live/heats/${encodeURIComponent(heatId)}/cancel`, { method: 'POST' }),
   unlockLiveJudgeSheet: (heatId, judgeId) =>
@@ -719,8 +721,8 @@ export const apiClient = {
       method: 'PUT',
       body: payload,
     }),
-  setLiveAdvancements: (competitionId, heatId, registrationIds) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/advancements`, {
-    method: 'PUT', body: { heatId, registrationIds },
+  setLiveAdvancements: (competitionId, heatId, registrationIds, opts = {}) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/advancements`, {
+    method: 'PUT', body: { heatId, registrationIds, ...(opts?.reset ? { reset: true } : {}) },
   }),
   setCategoryPlacements: (competitionId, categoryId, groupId, registrationIds) => request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/category-placements`, {
     method: 'PUT', body: { categoryId, groupId, registrationIds },
@@ -738,6 +740,8 @@ export const apiClient = {
     }),
   resetLiveScoring: (competitionId) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/reset`, { method: 'POST' }),
+  resetJudgeLink: (judgeId) =>
+    request(`/admin/judges/${encodeURIComponent(judgeId)}/reset-link`, { method: 'POST' }),
   regenerateLiveJudgeLink: (competitionId, judgeId) =>
     request(
       `/admin/live/competitions/${encodeURIComponent(competitionId)}/judges/${encodeURIComponent(judgeId)}/regenerate-link`,
@@ -760,8 +764,9 @@ export const apiClient = {
       body: payload,
     }),
 
-  // Judge scoring portal (public, private token)
-  fetchJudgeScoringState: (token) => request(`/scoring/${encodeURIComponent(token)}`),
+  // Judge scoring portal (public, private token — server decides what is live)
+  fetchJudgeScoringState: (token) =>
+    request(`/scoring/${encodeURIComponent(token)}`),
   submitJudgeScoringSheet: (token, heatId, payload) =>
     request(`/scoring/${encodeURIComponent(token)}/submit`, {
       method: 'POST',

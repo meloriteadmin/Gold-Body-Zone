@@ -58,6 +58,7 @@ import {
   listEligibleCompetitionsHandler,
   listJudgesHandler,
   removeJudgeFromCompetitionHandler,
+  resetJudgeLinkHandler,
   revokeJudgingSessionHandler,
   startJudgingSessionHandler,
   updateJudgeHandler,
@@ -72,6 +73,7 @@ import {
   nextTrunkNumberHandler,
   openHeatHandler,
   regenerateJudgeLinkHandler,
+  reopenHeatHandler,
   resetLiveScoringHandler,
   searchAttendanceParticipantsHandler,
   searchParticipantsHandler,
@@ -246,6 +248,7 @@ router.get('/judges', listJudgesHandler);
 router.post('/judges', adminSensitiveLimiter, createJudgeHandler);
 router.get('/judges/:id', getJudgeHandler);
 router.put('/judges/:id', adminSensitiveLimiter, updateJudgeHandler);
+router.post('/judges/:id/reset-link', adminSensitiveLimiter, resetJudgeLinkHandler);
 router.delete('/judges/:id', adminSensitiveLimiter, deleteJudgeHandler);
 
 // Competition-Specific Judges
@@ -266,6 +269,7 @@ router.get('/live/competitions', listLiveCompetitionsHandler);
 router.get('/live/competitions/:id', getLiveDashboardHandler);
 router.post('/live/competitions/:id/heats', openHeatHandler);
 router.post('/live/heats/:heatId/close', closeHeatHandler);
+router.post('/live/heats/:heatId/reopen', reopenHeatHandler);
 router.post('/live/heats/:heatId/cancel', cancelHeatHandler);
 router.post('/live/heats/:heatId/judges/:judgeId/unlock', unlockJudgeSubmissionHandler);
 router.put('/live/competitions/:id/qualifiers', setRound1QualifiersHandler);

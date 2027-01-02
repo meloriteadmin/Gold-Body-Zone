@@ -310,7 +310,36 @@ test('Elimination popup: any order, one open round, selectionLimit, tie, manual 
       (err) => (err.statusCode ?? err.status) === 400
     );
 
-    // 10. Verify audit trail
+    // 10. Full submit path test via submitJudgeScores (exercises getCompetitionPanel(heat.competitionId, tx))
+    const { heat: fullElim } = await openHeat(
+      f.comp.id,
+      { round: 1, categoryId: f.catB.id, selectionLimit: 1 },
+      admin
+    );
+    const subRes1 = await submitJudgeScores(f.judge1.accessToken, {
+      heatId: fullElim.id,
+      payload: { selected: [f.b1.id] },
+    });
+    assert.equal(subRes1.submitted, true);
+    const subRes2 = await submitJudgeScores(f.judge2.accessToken, {
+      heatId: fullElim.id,
+      payload: { selected: [f.b2.id] },
+    });
+    assert.equal(subRes2.submitted, true);
+    // Double submission blocked
+    await assert.rejects(
+      () => submitJudgeScores(f.judge1.accessToken, { heatId: fullElim.id, payload: { selected: [f.b1.id] } }),
+      (err) => (err.statusCode ?? err.status) === 409
+    );
+    const afterFullDash = await getLiveDashboard(f.comp.id);
+    const fullCatB = afterFullDash.round1.divisions.find((d) => d.categoryId === f.catB.id);
+    const fullEntry = fullCatB.rounds.find((r) => r.heatId === fullElim.id);
+    assert.equal(fullEntry.judgesSubmitted, 2);
+    if (fullEntry.status === 'OPEN') {
+      await closeHeat(fullElim.id, admin);
+    }
+
+    // 11. Verify audit trail
     const audits = await prisma.liveHeatAudit.findMany({ where: { competitionId: f.comp.id } });
     const actions = new Set(audits.map((a) => a.action));
     assert.ok(actions.has('OPEN'));

@@ -56,7 +56,7 @@ function CategoryCard({ category, division, isLive, onClick }) {
   );
 }
 
-function ResetScoringDialog({ isOpen, competitionName, busy, onConfirm, onCancel }) {
+export function ResetScoringDialog({ isOpen, competitionName, busy, onConfirm, onCancel }) {
   const [typed, setTyped] = useState('');
   const inputRef = useRef(null);
 
