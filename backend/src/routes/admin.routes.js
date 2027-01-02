@@ -68,6 +68,7 @@ import {
   categoryBoardHandler,
   closeHeatHandler,
   getLiveDashboardHandler,
+  getLiveDashboardVersionHandler,
   listAttendanceCompetitionsHandler,
   listLiveCompetitionsHandler,
   nextTrunkNumberHandler,
@@ -266,6 +267,7 @@ router.get('/judging/sessions/:id/results', getSessionResultsHandler);
 
 // Live round-based scoring (Form 1 / Form 2 / Form 3)
 router.get('/live/competitions', listLiveCompetitionsHandler);
+router.get('/live/competitions/:id/version', getLiveDashboardVersionHandler);
 router.get('/live/competitions/:id', getLiveDashboardHandler);
 router.post('/live/competitions/:id/heats', openHeatHandler);
 router.post('/live/heats/:heatId/close', closeHeatHandler);

@@ -21,6 +21,7 @@ import { CompetitionCard } from '../components/admin/CompetitionCard.jsx';
 import { CreateJudgeModal, LiveJudgesPanel } from '../components/admin/live/LiveJudgesPanel.jsx';
 import { IosNavBar } from '../components/admin/live/liveUi.jsx';
 import { apiClient } from '../lib/apiClient.js';
+import { useVisibilityPoll } from '../lib/useVisibilityPoll.js';
 
 export function JudgingControlRoom1Page() {
   const [params, setParams] = useSearchParams();
@@ -76,13 +77,7 @@ export function JudgingControlRoom1Page() {
     return () => window.removeEventListener('admin-data-changed', refresh);
   }, [loadCompetitions, loadJudges]);
 
-  useEffect(() => {
-    if (tab === 'judges') return undefined;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) loadCompetitions({ silent: true });
-    }, 15000);
-    return () => window.clearInterval(timer);
-  }, [tab, loadCompetitions]);
+  useVisibilityPoll(() => loadCompetitions({ silent: true }), 15000, tab !== 'judges');
 
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();

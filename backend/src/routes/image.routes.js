@@ -34,7 +34,7 @@ router.get('/:folder/:name', async (req, res, next) => {
       root: path.dirname(filename),
       headers: {
         'Content-Type': mime,
-        'Cache-Control': publicImage ? 'public, max-age=3600' : 'private, no-store',
+        'Cache-Control': publicImage ? 'public, max-age=86400, stale-while-revalidate=604800' : 'private, no-store',
       },
     });
   } catch (err) { next(err); }

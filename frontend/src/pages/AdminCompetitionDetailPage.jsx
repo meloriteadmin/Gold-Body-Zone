@@ -39,6 +39,7 @@ import { RegistrationDetailModal } from '../components/admin/RegistrationDetailM
 import { StatusBadge } from '../components/common/StatusBadge.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
+import { useVisibilityPoll } from '../lib/useVisibilityPoll.js';
 import {
   getCompetitionPoster,
   getCompetitionStatus,
@@ -146,13 +147,7 @@ export function AdminCompetitionDetailPage() {
     return () => window.removeEventListener('admin-data-changed', refresh);
   }, [loadCompetition]);
 
-  useEffect(() => {
-    if (activeTab !== 'registrations') return undefined;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) loadCompetition({ silent: true });
-    }, 15_000);
-    return () => window.clearInterval(timer);
-  }, [activeTab, loadCompetition]);
+  useVisibilityPoll(() => loadCompetition({ silent: true }), 15_000, activeTab === 'registrations');
 
   useEffect(() => {
     setRegistrationPage(1);

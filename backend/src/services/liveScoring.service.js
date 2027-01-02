@@ -150,6 +150,7 @@ async function recordLiveHeatAudit(tx, {
   newValues = {},
 }) {
   if (!tx?.liveHeatAudit) return;
+  invalidateLiveDashboardCache(competitionId);
   await tx.liveHeatAudit.create({
     data: {
       heatId,
@@ -235,6 +236,7 @@ export async function regenerateJudgeLink(_competitionId, judgeId) {
       where: { id: judgeId },
       data: { accessToken: newToken },
     });
+    invalidateLiveDashboardCache();
     return { judgeId, accessToken: updated.accessToken };
   });
 }
@@ -727,8 +729,76 @@ export async function listLiveCompetitions() {
   });
 }
 
+// ---------------------------------------------------------------------------
+// In-memory live dashboard cache + lightweight version probe
+// ---------------------------------------------------------------------------
+const liveDashboardCache = new Map(); // competitionId -> { version, data, cachedAt }
+const LIVE_CACHE_TTL_MS = 60_000;
+
+export function invalidateLiveDashboardCache(competitionId = null) {
+  if (!competitionId) {
+    liveDashboardCache.clear();
+    return;
+  }
+  liveDashboardCache.delete(competitionId);
+}
+
+/**
+ * Lightweight version fingerprint for a competition's live scoring state.
+ * Clients poll this tiny endpoint (~80 bytes) and only fetch the full
+ * dashboard when the version string changes.
+ */
+export async function getLiveDashboardVersion(competitionId) {
+  return withMigrationHint(async () => {
+    const prisma = getPrismaClient();
+    const [heatAgg, subAgg, stateRow, regAgg, judgeCount] = await Promise.all([
+      prisma.liveHeat.aggregate({
+        where: { competitionId },
+        _count: { _all: true },
+        _max: { updatedAt: true },
+      }),
+      prisma.liveHeatSubmission.aggregate({
+        where: { heat: { competitionId } },
+        _count: { _all: true },
+        _max: { submittedAt: true },
+      }),
+      prisma.liveCompetitionState.findUnique({
+        where: { competitionId },
+        select: { updatedAt: true },
+      }),
+      prisma.registration.aggregate({
+        where: { competitionId },
+        _count: { _all: true },
+        _max: { updatedAt: true },
+      }),
+      prisma.competitionJudge.count({ where: { competitionId } }),
+    ]);
+
+    const parts = [
+      heatAgg?._count?._all || 0,
+      heatAgg?._max?.updatedAt ? new Date(heatAgg._max.updatedAt).getTime() : 0,
+      subAgg?._count?._all || 0,
+      subAgg?._max?.submittedAt ? new Date(subAgg._max.submittedAt).getTime() : 0,
+      stateRow?.updatedAt ? new Date(stateRow.updatedAt).getTime() : 0,
+      regAgg?._count?._all || 0,
+      regAgg?._max?.updatedAt ? new Date(regAgg._max.updatedAt).getTime() : 0,
+      judgeCount || 0,
+    ];
+    return {
+      competitionId,
+      version: parts.join(':'),
+    };
+  });
+}
+
 export async function getLiveDashboard(competitionId) {
   return withMigrationHint(async () => {
+    const { version } = await getLiveDashboardVersion(competitionId);
+    const cached = liveDashboardCache.get(competitionId);
+    if (cached && cached.version === version && Date.now() - cached.cachedAt < LIVE_CACHE_TTL_MS) {
+      return cached.data;
+    }
+
     const prisma = getPrismaClient();
     const competition = await loadCompetition(prisma, competitionId);
     const categoriesById = new Map(competition.categories.map((c) => [c.id, c]));
@@ -1064,7 +1134,7 @@ export async function getLiveDashboard(competitionId) {
       .map((r) => participantsById.get(r.id))
       .sort(compareTrunk);
 
-    return {
+    const payload = {
       competition: {
         id: competition.id,
         name: competition.name,
@@ -1095,8 +1165,16 @@ export async function getLiveDashboard(competitionId) {
       absentParticipants: registrations.filter((r) => hasVerifiedAttendance(r) && r.trunkNumber == null).map((r) => participantsById.get(r.id)).filter(Boolean),
       decisionLog: Array.isArray(state.decisionLog) ? state.decisionLog.slice(-30).reverse() : [],
       standardTitles: STANDARD_TITLES,
+      version,
       serverTime: new Date().toISOString(),
     };
+    // Keep cache bounded
+    if (liveDashboardCache.size > 50) {
+      const oldestKey = liveDashboardCache.keys().next().value;
+      if (oldestKey) liveDashboardCache.delete(oldestKey);
+    }
+    liveDashboardCache.set(competitionId, { version, data: payload, cachedAt: Date.now() });
+    return payload;
   });
 }
 
@@ -1781,6 +1859,7 @@ export async function cancelHeat(heatId) {
       where: { id: heatId },
       data: { status: LIVE_HEAT_STATUS.CANCELLED, closedAt: new Date() },
     });
+    invalidateLiveDashboardCache(heat.competitionId);
     return { heatId, status: LIVE_HEAT_STATUS.CANCELLED };
   });
 }
@@ -1794,6 +1873,7 @@ export async function unlockJudgeSubmission(heatId, judgeId) {
       throw new HttpError(400, 'A judge sheet can only be reopened while the heat is open.');
     }
     const result = await prisma.liveHeatSubmission.deleteMany({ where: { heatId, judgeId } });
+    invalidateLiveDashboardCache(heat.competitionId);
     return { heatId, judgeId, reopened: result.count > 0 };
   });
 }
@@ -2040,6 +2120,7 @@ export async function resetLiveScoring(competitionId) {
       prisma.liveHeat.deleteMany({ where: { competitionId } }),
       prisma.liveCompetitionState.deleteMany({ where: { competitionId } }),
     ]);
+    invalidateLiveDashboardCache(competitionId);
     return { reset: true };
   });
 }
@@ -2136,7 +2217,7 @@ export async function resolveJudgeToken(prisma, token, requestedCompetitionId = 
   };
 }
 
-export async function getJudgeScoringState(token) {
+export async function getJudgeScoringState(token, knownVersion = '') {
   return withMigrationHint(async () => {
     const prisma = getPrismaClient();
     // Server decides what the judge sees — never accept a competitionId from the client.
@@ -2159,8 +2240,13 @@ export async function getJudgeScoringState(token) {
       : null;
 
     if (!openHeat) {
+      const version = `WAIT:${resolved.judgeId}`;
+      if (knownVersion && knownVersion === version) {
+        return { unchanged: true, version };
+      }
       return {
         screen: 'WAITING',
+        version,
         judge: { name: resolved.judge.name },
         competition: null,
         heat: null,
@@ -2169,15 +2255,21 @@ export async function getJudgeScoringState(token) {
       };
     }
 
-    const [submission, regs] = await Promise.all([
-      prisma.liveHeatSubmission.findUnique({
-        where: { heatId_judgeId: { heatId: openHeat.id, judgeId: resolved.judgeId } },
-      }),
-      prisma.registration.findMany({
-        where: { id: { in: asIdArray(openHeat.participantIds) } },
-        select: { id: true, trunkNumber: true },
-      }),
-    ]);
+    const submission = await prisma.liveHeatSubmission.findUnique({
+      where: { heatId_judgeId: { heatId: openHeat.id, judgeId: resolved.judgeId } },
+    });
+    const screen = submission ? 'SUBMITTED' : 'FORM';
+    const heatUpdated = openHeat.updatedAt ? new Date(openHeat.updatedAt).getTime() : 0;
+    const subAt = submission?.submittedAt ? new Date(submission.submittedAt).getTime() : 0;
+    const version = `${screen}:${openHeat.id}:${heatUpdated}:${subAt}`;
+    if (knownVersion && knownVersion === version) {
+      return { unchanged: true, version };
+    }
+
+    const regs = await prisma.registration.findMany({
+      where: { id: { in: asIdArray(openHeat.participantIds) } },
+      select: { id: true, trunkNumber: true },
+    });
     const participants = regs
       .map((r) => ({ id: r.id, trunkNumber: r.trunkNumber }))
       .sort(compareTrunk);
@@ -2192,7 +2284,8 @@ export async function getJudgeScoringState(token) {
     }
 
     return {
-      screen: submission ? 'SUBMITTED' : 'FORM',
+      screen,
+      version,
       judge: { name: resolved.judge.name },
       competition: {
         id: openHeat.competition.id,
@@ -2341,6 +2434,7 @@ export async function submitJudgeScores(token, body = {}) {
           data: { status: LIVE_HEAT_STATUS.CLOSED, closedAt: new Date() },
         });
       }
+      invalidateLiveDashboardCache(heat.competitionId);
       return { submitted: true, autoClosed };
     });
   });

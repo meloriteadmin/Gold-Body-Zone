@@ -3,6 +3,7 @@ import {
   closeHeat,
   getJudgeScoringState,
   getLiveDashboard,
+  getLiveDashboardVersion,
   listLiveCompetitions,
   openHeat,
   regenerateJudgeLink,
@@ -37,6 +38,7 @@ const wrap = (fn) => async (req, res, next) => {
 
 // Admin — live scoring
 export const listLiveCompetitionsHandler = wrap(async () => ({ competitions: await listLiveCompetitions() }));
+export const getLiveDashboardVersionHandler = wrap((req) => getLiveDashboardVersion(req.params.id));
 export const getLiveDashboardHandler = wrap((req) => getLiveDashboard(req.params.id));
 export const openHeatHandler = wrap((req) => openHeat(req.params.id, req.body || {}, req.admin));
 export const closeHeatHandler = wrap((req) => closeHeat(req.params.heatId, req.admin));
@@ -65,5 +67,7 @@ export const updateParticipantHandler = wrap(async (req) => ({
 }));
 
 // Judge portal (public, token protected)
-export const judgeScoringStateHandler = wrap((req) => getJudgeScoringState(req.params.token));
+export const judgeScoringStateHandler = wrap((req) =>
+  getJudgeScoringState(req.params.token, typeof req.query.v === 'string' ? req.query.v : '')
+);
 export const judgeSubmitHandler = wrap((req) => submitJudgeScores(req.params.token, req.body || {}));

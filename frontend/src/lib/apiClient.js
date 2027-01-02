@@ -698,6 +698,8 @@ export const apiClient = {
   // LIVE ROUND SCORING (admin)
   // -------------------------------------------------------------
   fetchLiveCompetitions: () => request('/admin/live/competitions'),
+  fetchLiveDashboardVersion: (competitionId) =>
+    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/version`),
   fetchLiveDashboard: (competitionId) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}`),
   openLiveHeat: (competitionId, payload) =>
@@ -765,8 +767,10 @@ export const apiClient = {
     }),
 
   // Judge scoring portal (public, private token — server decides what is live)
-  fetchJudgeScoringState: (token) =>
-    request(`/scoring/${encodeURIComponent(token)}`),
+  fetchJudgeScoringState: (token, knownVersion = '') =>
+    request(
+      `/scoring/${encodeURIComponent(token)}${knownVersion ? `?v=${encodeURIComponent(knownVersion)}` : ''}`
+    ),
   submitJudgeScoringSheet: (token, heatId, payload) =>
     request(`/scoring/${encodeURIComponent(token)}/submit`, {
       method: 'POST',

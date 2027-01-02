@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, Loader2, RotateCcw } from 'lucide-react';
 import { AdminPageHeader, AdminToast, humanizeError } from '../components/admin/AdminUi.jsx';
@@ -7,6 +7,7 @@ import { CategoryRoundButtons } from '../components/admin/live/CategoryRoundModa
 import { ResetScoringDialog } from '../components/admin/live/JudgingOverview.jsx';
 import { GhostButton } from '../components/admin/live/liveUi.jsx';
 import { apiClient } from '../lib/apiClient.js';
+import { useVisibilityPoll } from '../lib/useVisibilityPoll.js';
 
 export function JudgingControlRoom1CategoryPage() {
   const { competitionId, categoryId } = useParams();
@@ -19,11 +20,13 @@ export function JudgingControlRoom1CategoryPage() {
   const [flashError, setFlashError] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [openModal, setOpenModal] = useState(null);
+  const versionRef = useRef('');
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
     try {
       const data = await apiClient.fetchLiveDashboard(competitionId);
+      if (data?.version) versionRef.current = data.version;
       setDash(data);
       setError('');
     } catch (err) {
@@ -33,16 +36,21 @@ export function JudgingControlRoom1CategoryPage() {
     }
   }, [competitionId]);
 
+  const checkVersionAndLoad = useCallback(async () => {
+    try {
+      const res = await apiClient.fetchLiveDashboardVersion(competitionId);
+      if (res?.version && res.version === versionRef.current) return;
+      await load({ silent: true });
+    } catch {
+      /* ignore transient background poll failure */
+    }
+  }, [competitionId, load]);
+
   useEffect(() => {
     load();
   }, [load]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (!document.hidden) load({ silent: true });
-    }, dash?.openHeat ? 1500 : 5000);
-    return () => window.clearInterval(timer);
-  }, [load, dash?.openHeat]);
+  useVisibilityPoll(checkVersionAndLoad, 2000, Boolean(competitionId));
 
   useEffect(() => {
     if (!flash) return undefined;

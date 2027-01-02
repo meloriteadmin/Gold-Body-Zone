@@ -3,6 +3,7 @@ import express from 'express';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env.js';
+import { responseCompression } from './middleware/compression.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import apiRoutes from './routes/index.js';
@@ -70,6 +71,7 @@ export function createApp() {
     })
   );
   app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
+  app.use(responseCompression());
   app.use(
     express.json({
       limit: '1mb',
