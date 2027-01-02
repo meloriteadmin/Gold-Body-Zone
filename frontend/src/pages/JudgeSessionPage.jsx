@@ -20,7 +20,6 @@ import {
   Users,
 } from 'lucide-react';
 import { apiClient } from '../lib/apiClient.js';
-import { useVisibilityPoll } from '../lib/useVisibilityPoll.js';
 import { formatDate } from '../utils/formatters.js';
 
 const WINNER_TITLES = [
@@ -167,9 +166,13 @@ export function JudgeSessionPage() {
   useEffect(() => {
     if (!identifiedJudge?.id) return;
     loadProgression();
-  }, [identifiedJudge, loadProgression]);
 
-  useVisibilityPoll(loadProgression, 3000, Boolean(identifiedJudge?.id));
+    const interval = setInterval(() => {
+      loadProgression();
+    }, 3000);
+
+    return () => clearInterval(interval);
+  }, [identifiedJudge, loadProgression]);
 
   // Load participants, existing selections, and rankings for active category/group
   const loadCategoryJudgingData = useCallback(async () => {

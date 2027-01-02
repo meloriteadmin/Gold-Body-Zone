@@ -698,8 +698,6 @@ export const apiClient = {
   // LIVE ROUND SCORING (admin)
   // -------------------------------------------------------------
   fetchLiveCompetitions: () => request('/admin/live/competitions'),
-  fetchLiveDashboardVersion: (competitionId) =>
-    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/version`),
   fetchLiveDashboard: (competitionId) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}`),
   openLiveHeat: (competitionId, payload) =>
@@ -742,8 +740,6 @@ export const apiClient = {
     }),
   resetLiveScoring: (competitionId) =>
     request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/reset`, { method: 'POST' }),
-  resetRoundOverrides: (competitionId, heatId) =>
-    request(`/admin/live/competitions/${encodeURIComponent(competitionId)}/rounds/${encodeURIComponent(heatId)}/reset-overrides`, { method: 'POST' }),
   resetJudgeLink: (judgeId) =>
     request(`/admin/judges/${encodeURIComponent(judgeId)}/reset-link`, { method: 'POST' }),
   regenerateLiveJudgeLink: (competitionId, judgeId) =>
@@ -769,10 +765,8 @@ export const apiClient = {
     }),
 
   // Judge scoring portal (public, private token — server decides what is live)
-  fetchJudgeScoringState: (token, knownVersion = '') =>
-    request(
-      `/scoring/${encodeURIComponent(token)}${knownVersion ? `?v=${encodeURIComponent(knownVersion)}` : ''}`
-    ),
+  fetchJudgeScoringState: (token) =>
+    request(`/scoring/${encodeURIComponent(token)}`),
   submitJudgeScoringSheet: (token, heatId, payload) =>
     request(`/scoring/${encodeURIComponent(token)}/submit`, {
       method: 'POST',

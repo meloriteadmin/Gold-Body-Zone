@@ -14,7 +14,6 @@ import {
 } from '../components/admin/AdminUi.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { apiClient } from '../lib/apiClient.js';
-import { useVisibilityPoll } from '../lib/useVisibilityPoll.js';
 import { formatDate, formatDateTime } from '../utils/formatters.js';
 
 const number = new Intl.NumberFormat('en-IN');
@@ -237,9 +236,9 @@ export function DashboardOverviewPage() {
 
   useEffect(() => {
     loadStorage();
+    const timer = window.setInterval(loadStorage, 60_000);
+    return () => window.clearInterval(timer);
   }, [loadStorage]);
-
-  useVisibilityPoll(loadStorage, 60_000, true);
 
   const stats = dashboard?.stats;
   const today = new Intl.DateTimeFormat('en-IN', {

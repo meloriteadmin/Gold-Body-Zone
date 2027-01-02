@@ -237,13 +237,8 @@ export function AdminConfirmDialog({
   busy = false,
   onConfirm,
   onCancel,
-  children = null,
 }) {
   const cancelRef = useRef(null);
-  const onCancelRef = useRef(onCancel);
-  onCancelRef.current = onCancel;
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -251,14 +246,14 @@ export function AdminConfirmDialog({
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (e) => {
-      if (e.key === 'Escape' && !busyRef.current) onCancelRef.current?.();
+      if (e.key === 'Escape' && !busy) onCancel?.();
     };
     document.addEventListener('keydown', onKey);
     return () => {
       document.body.style.overflow = prev;
       document.removeEventListener('keydown', onKey);
     };
-  }, [isOpen]);
+  }, [isOpen, busy, onCancel]);
 
   if (!isOpen) return null;
 
@@ -277,7 +272,6 @@ export function AdminConfirmDialog({
           {title}
         </h3>
         <p className="mt-2 text-sm leading-relaxed text-zinc-300">{message}</p>
-        {children}
         <div className="mt-6 flex items-center justify-end gap-2.5">
           <AdminButton
             ref={cancelRef}

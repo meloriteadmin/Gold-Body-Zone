@@ -17,8 +17,6 @@ export function CompetitionPosterCard({ competition }) {
       <img
         src={posterSrc}
         alt={competition.name}
-        width="480"
-        height="600"
         loading="lazy"
         decoding="async"
         className="h-full w-full object-cover object-top transition-transform duration-500 ease-out group-hover:scale-105"

@@ -30,7 +30,6 @@ import { ResetScoringDialog } from '../components/admin/live/JudgingOverview.jsx
 import { RoundRunnerView } from '../components/admin/live/RoundRunnerView.jsx';
 import { GhostButton, IosNavBar } from '../components/admin/live/liveUi.jsx';
 import { apiClient } from '../lib/apiClient.js';
-import { useVisibilityPoll } from '../lib/useVisibilityPoll.js';
 import { formatDate } from '../utils/formatters.js';
 
 const number = new Intl.NumberFormat('en-IN');
@@ -63,13 +62,11 @@ export function JudgingControlRoom1DetailPage() {
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const menuRef = useRef(null);
-  const versionRef = useRef('');
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
     try {
       const data = await apiClient.fetchLiveDashboard(competitionId);
-      if (data?.version) versionRef.current = data.version;
       setDash(data);
       setError('');
     } catch (err) {
@@ -79,21 +76,16 @@ export function JudgingControlRoom1DetailPage() {
     }
   }, [competitionId]);
 
-  const checkVersionAndLoad = useCallback(async () => {
-    try {
-      const res = await apiClient.fetchLiveDashboardVersion(competitionId);
-      if (res?.version && res.version === versionRef.current) return;
-      await load({ silent: true });
-    } catch {
-      /* ignore transient background poll failure */
-    }
-  }, [competitionId, load]);
-
   useEffect(() => {
     load();
   }, [load]);
 
-  useVisibilityPoll(checkVersionAndLoad, 2000, Boolean(competitionId));
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) load({ silent: true });
+    }, dash?.openHeat ? 1500 : 5000);
+    return () => window.clearInterval(timer);
+  }, [load, dash?.openHeat]);
 
   useEffect(() => {
     if (!flash) return undefined;

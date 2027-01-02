@@ -68,7 +68,6 @@ import {
   categoryBoardHandler,
   closeHeatHandler,
   getLiveDashboardHandler,
-  getLiveDashboardVersionHandler,
   listAttendanceCompetitionsHandler,
   listLiveCompetitionsHandler,
   nextTrunkNumberHandler,
@@ -76,7 +75,6 @@ import {
   regenerateJudgeLinkHandler,
   reopenHeatHandler,
   resetLiveScoringHandler,
-  resetRoundOverridesHandler,
   searchAttendanceParticipantsHandler,
   searchParticipantsHandler,
   setRound1QualifiersHandler,
@@ -268,7 +266,6 @@ router.get('/judging/sessions/:id/results', getSessionResultsHandler);
 
 // Live round-based scoring (Form 1 / Form 2 / Form 3)
 router.get('/live/competitions', listLiveCompetitionsHandler);
-router.get('/live/competitions/:id/version', getLiveDashboardVersionHandler);
 router.get('/live/competitions/:id', getLiveDashboardHandler);
 router.post('/live/competitions/:id/heats', openHeatHandler);
 router.post('/live/heats/:heatId/close', closeHeatHandler);
@@ -282,7 +279,6 @@ router.put('/live/competitions/:id/titles', setTitleAwardsHandler);
 router.put('/live/competitions/:id/vote-totals', setAdminVoteTotalsHandler);
 router.put('/live/competitions/:id/ranking', setAdminRankingHandler);
 router.post('/live/competitions/:id/reset', resetLiveScoringHandler);
-router.post('/live/competitions/:id/rounds/:heatId/reset-overrides', resetRoundOverridesHandler);
 router.post('/live/competitions/:id/judges/:judgeId/regenerate-link', regenerateJudgeLinkHandler);
 
 // Participant verification & category board

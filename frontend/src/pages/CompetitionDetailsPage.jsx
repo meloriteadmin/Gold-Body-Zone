@@ -425,9 +425,6 @@ export function CompetitionDetailsPage() {
               <img
                 src={posterSrc}
                 alt={`${competition.name} official poster`}
-                width="640"
-                height="800"
-                decoding="async"
                 className="h-full w-full object-cover object-top"
               />
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#101010]/70 via-transparent to-transparent" />

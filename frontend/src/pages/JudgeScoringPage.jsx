@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Dumbbell, Loader2, RotateCcw, Send, X } from 'lucide-react';
 import { apiClient } from '../lib/apiClient.js';
-import { useVisibilityPoll } from '../lib/useVisibilityPoll.js';
 
 /**
  * Judge's private scoring screen (/score/:token).
@@ -427,18 +426,10 @@ export function JudgeScoringPage() {
   const [lastFailedPayload, setLastFailedPayload] = useState(null);
   const failures = useRef(0);
   const submittingRef = useRef(false);
-  const versionRef = useRef('');
 
-  const load = useCallback(async ({ force = false } = {}) => {
+  const load = useCallback(async () => {
     try {
-      const data = await apiClient.fetchJudgeScoringState(token, force ? '' : versionRef.current);
-      if (data?.unchanged) {
-        setError('');
-        setFatal(false);
-        failures.current = 0;
-        return;
-      }
-      if (data?.version) versionRef.current = data.version;
+      const data = await apiClient.fetchJudgeScoringState(token);
       setState(data);
       setError('');
       setFatal(false);
@@ -455,10 +446,10 @@ export function JudgeScoringPage() {
   }, [token]);
 
   useEffect(() => {
-    load({ force: true });
+    load();
+    const timer = window.setInterval(load, 2500);
+    return () => window.clearInterval(timer);
   }, [load]);
-
-  useVisibilityPoll(() => load({ force: false }), 2000, Boolean(token) && !fatal);
 
   // Keep the phone screen awake while judging (where supported)
   useEffect(() => {
